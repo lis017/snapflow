@@ -1,0 +1,116 @@
+package com.aiworkscheduler.extraction;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.client.RestClient;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+import static org.hamcrest.Matchers.startsWith;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class ExtractionContractTests {
+
+    private static final String ROUTE = "/api/campaigns/extract";
+    private static final String PROVIDER = "https://api.openai.com/v1/responses";
+
+    private MockRestServiceServer provider;
+    private MockMvc mvc;
+    private String source;
+
+    @BeforeEach
+    void setup() throws IOException {
+        var builder = RestClient.builder();
+        provider = MockRestServiceServer.bindTo(builder).build();
+        mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
+                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"))).build();
+        source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
+    }
+
+    @AfterEach
+    void verifyProviderCalls() {
+        provider.verify();
+    }
+
+    @Test
+    void textMatchesRequestAndDraftContract() throws Exception {
+        provider.expect(requestTo(PROVIDER)).andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer fixture-key"))
+                .andExpect(jsonPath("$.model").value("fixture-model"))
+                .andExpect(jsonPath("$.store").value(false))
+                .andExpect(jsonPath("$.text.format.strict").value(true))
+                .andExpect(jsonPath("$.text.format.schema.required.length()").value(5))
+                .andExpect(jsonPath("$.input[0].content[0].text").value("Message reference date: 2026-12-21"))
+                .andExpect(jsonPath("$.input[0].content[1].text").value(source))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+
+        mvc.perform(multipart(ROUTE).param("text", source).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.content().json(
+                        fixture("draft-review.json").getContentAsString(StandardCharsets.UTF_8), true));
+    }
+
+    @Test
+    void screenshotIsEncodedAndRelativeDateStaysBlankWithoutReference() throws Exception {
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.input[0].content[0].text").value("Message reference date: unknown"))
+                .andExpect(jsonPath("$.input[0].content[1].type").value("input_image"))
+                .andExpect(jsonPath("$.input[0].content[1].image_url").value(startsWith("data:image/png;base64,")))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+
+        mvc.perform(multipart(ROUTE).file(sampleImage()))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").isEmpty())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.evidence").value("내일"));
+    }
+
+    @Test
+    void invalidRequestsDoNotCallProvider() throws Exception {
+        mvc.perform(multipart(ROUTE)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("text", source)).andExpect(status().isBadRequest());
+        var fakeImage = new MockMultipartFile("image", "fake.png", "image/png", new byte[]{1, 2, 3});
+        mvc.perform(multipart(ROUTE).file(fakeImage)).andExpect(status().isUnsupportedMediaType());
+    }
+
+    @Test
+    void refusalLeavesUserAbleToEnterDetailsManually() throws Exception {
+        provider.expect(requestTo(PROVIDER))
+                .andRespond(withSuccess(fixture("responses-refusal.json"), MediaType.APPLICATION_JSON));
+        mvc.perform(multipart(ROUTE).param("text", source)).andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void upstreamFailureDoesNotEchoProviderBody() throws Exception {
+        provider.expect(requestTo(PROVIDER)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).body(source));
+        mvc.perform(multipart(ROUTE).param("text", source)).andExpect(status().isBadGateway())
+                .andExpect(MockMvcResultMatchers.content().string(""));
+    }
+
+    private static MockMultipartFile sampleImage() throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(30, 15, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        return new MockMultipartFile("image", "fixture.png", "image/png", bytes.toByteArray());
+    }
+
+    private static ClassPathResource fixture(String name) {
+        return new ClassPathResource("extraction/" + name);
+    }
+}

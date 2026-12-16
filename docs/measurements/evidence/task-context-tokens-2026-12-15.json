@@ -1,0 +1,47 @@
+{
+  "source": "harness-replay-validated",
+  "tokenizer": "js-tiktoken@1.0.21",
+  "encoding": "o200k_base",
+  "scope": "Cold task context text generated on demand; excludes model/session/tool serialization overhead",
+  "cases": [
+    {
+      "task": "statistics-month",
+      "full": {
+        "tokens": 6451,
+        "sha256": "42a9a1362dab4b2bf5bb32b634c4ff1cb5f2d4d1a7e49f4bce0d18e785978424"
+      },
+      "focused": {
+        "tokens": 1469,
+        "sha256": "d9d58d944c6e8cdd3b02eeaecaf9b2121477bbee18e042657abb1c8ca2bccbd2"
+      }
+    },
+    {
+      "task": "reminder-retry",
+      "full": {
+        "tokens": 4683,
+        "sha256": "bfb6a1e12babacae11ceefcf32fab0008ff07e112dc91b5d478381692651590b"
+      },
+      "focused": {
+        "tokens": 2455,
+        "sha256": "46e9529c0a873d96f47c6344c2b3fbfdb2de7d9e875a44f7d0f6ff1cd5a3bad8"
+      }
+    },
+    {
+      "task": "extraction-date",
+      "full": {
+        "tokens": 4687,
+        "sha256": "23767a39845608b54b636ff42fa5d68c584afab08d930a6c312d096821fc132f"
+      },
+      "focused": {
+        "tokens": 1898,
+        "sha256": "348c796e1186c283d67417dd720539f3bf07788e4a93b45a725cd60c1f95c1ef"
+      }
+    }
+  ],
+  "total": {
+    "full": 15821,
+    "focused": 5822,
+    "saved": 9999,
+    "reductionPct": 63.2
+  }
+}

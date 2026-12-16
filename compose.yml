@@ -1,0 +1,15 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ai_work_scheduler
+      MYSQL_USER: scheduler
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your environment or .env}
+      MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+    ports:
+      - '127.0.0.1:3306:3306'
+    volumes:
+      - scheduler-mysql:/var/lib/mysql
+
+volumes:
+  scheduler-mysql:

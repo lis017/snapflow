@@ -1,0 +1,20 @@
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"comparison","repetitions":3,"intervalMs":1000,"sampleCount":3}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"missing-entry","repetition":1,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.05,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":2.02,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":3.02,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"}],"baselineDetected":false,"detectionSeconds":1.05,"rollbackSeconds":4.05,"recoveredRelease":"previous","recoveryChecks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"missing-entry","repetition":2,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.05,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":2.04,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":3.01,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"}],"baselineDetected":false,"detectionSeconds":1.05,"rollbackSeconds":3.33,"recoveredRelease":"previous","recoveryChecks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"missing-entry","repetition":3,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.05,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":2.02,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"},{"homeStatus":200,"seconds":3.01,"reason":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"}],"baselineDetected":false,"detectionSeconds":1.05,"rollbackSeconds":3.43,"recoveredRelease":"previous","recoveryChecks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"invalid-start-url","repetition":1,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.01,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":2.02,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":3.01,"reason":"manifest start_url must be /"}],"baselineDetected":false,"detectionSeconds":1.01,"rollbackSeconds":3.49,"recoveredRelease":"previous","recoveryChecks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"invalid-start-url","repetition":2,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.01,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":2.02,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":3.02,"reason":"manifest start_url must be /"}],"baselineDetected":false,"detectionSeconds":1.01,"rollbackSeconds":3.45,"recoveredRelease":"previous","recoveryChecks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"incident","fault":"invalid-start-url","repetition":3,"controlChecks":4,"samples":[{"homeStatus":200,"seconds":1.02,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":2.02,"reason":"manifest start_url must be /"},{"homeStatus":200,"seconds":3.01,"reason":"manifest start_url must be /"}],"baselineDetected":false,"detectionSeconds":1.02,"rollbackSeconds":3.28,"recoveredRelease":"previous","recoveryChecks":4}

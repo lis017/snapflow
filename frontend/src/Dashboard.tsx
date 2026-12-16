@@ -1,0 +1,276 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
+import { ExtractionForm } from './ExtractionForm';
+import { EmailReminderSettings } from './EmailReminderSettings';
+import { Schedule } from './Schedule';
+import { Statistics } from './Statistics';
+import { AccountSettings } from './AccountSettings';
+
+type Editor = 'new' | Campaign | null;
+
+function Evidence({ field }: { field?: DraftField }) {
+  if (!field) return null;
+  if (!field.evidence) return <span className="field-evidence">AI가 확인하지 못했습니다.</span>;
+  return <span className="field-evidence">{field.value ? '근거' : '확인 필요'} · {field.evidence}</span>;
+}
+
+function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
+  campaign: Campaign | null;
+  draft: Draft | null;
+  onSuccess: (campaign: Campaign) => void;
+  onCancel: () => void;
+  onSignedOut: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const registrationKey = useRef<string | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const form = new FormData(event.currentTarget);
+    const payload: CampaignInput = {
+      name: String(form.get('name')).trim(),
+      status: form.get('status') as Status,
+      visitDate: String(form.get('visitDate')) || null,
+      reviewDueDate: String(form.get('reviewDueDate')) || null,
+      reapplyDate: String(form.get('reapplyDate')) || null,
+    };
+    if (!payload.name) {
+      setError('체험단 이름을 입력해 주세요.');
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      if (!campaign) registrationKey.current ??= crypto.randomUUID();
+      const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
+        method: campaign ? 'PUT' : 'POST',
+        headers: registrationKey.current ? { 'Idempotency-Key': registrationKey.current } : undefined,
+        body: JSON.stringify(payload),
+      });
+      onSuccess(saved);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else if (cause instanceof ApiError && cause.status === 409 && !campaign) {
+        setError('앞서 저장을 요청한 내용과 다릅니다. 목록에서 저장 여부를 확인해 주세요.');
+      }
+      else setError(errorMessage(cause));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="editor-title">
+      <h2 id="editor-title">{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
+      {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
+      <form onSubmit={save}>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="campaign-name">체험단 이름</label>
+            <input id="campaign-name" name="name" defaultValue={draft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
+            <Evidence field={draft?.name} />
+          </div>
+          <div className="field">
+            <label htmlFor="campaign-status">상태</label>
+            <select id="campaign-status" name="status" defaultValue={draft?.status.value ?? campaign?.status ?? (draft ? '' : 'APPLIED')} required>
+              {draft && <option value="" disabled>상태 선택</option>}
+              {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <Evidence field={draft?.status} />
+          </div>
+          <div className="field">
+            <label htmlFor="campaign-visit">방문일</label>
+            <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.visitDate.value ?? campaign?.visitDate ?? ''} />
+            <Evidence field={draft?.visitDate} />
+          </div>
+          <div className="field">
+            <label htmlFor="campaign-review">리뷰 마감일</label>
+            <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
+            <Evidence field={draft?.reviewDueDate} />
+          </div>
+          <div className="field">
+            <label htmlFor="campaign-reapply">재지원 가능일</label>
+            <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
+            <Evidence field={draft?.reapplyDate} />
+          </div>
+        </div>
+        {error && <p role="alert" className="error">{error}</p>}
+        <div className="actions">
+          <button className="primary" disabled={busy}>{busy ? '저장 중…' : '저장'}</button>
+          <button type="button" disabled={busy} onClick={onCancel}>취소</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function compareName(name: string) {
+  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
+  const [tab, setTab] = useState<'campaigns' | 'schedule' | 'stats' | 'account'>('campaigns');
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [editor, setEditor] = useState<Editor>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState('');
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const draftName = draft?.name.value;
+  const possibleMatches = draftName && editor === 'new'
+    ? campaigns.filter((campaign) => compareName(campaign.name) === compareName(draftName))
+    : [];
+
+  useEffect(() => {
+    const request = new AbortController();
+    api<Campaign[]>('/campaigns', { signal: request.signal })
+      .then((data) => { if (!request.signal.aborted) setCampaigns(data); })
+      .catch((cause: unknown) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+        else setError(errorMessage(cause));
+      })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [onSignedOut, retry]);
+
+  async function logout() {
+    setLoggingOut(true);
+    setLogoutError('');
+    try {
+      await api('/auth/logout', { method: 'POST' });
+      onSignedOut();
+    } catch (cause) {
+      setLogoutError(errorMessage(cause));
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  function saved(campaign: Campaign) {
+    setCampaigns((previous) => previous.some((item) => item.id === campaign.id)
+      ? previous.map((item) => item.id === campaign.id ? campaign : item)
+      : [campaign, ...previous]);
+    setEditor(null);
+    setDraft(null);
+    setNotice('저장했습니다.');
+  }
+
+  async function remove(id: number) {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await api('/campaigns/' + id, { method: 'DELETE' });
+      setCampaigns((previous) => previous.filter((item) => item.id !== id));
+      setDeleteId(null);
+      setNotice('삭제했습니다.');
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setDeleteError(errorMessage(cause));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="shell header-inner">
+          <span className="brand">체험단 일정</span>
+          <div className="account"><span>{email}</span><button disabled={loggingOut} onClick={logout}>로그아웃</button></div>
+        </div>
+      </header>
+      <main className="shell workspace">
+        {logoutError && <p role="alert" className="error">{logoutError}</p>}
+        <nav className="view-switch" aria-label="보기 선택">
+          <button aria-pressed={tab === 'campaigns'} onClick={() => setTab('campaigns')}>내 체험단</button>
+          <button aria-pressed={tab === 'schedule'} onClick={() => setTab('schedule')}>월간 일정</button>
+          <button aria-pressed={tab === 'stats'} onClick={() => setTab('stats')}>기본 통계</button>
+          <button aria-pressed={tab === 'account'} onClick={() => setTab('account')}>계정 관리</button>
+        </nav>
+        <div hidden={tab !== 'campaigns'}>
+          <div className="section-heading">
+            <h1>내 체험단</h1>
+            {editor === null && !extracting && <div className="campaign-actions">
+              <button disabled={loading || Boolean(error)}
+                onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
+              <button className="primary" disabled={loading || Boolean(error)}
+                onClick={() => { setNotice(''); setExtracting(true); }}>AI로 등록</button>
+            </div>}
+          </div>
+          {notice && <p role="status" className="notice">{notice}</p>}
+          {extracting && <ExtractionForm onDraft={(next) => {
+            setDraft(next);
+            setExtracting(false);
+            setEditor('new');
+          }} onManual={() => { setExtracting(false); setEditor('new'); }}
+            onCancel={() => setExtracting(false)} onSignedOut={onSignedOut} />}
+          {possibleMatches.length > 0 && <section className="panel duplicate-warning" aria-label="기존 등록 확인">
+            <p>이름이 같은 체험단이 있습니다.</p>
+            {possibleMatches.map((match) => <button key={match.id} onClick={() => setEditor(match)}>
+              {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
+            </button>)}
+          </section>}
+          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id}
+            campaign={editor === 'new' ? null : editor} draft={draft} onSuccess={saved}
+            onCancel={() => { setEditor(null); setDraft(null); }} onSignedOut={onSignedOut} />}
+          {loading && <p role="status">체험단 불러오는 중…</p>}
+          {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
+            setError('');
+            setLoading(true);
+            setRetry(retry + 1);
+          }}>다시 시도</button></div>}
+          {!loading && !error && campaigns.length === 0 && !editor && !extracting && (
+            <p className="panel muted">등록한 체험단이 없습니다.</p>
+          )}
+          {campaigns.length > 0 && <ul className="campaign-list">
+            {campaigns.map((campaign) => (
+              <li key={campaign.id} className="panel campaign">
+                <div className="campaign-title">
+                  <h2>{campaign.name}</h2>
+                  <span className={`status ${campaign.status}`}>{statusLabels[campaign.status]}</span>
+                </div>
+                <dl className="dates">
+                  <div><dt>방문일</dt><dd>{campaign.visitDate ?? '미정'}</dd></div>
+                  <div><dt>리뷰 마감</dt><dd>{campaign.reviewDueDate ?? '미정'}</dd></div>
+                  <div><dt>재지원 가능일</dt><dd>{campaign.reapplyDate ?? '미정'}</dd></div>
+                </dl>
+                <div className="campaign-actions">
+                  {deleteId === campaign.id ? <>
+                    <button className="danger" disabled={deleting} aria-label={campaign.name + ' 삭제 확인'}
+                      onClick={() => { void remove(campaign.id); }}>삭제 확인</button>
+                    <button disabled={deleting} onClick={() => setDeleteId(null)}>취소</button>
+                    {deleteError && <p role="alert" className="error">{deleteError}</p>}
+                  </> : <>
+                    <button disabled={editor !== null || extracting || deleting} aria-label={campaign.name + ' 수정'}
+                      onClick={() => { setNotice(''); setDeleteId(null); setEditor(campaign); }}>수정</button>
+                    <button disabled={editor !== null || extracting || deleting} aria-label={campaign.name + ' 삭제'}
+                      onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
+                  </>}
+                </div>
+              </li>
+            ))}
+          </ul>}
+        </div>
+        {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
+        {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
+        {tab === 'schedule' && <>
+          <Schedule onSignedOut={onSignedOut} />
+          <EmailReminderSettings onSignedOut={onSignedOut} />
+        </>}
+      </main>
+    </>
+  );
+}

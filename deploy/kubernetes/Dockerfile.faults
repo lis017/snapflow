@@ -1,0 +1,11 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS missing-entry
+USER 0
+RUN rm /app/public/assets/*.js
+USER 10001:10001
+
+FROM ${BASE_IMAGE} AS invalid-start-url
+USER 0
+RUN sed -i 's|"start_url":[[:space:]]*"/"|"start_url": "/fault"|' /app/public/manifest.webmanifest \
+    && grep -q '"start_url": "/fault"' /app/public/manifest.webmanifest
+USER 10001:10001

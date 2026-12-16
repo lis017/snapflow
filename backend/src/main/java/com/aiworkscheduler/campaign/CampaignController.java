@@ -1,0 +1,203 @@
+package com.aiworkscheduler.campaign;
+
+import com.aiworkscheduler.reminder.Reminders;
+import com.aiworkscheduler.account.AccountPrincipal;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/campaigns")
+class CampaignController {
+
+    private final CampaignStore store;
+    private final Reminders reminders;
+
+    CampaignController(CampaignStore store, Reminders reminders) {
+        this.store = store;
+        this.reminders = reminders;
+    }
+
+    @GetMapping
+    List<Campaign> list(@AuthenticationPrincipal AccountPrincipal user) {
+        return store.list(user.id());
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    Campaign create(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody Campaign.Input input,
+                    @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+        validateDates(input);
+        String registrationKey = registrationKey(key);
+        String fingerprint = registrationKey == null ? null : registrationFingerprint(input);
+        long owner = user.id();
+        // Serialize by owner before looking up the key and saving a new campaign.
+        boolean enabled = reminders.lockPreference(owner);
+        if (registrationKey != null) {
+            var existing = store.findRegistration(owner, registrationKey);
+            if (existing.isPresent()) {
+                var registration = existing.get();
+                if (!fingerprint.equals(registration.fingerprint())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT);
+                }
+                return registration.campaign();
+            }
+        }
+        Campaign saved = store.insert(owner, input, registrationKey, fingerprint);
+        reminders.onSave(user.getUsername(), saved, enabled);
+        return saved;
+    }
+
+    private String registrationKey(String value) {
+        if (value == null) return null;
+        try {
+            String canonical = UUID.fromString(value).toString();
+            if (canonical.equalsIgnoreCase(value)) return canonical;
+        } catch (IllegalArgumentException ignored) {
+            // Return the same status for all invalid key formats.
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+
+    private String registrationFingerprint(Campaign.Input input) {
+        // Status and ISO dates cannot contain a newline. The free-text name comes last.
+        String content = String.join("\n", input.status().name(), Objects.toString(input.visitDate(), ""),
+                Objects.toString(input.reviewDueDate(), ""), Objects.toString(input.reapplyDate(), ""), input.name().strip());
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is required by Java", exception);
+        }
+    }
+
+    @PutMapping("/{id}")
+    @Transactional
+    Campaign update(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id, @Valid @RequestBody Campaign.Input input) {
+        validateDates(input);
+        long owner = user.id();
+        boolean enabled = reminders.lockPreference(owner);
+        if (!store.update(owner, id, input)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        Campaign saved = input.toCampaign(id);
+        reminders.onSave(user.getUsername(), saved, enabled);
+        return saved;
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    void delete(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id) {
+        reminders.lockPreference(user.id());
+        if (!store.delete(user.id(), id)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
+
+    @GetMapping("/email-reminders")
+    @Transactional
+    ReminderPreference reminderPreference(@AuthenticationPrincipal AccountPrincipal user) {
+        return new ReminderPreference(reminders.lockPreference(user.id()));
+    }
+
+    @PutMapping("/email-reminders")
+    @Transactional
+    ReminderPreference updateReminderPreference(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody ReminderPreference preference) {
+        long owner = user.id();
+        boolean previous = reminders.lockPreference(owner);
+        if (previous != preference.enabled()) {
+            reminders.setPreference(owner, preference.enabled());
+            if (preference.enabled()) {
+                for (Campaign campaign : store.list(owner)) {
+                    reminders.onSave(user.getUsername(), campaign, true);
+                }
+            }
+        }
+        return preference;
+    }
+
+    @GetMapping("/schedule")
+    List<ScheduleEntry> schedule(@AuthenticationPrincipal AccountPrincipal user, @RequestParam String month) {
+        YearMonth selected = parseMonth(month);
+        List<ScheduleEntry> entries = new ArrayList<>();
+        for (Campaign campaign : store.inMonth(user.id(), selected)) {
+            addEntry(entries, selected, campaign, EventType.VISIT, campaign.visitDate());
+            addEntry(entries, selected, campaign, EventType.REVIEW, campaign.reviewDueDate());
+            addEntry(entries, selected, campaign, EventType.REAPPLY, campaign.reapplyDate());
+        }
+        entries.sort(Comparator.comparing(ScheduleEntry::date)
+                .thenComparingLong(ScheduleEntry::campaignId)
+                .thenComparing(ScheduleEntry::type));
+        return entries;
+    }
+
+    @GetMapping("/statistics")
+    CampaignStore.Statistics statistics(@AuthenticationPrincipal AccountPrincipal user, @RequestParam String month) {
+        return store.statistics(user.id(), parseMonth(month));
+    }
+
+    private YearMonth parseMonth(String value) {
+        try {
+            YearMonth month = YearMonth.parse(value);
+            validateDate(month.atDay(1));
+            return month;
+        } catch (DateTimeParseException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private void validateDates(Campaign.Input input) {
+        validateDate(input.visitDate());
+        validateDate(input.reviewDueDate());
+        validateDate(input.reapplyDate());
+    }
+
+    private void validateDate(LocalDate date) {
+        if (date != null && (date.getYear() < 1000 || date.getYear() > 9999)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private void addEntry(List<ScheduleEntry> entries, YearMonth month, Campaign campaign, EventType type, LocalDate date) {
+        if (date != null && YearMonth.from(date).equals(month)) {
+            entries.add(new ScheduleEntry(campaign.id(), campaign.name(), campaign.status(), type, date));
+        }
+    }
+
+    enum EventType {
+        VISIT, REVIEW, REAPPLY
+    }
+
+    record ScheduleEntry(long campaignId, String campaignName, Campaign.Status status, EventType type, LocalDate date) {}
+
+    record ReminderPreference(@NotNull Boolean enabled) {}
+}

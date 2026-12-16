@@ -1,0 +1,404 @@
+{
+  "date": "2026-12-16",
+  "applicationSource": "cca33be",
+  "experimentBase": "workflow-e2e-base",
+  "review": "not yet measured",
+  "trials": [
+    {
+      "k": "name-before",
+      "start": "2026-12-15T23:59:42.2850628+09:00",
+      "first": "2026-12-15T23:59:55.5724565+09:00",
+      "end": "2026-12-16T00:01:05.1103171+09:00",
+      "seconds": 82.83,
+      "initial": 13.29,
+      "attempts": 2,
+      "fail": 0,
+      "checks": true
+    },
+    {
+      "k": "name-after",
+      "start": "2026-12-16T00:01:20.8007562+09:00",
+      "first": "2026-12-16T00:01:35.1386474+09:00",
+      "end": "2026-12-16T00:02:19.7371248+09:00",
+      "seconds": 58.94,
+      "initial": 14.34,
+      "attempts": 2,
+      "fail": 0,
+      "checks": true
+    },
+    {
+      "k": "status-after",
+      "start": "2026-12-16T00:02:20.5332335+09:00",
+      "first": "2026-12-16T00:02:35.5362103+09:00",
+      "end": "2026-12-16T00:03:58.3794872+09:00",
+      "seconds": 97.85,
+      "initial": 15,
+      "attempts": 3,
+      "fail": 1,
+      "checks": true
+    },
+    {
+      "k": "status-before",
+      "start": "2026-12-16T00:04:01.1676225+09:00",
+      "first": "2026-12-16T00:04:13.7926078+09:00",
+      "end": "2026-12-16T00:05:26.9981363+09:00",
+      "seconds": 85.83,
+      "initial": 12.63,
+      "attempts": 2,
+      "fail": 0,
+      "checks": true
+    }
+  ],
+  "stages": [
+    {
+      "label": "warmup",
+      "step": "feedback",
+      "mode": "final",
+      "started": "2026-12-15T23:58:59.3172861+09:00",
+      "ended": "2026-12-15T23:59:34.4324883+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 34.99,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 28.65,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.27,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "name-before",
+      "step": "feedback",
+      "mode": "final",
+      "started": "2026-12-15T23:59:55.5724565+09:00",
+      "ended": "2026-12-16T00:00:30.1547428+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 34.46,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 28.44,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 5.94,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "name-before",
+      "step": "final",
+      "mode": "final",
+      "started": "2026-12-16T00:00:30.1837007+09:00",
+      "ended": "2026-12-16T00:01:05.1103171+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 34.81,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 28.65,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.08,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "name-after",
+      "step": "feedback",
+      "mode": "fast",
+      "started": "2026-12-16T00:01:35.1386474+09:00",
+      "ended": "2026-12-16T00:01:43.9923634+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "fast",
+        "backendReused": true,
+        "status": "passed",
+        "seconds": 8.71,
+        "stages": [
+          {
+            "name": "frontend-checks",
+            "seconds": 2.6,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.05,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "name-after",
+      "step": "final",
+      "mode": "final",
+      "started": "2026-12-16T00:01:44.0239651+09:00",
+      "ended": "2026-12-16T00:02:19.7371248+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 35.6,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 29.08,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.44,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "status-after",
+      "step": "feedback",
+      "mode": "fast",
+      "started": "2026-12-16T00:02:35.5362103+09:00",
+      "ended": "2026-12-16T00:02:52.2869599+09:00",
+      "ticket_passed": false,
+      "report": {
+        "mode": "fast",
+        "backendReused": true,
+        "status": "failed",
+        "seconds": 16.56,
+        "stages": [
+          {
+            "name": "frontend-checks",
+            "seconds": 2.87,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 13.63,
+            "passed": false
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": "browser-registration failed with code 1"
+      },
+      "exit_code": 1
+    },
+    {
+      "label": "status-after",
+      "step": "feedback",
+      "mode": "fast",
+      "started": "2026-12-16T00:03:11.2758196+09:00",
+      "ended": "2026-12-16T00:03:21.4235757+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "fast",
+        "backendReused": true,
+        "status": "passed",
+        "seconds": 10.01,
+        "stages": [
+          {
+            "name": "frontend-checks",
+            "seconds": 2.84,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 7.11,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "status-after",
+      "step": "final",
+      "mode": "final",
+      "started": "2026-12-16T00:03:21.4567917+09:00",
+      "ended": "2026-12-16T00:03:58.3794872+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 36.8,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 30.05,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.67,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "status-before",
+      "step": "feedback",
+      "mode": "final",
+      "started": "2026-12-16T00:04:13.7926078+09:00",
+      "ended": "2026-12-16T00:04:51.0697018+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 37.15,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 30.15,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.92,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    },
+    {
+      "label": "status-before",
+      "step": "final",
+      "mode": "final",
+      "started": "2026-12-16T00:04:51.1069031+09:00",
+      "ended": "2026-12-16T00:05:26.9981363+09:00",
+      "ticket_passed": true,
+      "report": {
+        "mode": "final",
+        "backendReused": false,
+        "status": "passed",
+        "seconds": 35.76,
+        "stages": [
+          {
+            "name": "common-checks",
+            "seconds": 29.43,
+            "passed": true
+          },
+          {
+            "name": "browser-registration",
+            "seconds": 6.26,
+            "passed": true
+          }
+        ],
+        "checks": [
+          "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+          "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+          "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+          "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+          "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+        ],
+        "failure": null
+      },
+      "exit_code": 0
+    }
+  ]
+}

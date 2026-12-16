@@ -1,0 +1,22 @@
+{
+  "name": {
+    "value": "가상 체험단",
+    "evidence": "[가상 체험단]"
+  },
+  "status": {
+    "value": "SELECTED",
+    "evidence": "선정되었습니다"
+  },
+  "visitDate": {
+    "value": "2026-12-20",
+    "evidence": "2026년 12월 20일"
+  },
+  "reviewDueDate": {
+    "value": "2026-12-22",
+    "evidence": "내일"
+  },
+  "reapplyDate": {
+    "value": null,
+    "evidence": null
+  }
+}

@@ -1,0 +1,230 @@
+package com.aiworkscheduler;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class SchedulerApplicationTests {
+
+    private static final String PASSWORD = "test-passphrase-2026";
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcClient jdbc;
+
+    @Test
+    void sessionAndCsrfAreRequiredAndLogoutRevokesAccess() throws Exception {
+        mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns")).andExpect(status().isUnauthorized());
+        mvc.perform(write(multipart("/api/campaigns/extract").param("text", "synthetic"), new MockHttpSession()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(registration("login@example.test"))).andExpect(status().isForbidden());
+
+        MockHttpSession session = signUpAndLogin("login@example.test");
+
+        mvc.perform(get("/api/auth/me").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("login@example.test"));
+        mvc.perform(write(post("/api/auth/register"), new MockHttpSession())
+                .contentType(MediaType.APPLICATION_JSON).content(registration("LOGIN@example.test")))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/campaigns").session(session).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"No CSRF\",\"status\":\"APPLIED\"}")).andExpect(status().isForbidden());
+        mvc.perform(write(post("/api/auth/logout"), session)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void savesDatesAndStatusAndIsolatesEachUsersCampaigns() throws Exception {
+        MockHttpSession owner = signUpAndLogin("owner@example.test");
+        MockHttpSession other = signUpAndLogin("other@example.test");
+        String initial = """
+                {"name":"첫 체험단","status":"SELECTED","visitDate":"2026-12-31",
+                 "reviewDueDate":"2027-01-02","reapplyDate":"2027-01-02"}
+                """;
+        String created = mvc.perform(write(post("/api/campaigns"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(initial))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.name").value("첫 체험단"))
+                .andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).get("id").asLong();
+
+        mvc.perform(get("/api/campaigns").session(other)).andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2026-12").session(other))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(write(put("/api/campaigns/{id}", id), other)
+                .contentType(MediaType.APPLICATION_JSON).content(initial)).andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2026-12").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].type").value("VISIT"))
+                .andExpect(jsonPath("$[0].date").value("2026-12-31"));
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2027-01").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].type").value("REVIEW"))
+                .andExpect(jsonPath("$[1].type").value("REAPPLY"));
+
+        String updated = """
+                {"name":"수정한 체험단","status":"REVIEW_COMPLETED","reviewDueDate":"2027-02-01"}
+                """;
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(updated))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REVIEW_COMPLETED"));
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(updated)).andExpect(status().isOk());
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("수정한 체험단"))
+                .andExpect(jsonPath("$[0].visitDate").isEmpty());
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2027-01").session(owner))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2027-02").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].date").value("2027-02-01"));
+
+        mvc.perform(get("/api/campaigns/schedule").param("month", "2027-13").session(owner))
+                .andExpect(status().isBadRequest());
+        mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\" \",\"status\":\"APPLIED\"}")).andExpect(status().isBadRequest());
+        mvc.perform(write(delete("/api/campaigns/{id}", id), other)).andExpect(status().isNotFound());
+        mvc.perform(write(delete("/api/campaigns/{id}", id), owner)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
+    @Test
+    void registrationRetryKeepsOneCampaignAndReminderPerOwner() throws Exception {
+        MockHttpSession owner = signUpAndLogin("idempotency-owner@example.test");
+        MockHttpSession other = signUpAndLogin("idempotency-other@example.test");
+        String key = java.util.UUID.randomUUID().toString();
+        String campaign = """
+                {"name":"예약 등록","status":"SELECTED","visitDate":"2099-12-31"}
+                """;
+        mvc.perform(write(put("/api/campaigns/email-reminders"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true}")).andExpect(status().isOk());
+
+        String created = mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(campaign))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).get("id").asLong();
+        mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(campaign))
+                .andExpect(status().isCreated()).andExpect(content().json(created));
+        mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(campaign.replace("예약 등록", "다른 등록")))
+                .andExpect(status().isConflict());
+        mvc.perform(write(post("/api/campaigns"), other).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(campaign))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/campaigns").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/campaigns").session(other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        assertEquals(1L, reminderRows(id));
+    }
+
+    @Test
+    void passwordChangeAndDeletionRevokeOtherSessionsAndDeleteReminderRows() throws Exception {
+        String email = "lifecycle@example.test";
+        String newPassword = "replacement-passphrase-2026";
+        MockHttpSession original = signUpAndLogin(email);
+        MockHttpSession beforePasswordChange = login(email, PASSWORD);
+        mvc.perform(write(post("/api/auth/password"), original).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"incorrect\",\"newPassword\":\"" + newPassword + "\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(write(post("/api/auth/password"), original).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"" + newPassword + "\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/auth/me").session(beforePasswordChange)).andExpect(status().isUnauthorized());
+
+        MockHttpSession fresh = login(email, newPassword);
+        MockHttpSession beforeDelete = login(email, newPassword);
+        mvc.perform(write(put("/api/campaigns/email-reminders"), fresh).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true}")).andExpect(status().isOk());
+        String created = mvc.perform(write(post("/api/campaigns"), fresh).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"삭제 테스트\",\"status\":\"SELECTED\",\"visitDate\":\"2099-12-31\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).get("id").asLong();
+        assertEquals(1L, reminderRows(id));
+        mvc.perform(write(delete("/api/auth/me"), fresh).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + newPassword + "\"}")).andExpect(status().isNoContent());
+        assertEquals(0L, reminderRows(id));
+
+        MockHttpSession replacement = signUpAndLogin(email);
+        mvc.perform(get("/api/campaigns").session(beforeDelete)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns").session(replacement)).andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
+    @Test
+    void statisticsUsesSeoulMonthAndKeepsUnknownDatesOutOfMonthlyCount() throws Exception {
+        String email = "stats-boundary@example.test";
+        MockHttpSession owner = signUpAndLogin(email);
+        var boundary = java.time.Instant.parse("2026-12-31T15:00:00Z");
+        insertStatisticsFixture(email, "월 경계 전", "APPLIED", boundary.minusSeconds(1).getEpochSecond());
+        insertStatisticsFixture(email, "월 경계 후", "SELECTED", boundary.getEpochSecond());
+        insertStatisticsFixture(email, "등록일 미기록", "VISITED", null);
+        mvc.perform(get("/api/campaigns/statistics").param("month", "2027-01").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.monthlyRegistered").value(1))
+                .andExpect(jsonPath("$.unknownRegistration").value(1))
+                .andExpect(jsonPath("$.statusCounts.APPLIED").value(1))
+                .andExpect(jsonPath("$.statusCounts.SELECTED").value(1))
+                .andExpect(jsonPath("$.statusCounts.VISITED").value(1))
+                .andExpect(jsonPath("$.statusCounts.REVIEW_COMPLETED").value(0));
+    }
+
+    private long reminderRows(long campaignId) {
+        return jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE campaign_id = :id")
+                .param("id", campaignId).query(Long.class).single();
+    }
+
+    private void insertStatisticsFixture(String email, String name, String status, Long registered) {
+        jdbc.sql("""
+                INSERT INTO campaign (owner_id, name, status, registered_at)
+                VALUES ((SELECT id FROM app_user WHERE email = :email), :name, :status, :registered)
+                """).param("email", email).param("name", name).param("status", status)
+                .param("registered", registered, java.sql.Types.BIGINT).update();
+    }
+
+    private MockHttpSession login(String email, String password) throws Exception {
+        return (MockHttpSession) mvc.perform(write(post("/api/auth/login"), new MockHttpSession())
+                .param("email", email).param("password", password))
+                .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
+    }
+
+    private MockHttpSession signUpAndLogin(String email) throws Exception {
+        var session = new MockHttpSession();
+        mvc.perform(write(post("/api/auth/register"), session)
+                .contentType(MediaType.APPLICATION_JSON).content(registration(email)))
+                .andExpect(status().isCreated());
+        mvc.perform(write(post("/api/auth/login"), session)
+                .param("email", email).param("password", "wrong-password"))
+                .andExpect(status().isUnauthorized());
+        return (MockHttpSession) mvc.perform(write(post("/api/auth/login"), session)
+                .param("email", email).param("password", PASSWORD))
+                .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
+    }
+
+    private MockHttpServletRequestBuilder write(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
+        String result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode token = json.readTree(result);
+        return request.session(session)
+                .header(token.get("headerName").asText(), token.get("token").asText());
+    }
+
+    private String registration(String email) throws Exception {
+        return json.writeValueAsString(java.util.Map.of("email", email, "password", PASSWORD));
+    }
+}

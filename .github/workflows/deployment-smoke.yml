@@ -1,0 +1,42 @@
+name: Public deployment smoke
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Full Git commit SHA served by the deployment
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event.deployment_status.state == 'success' &&
+           github.event.deployment.environment == vars.PUBLIC_DEPLOYMENT_ENVIRONMENT) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify the public release
+        shell: bash
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_DEPLOYMENT_URL }}
+          EXPECTED_RELEASE: ${{ inputs.release || github.event.deployment.sha }}
+        run: |
+          [[ "$PUBLIC_URL" == https://* && "$EXPECTED_RELEASE" =~ ^[a-f0-9]{40}$ ]] || {
+            echo "Configure the public HTTPS URL and provide a full Git SHA" >&2
+            exit 2
+          }
+          node scripts/staging-release.mjs check "$PUBLIC_URL" "$EXPECTED_RELEASE" 2>&1 | tee deployment-smoke.jsonl
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: deployment-smoke
+          path: deployment-smoke.jsonl

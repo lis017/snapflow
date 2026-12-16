@@ -1,0 +1,74 @@
+# AI 업무·일정 자동화
+
+등록 화면의 반복 검증은 `node scripts/verify-registration.mjs fast`, 최종 확인은 `node scripts/verify-registration.mjs final`을 사용한다. [속도 비교 및 수용 보고서](docs/measurements/fast-acceptance.md)
+
+[MVP 설계](MVP-설계.md) · [1단계 측정](docs/measurements/mvp-step-1.md) · [AI 등록과 Harness 측정](docs/measurements/mvp-step-2.md) · [이메일 알림과 비교 실측](docs/measurements/mvp-step-3.md).
+
+[AI-Native 이력서·포트폴리오 문안](docs/portfolio-ai-native.md) · [통계 기능 전후 실측 및 Git 재현](docs/measurements/stats-benchmark.md).
+
+## 로컬 실행
+
+JDK 21과 Node.js 24·npm이 필요하다. MySQL 8에서 `ai_work_scheduler` DB와 해당 DB에 접근할 계정을 준비한다. Docker를 사용하면 `DB_PASSWORD`를 환경 변수로 설정하고 저장소 루트에서 `docker compose up -d db`로 시작할 수 있다.
+
+서버 프로세스에도 `DB_PASSWORD`를 전달한다. `DB_URL` 기본값은 `jdbc:mysql://localhost:3306/ai_work_scheduler`, `DB_USERNAME` 기본값은 `scheduler`다. Flyway가 최초 실행 시 스키마를 적용한다.
+
+```powershell
+cd backend
+.\mvnw.cmd spring-boot:run
+```
+
+macOS·Linux의 서버 명령은 `sh ./mvnw spring-boot:run`이다. 별도 터미널에서 프런트엔드를 실행한 뒤 Vite가 표시하는 로컬 주소(기본 http://localhost:5173)를 연다.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+브라우저에서 계정을 만든 뒤 체험단을 등록하고 월간 일정을 확인할 수 있다. Vite는 `/api`를 로컬 Spring Boot 서버로 전달한다. 빌드한 정적 파일을 서버와 같은 출처에서 확인하려면 백엔드 실행 시 `--spring.web.resources.static-locations=file:../frontend/dist/`를 전달하고 http://localhost:8080 을 연다. HTTPS 환경에서는 `SESSION_COOKIE_SECURE=true`를 사용한다.
+
+## 검증과 작업 기록
+
+저장소 루트에서 실행한다. 로컬과 GitHub Actions의 공통 명령은 인자 없는 첫 번째 명령이다. 기본 통합 테스트는 H2 인메모리 DB를 사용한다.
+
+```sh
+node scripts/verify.mjs
+node scripts/verify.mjs backend
+node scripts/verify.mjs frontend
+```
+
+변경 중에는 필요한 영역을 먼저 실행한다. `frontend` 모드는 이미 설치된 의존성을 사용하며, 잠금 파일 변경 후에는 `npm ci`를 다시 실행한다. 병합 전에는 전체 명령을 실행한다. 단계별 실행시간이 출력된다.
+
+착수 시 [측정 양식](docs/measurements/task-template.md)에 수용 기준, 작업 범위, 유형과 난이도를 기록한다. 검증 결과와 측정값은 작업 기록에 남긴다.
+
+## 공개 스테이징
+
+[Kubernetes 배포, 자동 스모크 테스트와 롤백 검증](deploy/kubernetes/README.md)
+
+## AI 등록
+
+서버에 `OPENAI_API_KEY`를 설정하면 문자 또는 PNG·JPEG 스크린샷을 분석할 수 있다. `OPENAI_MODEL`을 지정하지 않으면 `gpt-5.4-mini-2026-03-17`을 사용한다. 키 없이도 직접 등록은 가능하다.
+
+텍스트를 편집하거나 스크린샷에서 민감한 영역을 가린 뒤 분석을 요청한다. 원본은 앱에 저장하지 않는다. 모델 응답은 근거와 함께 초안에 표시되며, 사용자가 확인한 값만 저장한다. API 요청은 `store: false`로 보낸다. 외부 제공사의 보관 정책은 프로젝트에 적용된 설정을 확인한다. [OpenAI 데이터 제어](https://developers.openai.com/api/docs/guides/your-data)
+
+## AI 등록 검증
+
+- 공통 검증은 [추출 사례와 응답 fixture](backend/src/test/resources/extraction)를 사용한다. API 키와 외부 호출 없이 요청 형식, 날짜 규칙, 거부·실패 경로를 반복 확인할 수 있다.
+- 브라우저 검증은 임시 로컬 DB를 연결하고 OpenAI 키 없이 서버를 띄운 상태에서 실행한다. 서버가 앱을 제공하는 로컬 주소를 `SMOKE_BASE_URL`, 설치된 Chrome 또는 Chromium 실행 파일의 절대 경로를 `BROWSER_EXECUTABLE`에 설정한 뒤 `frontend`에서 `npm run smoke:extraction`을 실행한다. 합성 계정을 만들고 초안·저장·중복 확인·가림·수동 전환을 검증한다.
+- API 키를 설정한 환경에서는 `backend`에서 `mvnw.cmd -Dtest=OpenAiLiveEvaluation test`(Windows) 또는 `sh ./mvnw -Dtest=OpenAiLiveEvaluation test`(macOS·Linux)로 합성 문자 한 건을 실호출한다. 비용이 발생할 수 있으므로 공통 검증에는 포함하지 않는다.
+
+## 이메일 알림
+
+월간 일정의 **이메일 알림**에서 계정 이메일 수신을 켠다. 방문·리뷰는 하루 전, 재지원은 당일 09:00(서울 시간)에 예약한다. 날짜가 바뀌거나 지워지면 기존 예약이 취소된다. 방문·리뷰 완료 시 각 알림이 취소되며 재지원은 별도로 유지된다.
+
+파일럿 발송에는 검증한 도메인의 발신 주소(`REMINDER_FROM`), Resend API 키(`RESEND_API_KEY`), 수신에 동의한 계정 주소의 쉼표 목록(`REMINDER_ALLOWED_RECIPIENTS`)을 서버 환경에 설정한다. 기본 스케줄러는 매분 확인하며 `REMINDER_SCHEDULER_ENABLED=false`로 중지할 수 있다.
+
+첫 예약 시각의 12시간 이내에만 발송한다. 일시 실패 시 1분·5분·30분 간격으로 재시도한다. 발송 성공은 제공사의 이메일 요청 수락을 뜻한다. 본문에는 예약 시점의 체험단 이름을 사용한다. [Resend 발송 API](https://resend.com/docs/api-reference/emails/send-email) · [중복 방지 키](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
+기본 검증에서 `ReminderLifecycleTests`는 알림 유형별 등록→예약 변경→완료 취소→재시도→발송 경로를 재생한다. 브라우저 스모크는 월간 일정의 수신 설정이 새로고침 뒤에도 유지되는지 확인한다.
+
+## 통계·계정·모바일 설치
+
+- 기본 통계는 서울 시간 기준 월 등록 건수와 현재 상태별 건수를 표시한다. 등록 시각 기록을 도입하기 전에 생성된 항목은 등록월 미기록으로 표시한다.
+- 계정 관리에서 비밀번호 변경, 이메일 수신 설정, 계정 삭제를 할 수 있다. 비밀번호가 바뀌거나 계정이 삭제되면 기존 세션은 다음 API 요청에서 해제된다. 계정 삭제는 해당 캠페인과 예약도 삭제한다.
+- HTTPS 또는 로컬 루프백에서 빌드한 웹 앱을 열면 지원 브라우저의 설치 메뉴를 사용할 수 있다. 오프라인에는 정적 안내 화면만 제공한다. [PWA 설치 조건](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable)

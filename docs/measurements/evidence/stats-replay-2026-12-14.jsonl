@@ -1,0 +1,8 @@
+{"round":"warmup","variant":"before","commit":"98f9a97","common_checks_s":23.64,"browser_until_pass_s":5.93,"validation_total_s":29.56,"teardown_s":null,"teardown_timeout_s":8,"orphan_jvms":1,"acceptance_checks_passed":5}
+{"round":"warmup","variant":"after","commit":"f7aab30","common_checks_s":22.97,"browser_until_pass_s":5.79,"validation_total_s":28.76,"teardown_s":0.23,"teardown_timeout_s":null,"orphan_jvms":0,"acceptance_checks_passed":5}
+{"round":"p1","variant":"before","commit":"98f9a97","common_checks_s":22.92,"browser_until_pass_s":5.51,"validation_total_s":28.43,"teardown_s":null,"teardown_timeout_s":8,"orphan_jvms":1,"acceptance_checks_passed":5}
+{"round":"p1","variant":"after","commit":"f7aab30","common_checks_s":22.92,"browser_until_pass_s":5.45,"validation_total_s":28.36,"teardown_s":0.21,"teardown_timeout_s":null,"orphan_jvms":0,"acceptance_checks_passed":5}
+{"round":"p2","variant":"after","commit":"f7aab30","common_checks_s":22.99,"browser_until_pass_s":5.5,"validation_total_s":28.5,"teardown_s":0.2,"teardown_timeout_s":null,"orphan_jvms":0,"acceptance_checks_passed":5}
+{"round":"p2","variant":"before","commit":"98f9a97","common_checks_s":22.99,"browser_until_pass_s":5.69,"validation_total_s":28.68,"teardown_s":null,"teardown_timeout_s":8,"orphan_jvms":1,"acceptance_checks_passed":5}
+{"round":"p3","variant":"before","commit":"98f9a97","common_checks_s":23.0,"browser_until_pass_s":5.44,"validation_total_s":28.44,"teardown_s":null,"teardown_timeout_s":8,"orphan_jvms":1,"acceptance_checks_passed":5}
+{"round":"p3","variant":"after","commit":"f7aab30","common_checks_s":22.74,"browser_until_pass_s":5.51,"validation_total_s":28.25,"teardown_s":0.17,"teardown_timeout_s":null,"orphan_jvms":0,"acceptance_checks_passed":5}

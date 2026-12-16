@@ -1,0 +1,98 @@
+package com.aiworkscheduler.account;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.security.Principal;
+
+@RestController
+@RequestMapping("/api/auth")
+class AccountController {
+
+    private final JdbcClient jdbc;
+    private final PasswordEncoder passwords;
+    private final AccountLifecycle lifecycle;
+
+    AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle) {
+        this.jdbc = jdbc;
+        this.passwords = passwords;
+        this.lifecycle = lifecycle;
+    }
+
+    @GetMapping("/csrf")
+    CsrfToken csrf(CsrfToken token) {
+        return token;
+    }
+
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    void register(@Valid @RequestBody Registration request) {
+        AccountLifecycle.validatePasswordBytes(request.password());
+        String email = AccountConfig.normalizeEmail(request.email());
+        try {
+            jdbc.sql("INSERT INTO app_user (email, password_hash) VALUES (:email, :hash)")
+                    .param("email", email)
+                    .param("hash", passwords.encode(request.password()))
+                    .update();
+        } catch (DuplicateKeyException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+    }
+
+    @GetMapping("/me")
+    SessionUser me(Principal principal) {
+        return new SessionUser(principal.getName());
+    }
+
+    @PostMapping("/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void changePassword(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody PasswordChange input,
+                        HttpServletRequest request, HttpServletResponse response) {
+        lifecycle.changePassword(account, input.currentPassword(), input.newPassword());
+        logout(request, response);
+    }
+
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody DeleteAccount input,
+                HttpServletRequest request, HttpServletResponse response) {
+        lifecycle.delete(account, input.currentPassword());
+        logout(request, response);
+    }
+
+    private void logout(HttpServletRequest request, HttpServletResponse response) {
+        new SecurityContextLogoutHandler().logout(request, response, SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    record Registration(
+            @NotBlank @Email @Size(max = 254) String email,
+            @NotBlank @Size(min = 12, max = 72) String password
+    ) {}
+
+    record SessionUser(String email) {}
+
+    record PasswordChange(@NotBlank @Size(max = 72) String currentPassword,
+                          @NotBlank @Size(min = 12, max = 72) String newPassword) {}
+
+    record DeleteAccount(@NotBlank @Size(max = 72) String currentPassword) {}
+}

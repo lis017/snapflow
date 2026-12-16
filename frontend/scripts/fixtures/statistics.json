@@ -1,0 +1,39 @@
+{
+  "cases": [
+    "monthly count",
+    "empty month",
+    "status buckets",
+    "account isolation",
+    "mobile 390px"
+  ],
+  "owner": [
+    {
+      "name": "통계 신청",
+      "status": "APPLIED"
+    },
+    {
+      "name": "통계 완료",
+      "status": "REVIEW_COMPLETED"
+    }
+  ],
+  "other": {
+    "name": "다른 계정",
+    "status": "SELECTED"
+  },
+  "expected": {
+    "monthlyRegistered": 2,
+    "unknownRegistration": 0,
+    "statusCounts": {
+      "APPLIED": 1,
+      "SELECTED": 0,
+      "VISITED": 0,
+      "REVIEW_COMPLETED": 1
+    }
+  },
+  "statusRows": [
+    "신청1",
+    "선정0",
+    "방문0",
+    "리뷰 완료1"
+  ]
+}

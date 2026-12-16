@@ -1,0 +1,19 @@
+# id	proposed	evidence	reference	expected
+iso	2026-12-31	2026-12-31		2026-12-31
+korean	2026-12-02	2026년 12월 2일		2026-12-02
+korean-flex-spacing	2026-01-02	2026년1월  2일		2026-01-02
+leap	2028-02-29	2028-02-29		2028-02-29
+invalid	2026-02-29	2026년 2월 29일		
+invalid-format	2026-2-01	2026년 2월 1일		
+no-year	2026-02-01	2월 1일		
+mismatch	2026-12-02	2026-12-03		
+today	2026-12-31	오늘	2026-12-31	2026-12-31
+tomorrow-rollover	2027-01-01	내일	2026-12-31	2027-01-01
+day-after	2027-01-02	모레	2026-12-31	2027-01-02
+missing-reference	2026-12-31	내일		
+ambiguous	2026-12-31	2026-12-31 또는 2027-01-01		
+unsupported	2026-12-31	이번 주 목요일	2026-12-30	
+out-of-storage-range	0999-12-31	0999-12-31		
+overshoot-storage-range	+10000-01-01	내일	9999-12-31	
+absent-evidence	2026-12-31			
+whitespace	2026-12-31	  2026-12-31  		2026-12-31

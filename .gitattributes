@@ -1,0 +1,4 @@
+* text=auto
+backend/mvnw text eol=lf
+backend/mvnw.cmd text eol=crlf
+scripts/start-release.sh text eol=lf

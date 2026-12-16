@@ -1,0 +1,26 @@
+{
+  "mode": "final",
+  "backendReused": false,
+  "status": "passed",
+  "seconds": 43.95,
+  "stages": [
+    {
+      "name": "common-checks",
+      "seconds": 36.11,
+      "passed": true
+    },
+    {
+      "name": "browser-registration",
+      "seconds": 7.76,
+      "passed": true
+    }
+  ],
+  "checks": [
+    "PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨",
+    "PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID",
+    "PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409",
+    "PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨",
+    "PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시"
+  ],
+  "failure": null
+}

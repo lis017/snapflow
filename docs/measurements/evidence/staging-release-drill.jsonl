@@ -1,0 +1,8 @@
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"deployed","release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"running-probe","sample":1,"release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"running-probe","sample":2,"release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"running-probe","sample":3,"release":"candidate","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"detected","seconds":1.05,"failure":"/assets/index-BRW3lbWB.js expected HTTP 200, received 404"}
+{"phase":"deployed","release":"previous","entry":"/assets/index-BRW3lbWB.js","checks":4}
+{"phase":"recovered","seconds":3.7,"checks":4}

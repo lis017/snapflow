@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+export async function verifyRegistration(page, month) {
+  const endpoint = '/api/campaigns';
+  const routePattern = '**' + endpoint;
+  const name = '브라우저 검증 체험단';
+  const date = month + '-18';
+  const updatedDate = month + '-21';
+  let submitCount = 0;
+  let replay;
+  let conflict;
+
+  await page.getByRole('button', { name: '내 체험단', exact: true }).click();
+  await page.getByRole('button', { name: '체험단 등록', exact: true }).click();
+  await page.getByLabel('체험단 이름', { exact: true }).fill(name);
+  await page.getByLabel('방문일', { exact: true }).fill(date);
+
+  await page.route(routePattern, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    submitCount++;
+    const original = await route.request().allHeaders();
+    const headers = { ...original, 'idempotency-key': original['idempotency-key'] ?? randomUUID() };
+    const [first, duplicate] = await Promise.all([route.fetch({ headers }), route.fetch({ headers })]);
+    replay = {
+      ids: [(await first.json()).id, (await duplicate.json()).id],
+      statuses: [first.status(), duplicate.status()],
+      keySentByBrowser: Boolean(original['idempotency-key']),
+    };
+    if (replay.ids[0] === replay.ids[1] && replay.ids[0] != null) {
+      const changed = { ...route.request().postDataJSON(), name: '다른 내용' };
+      conflict = (await route.fetch({ headers, postData: changed })).status();
+    }
+    await route.fulfill({ response: first });
+  });
+
+  try {
+    await page.getByRole('button', { name: '저장', exact: true }).dblclick();
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+  } finally {
+    await page.unroute(routePattern);
+  }
+  console.log('PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨');
+
+  assert.ok(replay);
+  assert.equal(replay.statuses.every((status) => status === 200 || status === 201), true);
+  assert.ok(replay.ids[0] != null);
+  const persisted = await (await page.request.get(endpoint)).json();
+  const matches = persisted.filter((item) => item.name === name);
+  assert.equal(matches.length, 1,
+    `등록 재전송: 같은 요청 2회 뒤 저장본 1개가 필요하지만 ${matches.length}개 (서버 ID ${replay.ids.join(', ')})`);
+  assert.equal(replay.ids[0], replay.ids[1]);
+  assert.equal(submitCount, 1);
+  assert.equal(replay.keySentByBrowser, true);
+  console.log('PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID');
+  assert.equal(conflict, 409);
+  console.log('PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409');
+
+  await page.getByRole('button', { name: name + ' 수정', exact: true }).click();
+  await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
+  await page.getByLabel('방문일', { exact: true }).fill(updatedDate);
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await card.getByText('선정', { exact: true }).waitFor();
+  const updated = (await (await page.request.get(endpoint)).json()).find((item) => item.id === replay.ids[0]);
+  assert.equal(updated?.visitDate, updatedDate, '수정한 방문일을 서버에 저장해야 함');
+  await card.getByText(updatedDate, { exact: true }).waitFor();
+  console.log('PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨');
+
+  await page.getByRole('button', { name: '월간 일정', exact: true }).click();
+  const event = page.getByRole('listitem').filter({ hasText: name });
+  await event.waitFor();
+  assert.equal(await event.count(), 1);
+  assert.equal(await event.locator('time').getAttribute('datetime'), updatedDate);
+  console.log('PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시');
+
+  if (process.env.REGISTRATION_SCREENSHOT) {
+    await page.screenshot({ path: process.env.REGISTRATION_SCREENSHOT, fullPage: true });
+  }
+  console.log('Registration acceptance: 5/5');
+}

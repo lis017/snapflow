@@ -1,0 +1,3 @@
+{"round":"direct-jdk-1","variant":"before","commit":"98f9a97","browser_until_pass_s":5.52,"teardown_s":0.2,"acceptance_checks_passed":5}
+{"round":"direct-jdk-2","variant":"before","commit":"98f9a97","browser_until_pass_s":5.46,"teardown_s":0.23,"acceptance_checks_passed":5}
+{"round":"direct-jdk-3","variant":"before","commit":"98f9a97","browser_until_pass_s":5.53,"teardown_s":0.2,"acceptance_checks_passed":5}

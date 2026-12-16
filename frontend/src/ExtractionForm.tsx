@@ -1,0 +1,178 @@
+import { useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
+import { ApiError, api, errorMessage, type Draft } from './api';
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+function ScreenshotEditor({ canvasRef, ready, onReady, busy }: {
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  ready: boolean;
+  onReady: (ready: boolean) => void;
+  busy: boolean;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  const selected = useRef(0);
+  const anchor = useRef<{ x: number; y: number } | null>(null);
+
+  async function load(next: File | null) {
+    const selection = ++selected.current;
+    setFile(next);
+    setError('');
+    onReady(false);
+    if (!next) return;
+    if (!['image/png', 'image/jpeg'].includes(next.type) || next.size > MAX_FILE_BYTES) {
+      setError('5MB 이하의 PNG 또는 JPEG를 선택해 주세요.');
+      return;
+    }
+    try {
+      const image = await createImageBitmap(next);
+      try {
+        const canvas = canvasRef.current;
+        if (!canvas || selection !== selected.current) return;
+        const scale = Math.min(1, 3400 / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('No canvas context');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        onReady(true);
+      } finally {
+        image.close();
+      }
+    } catch {
+      if (selection === selected.current) setError('이미지를 열 수 없습니다.');
+    }
+  }
+
+  function position(event: PointerEvent<HTMLCanvasElement>) {
+    const canvas = event.currentTarget;
+    const bounds = canvas.getBoundingClientRect();
+    const x = (event.clientX - bounds.left - canvas.clientLeft) * canvas.width / canvas.clientWidth;
+    const y = (event.clientY - bounds.top - canvas.clientTop) * canvas.height / canvas.clientHeight;
+    return {
+      x: Math.max(0, Math.min(canvas.width, x)),
+      y: Math.max(0, Math.min(canvas.height, y)),
+    };
+  }
+
+  function mask(event: PointerEvent<HTMLCanvasElement>) {
+    const start = anchor.current;
+    anchor.current = null;
+    if (!start || busy) return;
+    const end = position(event);
+    const context = event.currentTarget.getContext('2d');
+    if (!context) return;
+    context.fillStyle = '#000';
+    context.fillRect(Math.min(start.x, end.x), Math.min(start.y, end.y),
+      Math.abs(end.x - start.x), Math.abs(end.y - start.y));
+  }
+
+  return (
+    <div className="extraction-fields">
+      <label>스크린샷<input type="file" accept="image/png,image/jpeg" disabled={busy}
+        onChange={(event) => { void load(event.target.files?.[0] ?? null); }} /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      {ready && <div className="mask-controls">
+        <p className="muted">보낼 이미지에서 이름이나 연락처 등 가릴 영역을 드래그하세요. 키보드 사용 시 가린 파일로 바꿔 올릴 수 있습니다.</p>
+        <button type="button" disabled={busy} onClick={() => { void load(file); }}>가림 초기화</button>
+      </div>}
+      <canvas ref={canvasRef} className="screenshot-preview" hidden={!ready} aria-label="전송할 스크린샷"
+        onPointerDown={(event) => {
+          if (ready && !busy && event.isPrimary && event.button === 0) {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            anchor.current = position(event);
+          }
+        }}
+        onPointerUp={(event) => { if (event.isPrimary) mask(event); }}
+        onPointerCancel={() => { anchor.current = null; }}
+        onLostPointerCapture={() => { anchor.current = null; }} />
+    </div>
+  );
+}
+
+function encodeImage(canvas: HTMLCanvasElement, type: string) {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Image encoding failed')), type, 0.92);
+  });
+}
+
+export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
+  onDraft: (draft: Draft) => void;
+  onManual: () => void;
+  onCancel: () => void;
+  onSignedOut: () => void;
+}) {
+  const [mode, setMode] = useState<'text' | 'image'>('text');
+  const [imageReady, setImageReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (mode === 'text' && !String(data.get('text') ?? '').trim()) {
+      setError('분석할 문자를 입력해 주세요.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      if (mode === 'image') {
+        if (!imageReady || !canvas.current) return;
+        let blob = await encodeImage(canvas.current, 'image/png');
+        if (blob.size > MAX_FILE_BYTES) blob = await encodeImage(canvas.current, 'image/jpeg');
+        if (blob.size > MAX_FILE_BYTES) {
+          setError('전송할 이미지가 너무 큽니다. 필요한 영역만 잘라 다시 선택해 주세요.');
+          return;
+        }
+        data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
+      }
+      onDraft(await api<Draft>('/campaigns/extract', { method: 'POST', body: data }));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="extraction-title">
+      <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+      <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
+        <button type="button" aria-pressed={mode === 'text'} disabled={busy} onClick={() => {
+          setMode('text');
+          setError('');
+        }}>텍스트</button>
+        <button type="button" aria-pressed={mode === 'image'} disabled={busy} onClick={() => {
+          if (mode === 'text') setImageReady(false);
+          setMode('image');
+          setError('');
+        }}>스크린샷</button>
+      </div>
+      <form onSubmit={submit}>
+        <div className="extraction-fields">
+          {mode === 'text' ? <label>문자 내용
+            <textarea name="text" rows={5} maxLength={6000} required readOnly={busy}
+              placeholder="체험단 안내를 붙여넣고 개인정보를 지워 주세요." />
+          </label> : <ScreenshotEditor canvasRef={canvas} ready={imageReady} onReady={setImageReady} busy={busy} />}
+          <label>메시지 작성일 (선택)
+            <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
+          </label>
+          <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+          {error && <p role="alert" className="error">{error}</p>}
+        </div>
+        <div className="actions">
+          <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
+            {busy ? '분석 중…' : '분석하고 검토하기'}
+          </button>
+          <button type="button" disabled={busy} onClick={onManual}>직접 등록</button>
+          <button type="button" disabled={busy} onClick={onCancel}>취소</button>
+        </div>
+      </form>
+    </section>
+  );
+}
