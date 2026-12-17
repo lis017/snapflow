@@ -10,6 +10,8 @@
 - V6 적용 시간은 같은 합성 데이터 100,000건이 있는 별도 V5 스키마에서, V6 파일의 `CREATE INDEX` 3개를 순서대로 실행한 시간이다. Flyway 메타데이터 처리, 통계 갱신, 서비스 재시작 시간은 측정 범위 밖이다.
 - 측정은 DB 내부 단일 세션을 기준으로 했다. API 응답 시간, 실제 사용자 부하, 동시 쓰기 중 마이그레이션 잠금은 따로 재지 않았다. [MySQL 타이머](https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_sysdate) · [MySQL 인덱스 DDL](https://dev.mysql.com/doc/refman/8.4/en/innodb-online-ddl-operations.html)
 
+[등록·수정 API 부하 중 V6 실행 실험](mysql-schedule-live-migration.md)에서 별도로 API p95와 메타데이터 락 대기를 비교했다.
+
 ## 결과
 
 각 회차의 500건 실행 시간을 건수로 나눈 뒤 12회 중앙값을 비교했다. 건별 지연시간 분포는 측정하지 않았다. 변화율은 반올림 전 중앙값으로 계산했다.
