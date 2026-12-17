@@ -42,4 +42,4 @@ MySQL 8.0.45의 같은 컨테이너에서 합성 캠페인 100,000건을 사용�
 2. 기준 커밋 `30cd503`의 `CampaignStore.inMonth` 쿼리에 사용자 1, `2027-01-01`~`2027-01-31`을 전달해 `EXPLAIN ANALYZE`를 실행한다.
 3. [V6 인덱스](../../backend/src/main/resources/db/migration/V6__campaign_schedule_indexes.sql)를 적용하고 `ANALYZE TABLE campaign`을 실행한다. 같은 조건으로 기존 쿼리와 [수정한 쿼리](../../backend/src/main/java/com/aiworkscheduler/campaign/CampaignStore.java)를 비교한다.
 
-추가 인덱스는 일정 등록과 변경 시 유지 비용이 발생한다. 쓰기 성능과 운영 DB 마이그레이션 시간은 미측정이다.
+[추가 인덱스의 등록·수정 비용과 V6 적용 시간](mysql-schedule-write-cost.md)에서 같은 합성 데이터로 후속 검증했다.
