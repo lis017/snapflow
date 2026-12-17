@@ -2,6 +2,12 @@ name: Deploy SnapFlow to EKS
 
 on:
   workflow_dispatch:
+    inputs:
+      exercise_index_gate:
+        description: Apply the synthetic two-index plan on an isolated exercise cluster
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +21,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: eks
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
@@ -23,6 +29,8 @@ jobs:
       EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
       EKS_NAMESPACE: ${{ vars.EKS_NAMESPACE }}
       PUBLIC_URL: ${{ vars.PUBLIC_DEPLOYMENT_URL }}
+      EXERCISE_INDEX_GATE: ${{ inputs.exercise_index_gate }}
+      EKS_EXERCISE_ENABLED: ${{ vars.EKS_EXERCISE_ENABLED }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -43,6 +51,9 @@ jobs:
         run: |
           [[ -n "$AWS_ROLE_TO_ASSUME" && -n "$AWS_REGION" && -n "$ECR_REPOSITORY" ]]
           [[ -n "$EKS_CLUSTER" && -n "$EKS_NAMESPACE" && "$PUBLIC_URL" == https://* ]]
+          if [[ "$EXERCISE_INDEX_GATE" == true ]]; then
+            [[ "$EKS_EXERCISE_ENABLED" == true && "$EKS_CLUSTER" == snapflow-gate-lab-* ]]
+          fi
       - name: Authenticate to AWS
         uses: aws-actions/configure-aws-credentials@v5
         with:
@@ -64,16 +75,27 @@ jobs:
           fi
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "RELEASE_IMAGE=$repository@$digest" >> "$GITHUB_ENV"
+      - name: Admit the hosted runner to the exercise endpoint
+        if: inputs.exercise_index_gate
+        id: runner_access
+        run: bash scripts/eks-runner-access.sh open
       - name: Gate schema and roll out application
         shell: bash
         run: |
           aws eks update-kubeconfig --name "$EKS_CLUSTER"
-          node scripts/deploy-kubernetes.mjs "$EKS_NAMESPACE" "$RELEASE_IMAGE" "$GITHUB_SHA" 2>&1 | tee deployment.log
+          plan=()
+          if [[ "$EXERCISE_INDEX_GATE" == true ]]; then
+            plan=(deploy/kubernetes/index-gate-exercise.json)
+          fi
+          node scripts/deploy-kubernetes.mjs "$EKS_NAMESPACE" "$RELEASE_IMAGE" "$GITHUB_SHA" "${plan[@]}" 2>&1 | tee deployment.log
       - name: Verify released SHA on HTTPS
         shell: bash
         run: |
           [[ "$PUBLIC_URL" == https://* ]]
           node scripts/staging-release.mjs check "$PUBLIC_URL" "$GITHUB_SHA" 2>&1 | tee deployment-smoke.jsonl
+      - name: Remove hosted runner access
+        if: always() && steps.runner_access.outcome != 'skipped' && inputs.exercise_index_gate
+        run: bash scripts/eks-runner-access.sh close
       - uses: actions/upload-artifact@v6
         if: always()
         with:

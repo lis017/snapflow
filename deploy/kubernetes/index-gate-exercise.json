@@ -1,0 +1,7 @@
+{
+  "table": "campaign",
+  "indexes": [
+    { "name": "exercise_owner_status_idx", "columns": ["owner_id", "status"] },
+    { "name": "exercise_owner_reapply_status_idx", "columns": ["owner_id", "reapply_date", "status"] }
+  ]
+}
