@@ -1,5 +1,7 @@
 # SnapFlow Kubernetes 롤아웃 실습
 
+실제 배포 워크플로에서 다음 인덱스 추가를 적용하는 방법은 [배포 전 마이그레이션 가드](../../docs/measurements/guarded-index-deployment.md)를 참고한다.
+
 격리된 네임스페이스에 SnapFlow와 실습용 MySQL을 배치한다. MySQL은 클러스터 내부 Service이며 Pod가 교체되면 실습 데이터가 초기화된다. SnapFlow Deployment는 홈페이지 readiness 검사와 `maxUnavailable: 0`으로 후보 Pod가 준비될 때까지 기존 Pod를 유지한다. [Kubernetes 롤링 업데이트](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/)
 
 EKS 실습은 [eksctl 설정](eksctl.yaml)을 복사해 고유 클러스터 이름과 관리자 공인 IPv4 `/32`를 넣고 시작한다. 단일 워커는 퍼블릭 서브넷을 사용하며 SSH와 NAT 게이트웨이는 끈다. ECR에는 이 실습의 이미지 3개만 저장한다. [eksctl 클러스터 구성](https://docs.aws.amazon.com/eks/latest/eksctl/creating-and-managing-clusters.html)
