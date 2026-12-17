@@ -1,0 +1,21 @@
+MySQL 8.4 | synthetic schedule query | run 1 per mode
+
+Before, OR without date indexes
+-> Filter: ((campaign.visit_date between '2027-01-01' and '2027-01-31') or (campaign.review_due_date between '2027-01-01' and '2027-01-31') or (campaign.reapply_date between '2027-01-01' and '2027-01-31'))  (cost=2362 rows=14721) (actual time=0.172..83.6 rows=956 loops=1)
+    -> Index lookup on campaign using campaign_owner_registration_key_idx (owner_id=1)  (cost=2362 rows=49459) (actual time=0.131..60.6 rows=68000 loops=1)
+
+Control, OR with date indexes
+-> Filter: ((campaign.visit_date between '2027-01-01' and '2027-01-31') or (campaign.review_due_date between '2027-01-01' and '2027-01-31') or (campaign.reapply_date between '2027-01-01' and '2027-01-31'))  (cost=2362 rows=14721) (actual time=0.174..77.2 rows=956 loops=1)
+    -> Index lookup on campaign using campaign_owner_registration_key_idx (owner_id=1)  (cost=2362 rows=49459) (actual time=0.133..54.6 rows=68000 loops=1)
+
+After, UNION on date indexes
+-> Nested loop inner join  (cost=799 rows=1194) (actual time=0.531..1.72 rows=956 loops=1)
+    -> Table scan on scheduled  (cost=364..382 rows=1194) (actual time=0.528..0.599 rows=956 loops=1)
+        -> Union materialize with deduplication  (cost=364..364 rows=1194) (actual time=0.527..0.527 rows=956 loops=1)
+            -> Filter: ((campaign.owner_id = 1) and (campaign.visit_date between '2027-01-01' and '2027-01-31'))  (cost=90.1 rows=440) (actual time=0.0143..0.159 rows=440 loops=1)
+                -> Covering index range scan on campaign using campaign_owner_visit_idx over (owner_id = 1 AND '2027-01-01' <= visit_date <= '2027-01-31')  (cost=90.1 rows=440) (actual time=0.013..0.0762 rows=440 loops=1)
+            -> Filter: ((campaign.owner_id = 1) and (campaign.review_due_date between '2027-01-01' and '2027-01-31'))  (cost=74.3 rows=362) (actual time=0.00652..0.12 rows=362 loops=1)
+                -> Covering index range scan on campaign using campaign_owner_review_due_idx over (owner_id = 1 AND '2027-01-01' <= review_due_date <= '2027-01-31')  (cost=74.3 rows=362) (actual time=0.00614..0.0526 rows=362 loops=1)
+            -> Filter: ((campaign.owner_id = 1) and (campaign.reapply_date between '2027-01-01' and '2027-01-31'))  (cost=80.4 rows=392) (actual time=0.0068..0.129 rows=392 loops=1)
+                -> Covering index range scan on campaign using campaign_owner_reapply_idx over (owner_id = 1 AND '2027-01-01' <= reapply_date <= '2027-01-31')  (cost=80.4 rows=392) (actual time=0.00647..0.0568 rows=392 loops=1)
+    -> Single-row index lookup on campaign using PRIMARY (id=scheduled.campaign_id)  (cost=0.25 rows=1) (actual time=0.00103..0.00105 rows=1 loops=956)

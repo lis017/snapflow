@@ -46,11 +46,16 @@ class CampaignStore {
     List<Campaign> inMonth(long owner, YearMonth month) {
         return jdbc.sql("""
                 SELECT %s FROM campaign
-                WHERE owner_id = :owner AND (
-                    visit_date BETWEEN :first AND :last
-                    OR review_due_date BETWEEN :first AND :last
-                    OR reapply_date BETWEEN :first AND :last
-                )
+                JOIN (
+                    SELECT id AS campaign_id FROM campaign
+                    WHERE owner_id = :owner AND visit_date BETWEEN :first AND :last
+                    UNION
+                    SELECT id FROM campaign
+                    WHERE owner_id = :owner AND review_due_date BETWEEN :first AND :last
+                    UNION
+                    SELECT id FROM campaign
+                    WHERE owner_id = :owner AND reapply_date BETWEEN :first AND :last
+                ) AS scheduled ON campaign.id = scheduled.campaign_id
                 """.formatted(COLUMNS))
                 .param("owner", owner)
                 .param("first", month.atDay(1), Types.DATE)
