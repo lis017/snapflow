@@ -67,11 +67,27 @@ jobs:
         shell: bash
         run: |
           repository="$REGISTRY/$ECR_REPOSITORY"
-          digest=$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --query "imageIds[?imageTag=='$GITHUB_SHA'].imageDigest | [0]" --output text)
+          release_digest() {
+            aws ecr list-images --repository-name "$ECR_REPOSITORY" \
+              --query "imageIds[?imageTag=='$GITHUB_SHA'].imageDigest | [0]" --output text
+          }
+          digest=$(release_digest)
           if [[ -z "$digest" || "$digest" == None ]]; then
             docker build --platform linux/amd64 -t "$repository:$GITHUB_SHA" .
-            docker push "$repository:$GITHUB_SHA"
-            digest=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids "imageTag=$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)
+            for attempt in 1 2 3; do
+              if docker push "$repository:$GITHUB_SHA"; then
+                digest=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+                  --image-ids "imageTag=$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)
+                break
+              fi
+              # Check the immutable tag in case ECR received it before the connection failed.
+              digest=$(release_digest)
+              [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] && break
+              if (( attempt < 3 )); then
+                printf 'ECR push failed on attempt %d; retrying the same image\n' "$attempt" >&2
+                sleep "$((attempt * 5))"
+              fi
+            done
           fi
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "RELEASE_IMAGE=$repository@$digest" >> "$GITHUB_ENV"

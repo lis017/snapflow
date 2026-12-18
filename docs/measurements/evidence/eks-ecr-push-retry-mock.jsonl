@@ -1,0 +1,5 @@
+{"version":"before","scenario":"transient","exit":1,"builds":1,"pushes":1,"imageAvailableToRollout":false}
+{"version":"after","scenario":"transient","exit":0,"builds":1,"pushes":2,"imageAvailableToRollout":true}
+{"version":"after","scenario":"lost-response","exit":0,"builds":1,"pushes":1,"imageAvailableToRollout":true}
+{"version":"after","scenario":"always-fail","exit":1,"builds":1,"pushes":3,"imageAvailableToRollout":false}
+{"version":"after","scenario":"already-present","exit":0,"builds":0,"pushes":0,"imageAvailableToRollout":true}
