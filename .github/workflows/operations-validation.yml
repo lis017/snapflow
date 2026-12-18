@@ -24,10 +24,10 @@ jobs:
   release-lab:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      KUBECONFIG: ${{ runner.temp }}/snapflow-release-kubeconfig
     steps:
       - uses: actions/checkout@v6
+      - name: Use a dedicated kubeconfig
+        run: printf 'KUBECONFIG=%s/snapflow-release-kubeconfig\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
