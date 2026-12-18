@@ -106,6 +106,8 @@ jobs:
           node scripts/deploy-kubernetes.mjs "$EKS_NAMESPACE" "$RELEASE_IMAGE" "$GITHUB_SHA" "${plan[@]}" 2>&1 | tee deployment.log
       - name: Verify released SHA on HTTPS
         shell: bash
+        env:
+          SMOKE_RETRY_NETWORK: 'true'
         run: |
           [[ "$PUBLIC_URL" == https://* ]]
           node scripts/staging-release.mjs check "$PUBLIC_URL" "$GITHUB_SHA" 2>&1 | tee deployment-smoke.jsonl

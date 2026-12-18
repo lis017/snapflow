@@ -217,20 +217,34 @@ if (mode === 'k8s-compare' && target && expectedRelease && extraArgs.length === 
 } else if (['check', 'watch'].includes(mode) && target && !extraArgs.length) {
   const url = new URL(target);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) base URL.');
+  const retryNetwork = mode === 'check' && process.env.SMOKE_RETRY_NETWORK === 'true';
   while (true) {
     const started = performance.now();
-    try {
-      const result = await probe(url);
-      if (expectedRelease && result.release !== expectedRelease) {
-        throw new Error('Expected release ' + expectedRelease + ', received ' + (result.release ?? 'none'));
+    const networkErrors = [];
+    while (true) {
+      try {
+        const result = await probe(url);
+        if (expectedRelease && result.release !== expectedRelease) {
+          throw new Error('Expected release ' + expectedRelease + ', received ' + (result.release ?? 'none'));
+        }
+        console.log(JSON.stringify({ at: new Date().toISOString(), status: 'pass', ...result,
+          seconds: elapsedSeconds(started), ...(retryNetwork && { networkErrors }) }));
+        break;
+      } catch (error) {
+        const cause = error.cause?.cause ?? error.cause ?? error;
+        const transport = cause.name === 'TimeoutError' || /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT))$/.test(cause.code ?? '');
+        if (retryNetwork && transport && networkErrors.length < 2) {
+          networkErrors.push({ reason: error.message, code: cause.code ?? cause.name });
+          await wait(networkErrors.length * 1000);
+          continue;
+        }
+        console.error(JSON.stringify({ at: new Date().toISOString(), status: 'fail', reason: error.message,
+          seconds: elapsedSeconds(started), ...(retryNetwork && { networkErrors }) }));
+        process.exitCode = 1;
+        break;
       }
-      console.log(JSON.stringify({ at: new Date().toISOString(), status: 'pass', ...result, seconds: elapsedSeconds(started) }));
-    } catch (error) {
-      console.error(JSON.stringify({ at: new Date().toISOString(), status: 'fail', reason: error.message, seconds: elapsedSeconds(started) }));
-      process.exitCode = 1;
-      break;
     }
-    if (mode === 'check') break;
+    if (mode === 'check' || process.exitCode) break;
     await wait(5000);
   }
 } else if (['drill', 'compare'].includes(mode) && !target) {

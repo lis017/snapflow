@@ -48,18 +48,16 @@ function child(bin, args) {
   return { process, done, output: () => output };
 }
 
-async function hold(active) {
+async function holdReader() {
   const conn = child('kubectl', [...kubeArgs, ...dbArgs]);
   conn.process.stdin.write(`SELECT CONCAT('holder:', CONNECTION_ID());
     START TRANSACTION; SELECT id FROM campaign LIMIT 1; SELECT 'holder-ready';\n`);
   await until(() => conn.output().includes('holder-ready'), 30000);
   const id = conn.output().match(/holder:(\d+)/)?.[1];
   assert.ok(id);
-  if (active) {
-    conn.process.stdin.write('DO SLEEP(1500);\n');
-    await until(() => sql(`SELECT COUNT(*) FROM information_schema.PROCESSLIST
-      WHERE ID=${id} AND COMMAND='Query' AND INFO LIKE 'DO SLEEP%';`) === '1', 30000);
-  }
+  conn.process.stdin.write('DO SLEEP(1500);\n');
+  await until(() => sql(`SELECT COUNT(*) FROM information_schema.PROCESSLIST
+    WHERE ID=${id} AND COMMAND='Query' AND INFO LIKE 'DO SLEEP%';`) === '1', 30000);
   return { id, async release() {
     sql(`KILL ${id};`);
     conn.process.stdin.end();
@@ -136,8 +134,8 @@ await mkdir(evidence, { recursive: true });
 assert.equal(sql(countSql), '0', 'Use a fresh exercise database');
 const before = deployment();
 
-// The idle holder is kept until the actual pre-deploy Job reports failure.
-const idle = await hold(false);
+// Keep the same active reader in both cases and vary only when its lock is released.
+const persistent = await holdReader();
 let failedRun;
 try {
   const seen = new Set(JSON.parse(kube(['get', 'jobs', '-o', 'json'])).items.map(job => job.metadata.name));
@@ -156,24 +154,26 @@ try {
   assert.deepEqual(deployment(), before);
   await record({ event: 'blocked_rollout', runId: failedRun, indexes: 0, deployment: before });
 } finally {
-  await idle.release();
+  await persistent.release();
 }
 const failed = await runResult(failedRun, 'failure');
-assert.equal(failed.events.filter(event => event.event === 'preflight_timeout').length, 3);
+assert.equal(failed.events.filter(event => event.event === 'ddl_lock_timeout').length, 3);
 await record({ event: 'failed_workflow_verified', ...failed, dir: undefined });
 
 sql(`UPDATE performance_schema.setup_consumers SET ENABLED='YES'
   WHERE NAME IN ('events_statements_current','events_statements_history_long');
   TRUNCATE TABLE performance_schema.events_statements_history_long;`);
-const active = await hold(true);
+const active = await holdReader();
 const watcher = releaseAfterTimeout(active.id);
 let passed;
 try {
   const id = await dispatch();
-  const finished = await runResult(id, 'success');
-  const watched = await watcher.done;
-  assert.equal(watched.code, 0, watched.output);
-  assert.match(watched.output, /indexes-after-timeout:0/);
+  const watched = watcher.done.then(async ({code, output}) => {
+    assert.equal(code, 0, output);
+    assert.match(output, /indexes-after-timeout:0/);
+    await record({ event: 'verified_index_count_before_lock_release', runId: id, indexes: 0 });
+  });
+  const [finished] = await Promise.all([runResult(id, 'success'), watched]);
   assert.ok(finished.events.some(event => event.event === 'ddl_lock_timeout'));
   assert.ok(finished.events.some(event => event.event === 'applied' && event.attempt > 1));
   assert.equal(sql(countSql), '2');
