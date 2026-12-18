@@ -71,6 +71,8 @@ node scripts/verify.mjs frontend
 
 [Kafka·RabbitMQ 장애 복구, Prometheus·Grafana 계측과 운영 진단, Helm 자동 롤백 재현](deploy/operations/README.md)
 
+[Kafka 파티션 분산·컨슈머 장애 복구](docs/measurements/kafka-partition-recovery.md) · [독립 검색 서비스·트래픽 전환 운영 실험](docs/measurements/operations-depth.md)
+
 ## 통계·계정·모바일 설치
 
 - 기본 통계는 서울 시간 기준 월 등록 건수와 현재 상태별 건수를 표시한다. 등록 시각 기록을 도입하기 전에 생성된 항목은 등록월 미기록으로 표시한다.
