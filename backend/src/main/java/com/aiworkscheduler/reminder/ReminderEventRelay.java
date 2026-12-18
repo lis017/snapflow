@@ -1,0 +1,45 @@
+package com.aiworkscheduler.reminder;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.scheduling.annotation.Scheduled;
+
+class ReminderEventRelay {
+    private final ReminderOutbox outbox;
+    private final ReminderEventWire wire;
+    private final ObjectMapper json;
+    private final Counter failures;
+
+    ReminderEventRelay(ReminderOutbox outbox, ReminderEventWire wire, ObjectMapper json, MeterRegistry registry) {
+        this.outbox = outbox;
+        this.wire = wire;
+        this.json = json;
+        this.failures = registry.counter("snapflow.reminder.relay.failures");
+    }
+
+    @Scheduled(fixedDelayString = "${app.reminder-events.poll-delay:PT5S}", initialDelayString = "${app.reminder-events.initial-delay:PT0S}", scheduler = "reminderEventScheduler")
+    void relay() {
+        for (var event : outbox.pending()) {
+            try {
+                wire.publish(event.kind().name(), json.writeValueAsString(event));
+                outbox.published(event.id());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception failed) {
+                failures.increment();
+                return;
+            }
+        }
+    }
+
+    static ReminderOutbox.Event decode(ObjectMapper json, String payload) throws JsonProcessingException {
+        return json.readValue(payload, ReminderOutbox.Event.class);
+    }
+}
+
+interface ReminderEventWire {
+    void publish(String key, String body) throws Exception;
+}

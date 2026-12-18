@@ -32,6 +32,8 @@ function run(directory, command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+if (scope === 'all') run('scripts', 'node', ['--test', 'tests/diagnose-reminders.test.mjs']);
+
 if (scope !== 'frontend') {
   const mavenArgs = ['--batch-mode', '--no-transfer-progress'];
   mavenArgs.push(...(scope === 'all' ? ['clean', 'verify'] : ['test']));

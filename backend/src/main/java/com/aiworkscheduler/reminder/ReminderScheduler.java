@@ -21,7 +21,18 @@ class ReminderClock {
 @Configuration
 @EnableScheduling
 @ConditionalOnProperty(name = "app.reminders.scheduler-enabled", havingValue = "true", matchIfMissing = true)
-class ReminderScheduling {}
+class ReminderScheduling {
+    private final ReminderScheduler scheduler;
+
+    ReminderScheduling(ReminderScheduler scheduler) {
+        this.scheduler = scheduler;
+    }
+
+    @Scheduled(fixedDelayString = "${app.reminders.poll-delay:PT1M}")
+    void poll() {
+        scheduler.sendDue();
+    }
+}
 
 @Component
 class ReminderScheduler {

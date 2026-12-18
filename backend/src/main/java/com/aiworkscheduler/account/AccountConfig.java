@@ -1,6 +1,7 @@
 package com.aiworkscheduler.account;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -18,9 +19,11 @@ import java.util.Locale;
 class AccountConfig {
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc, @Value("${management.server.port:-1}") int operationsPort) throws Exception {
         return http
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(request -> request.getLocalPort() == operationsPort
+                                && request.getRequestURI().equals("/actuator/prometheus")).permitAll()
                         .requestMatchers("/api/auth/csrf", "/api/auth/register", "/api/auth/login", "/error").permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()

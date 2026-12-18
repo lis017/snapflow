@@ -1,0 +1,47 @@
+services:
+  db:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_DATABASE: snapflow
+      MYSQL_USER: snapflow
+      MYSQL_PASSWORD: "${OPS_DB_PASSWORD:?set a local lab password}"
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  app:
+    image: "${OPS_APP_IMAGE:-snapflow-operations:local}"
+    build:
+      context: ../..
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:mysql://db:3306/snapflow?allowPublicKeyRetrieval=true
+      DB_USERNAME: snapflow
+      DB_PASSWORD: "${OPS_DB_PASSWORD:?set a local lab password}"
+      SPRING_PROFILES_ACTIVE: operations
+      OPERATIONS_BIND_ADDRESS: 0.0.0.0
+      REMINDER_EVENTS_MODE: "${REMINDER_EVENTS_MODE:-off}"
+    ports:
+      - "127.0.0.1:18080:8080"
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:19090:9090"
+  grafana:
+    image: grafana/grafana:10.4.2
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${OPS_GRAFANA_PASSWORD:?set a local lab password}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./datasource.yaml:/etc/grafana/provisioning/datasources/snapflow.yaml:ro
+      - ./dashboards.yaml:/etc/grafana/provisioning/dashboards/snapflow.yaml:ro
+      - ./reminder-dashboard.json:/var/lib/grafana/dashboards/reminders.json:ro
+    ports:
+      - "127.0.0.1:13000:3000"
