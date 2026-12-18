@@ -1,0 +1,18 @@
+replicas: 1
+image:
+  repository: snapflow-operations
+  tag: local
+  pullPolicy: IfNotPresent
+releaseId: local
+database:
+  url: jdbc:mysql://mysql:3306/snapflow?allowPublicKeyRetrieval=true
+  username: snapflow
+  existingSecret: mysql-credentials
+  passwordKey: password
+progressDeadlineSeconds: 120
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 768Mi

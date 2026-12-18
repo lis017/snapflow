@@ -1,0 +1,5 @@
+apiVersion: v2
+name: snapflow
+description: SnapFlow app deployment with an existing MySQL and Secret
+type: application
+version: 0.1.0

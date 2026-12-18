@@ -67,6 +67,10 @@ node scripts/verify.mjs frontend
 
 기본 검증에서 `ReminderLifecycleTests`는 알림 유형별 등록→예약 변경→완료 취소→재시도→발송 경로를 재생한다. 브라우저 스모크는 월간 일정의 수신 설정이 새로고침 뒤에도 유지되는지 확인한다.
 
+## 알림 운영 실험
+
+[Kafka·RabbitMQ 장애 복구, Prometheus·Grafana 계측과 운영 진단, Helm 자동 롤백 재현](deploy/operations/README.md)
+
 ## 통계·계정·모바일 설치
 
 - 기본 통계는 서울 시간 기준 월 등록 건수와 현재 상태별 건수를 표시한다. 등록 시각 기록을 도입하기 전에 생성된 항목은 등록월 미기록으로 표시한다.
