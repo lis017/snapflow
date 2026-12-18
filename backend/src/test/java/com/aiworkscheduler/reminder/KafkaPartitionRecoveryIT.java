@@ -69,7 +69,7 @@ class KafkaPartitionRecoveryIT {
                         """);
                 setup.execute("CREATE TABLE lab_duplicates (singleton INT PRIMARY KEY, total INT NOT NULL)");
                 int trial = 0;
-                for (String mode : System.getProperty("kafka.lab.plan", "type").split(",")) {
+                for (String mode : System.getProperty("kafka.lab.plan", "type,reservation,reservation,type,type,reservation").split(",")) {
                     setup.execute("TRUNCATE TABLE lab_projection");
                     setup.execute("DELETE FROM lab_duplicates");
                     setup.execute("INSERT INTO lab_duplicates VALUES (1, 0)");
@@ -126,7 +126,7 @@ class KafkaPartitionRecoveryIT {
             long started = System.nanoTime();
             var sender = pool.submit(() -> {
                 produce(mode, broker, topic, started, published);
-                return null;
+                return elapsed(started);
             });
             boolean drained = false;
             while (elapsed(started) <= 65_000) {
@@ -191,6 +191,12 @@ class KafkaPartitionRecoveryIT {
                     sorted.next();
                     p95 = sorted.getLong(1);
                 }
+                var histogram = new java.util.ArrayList<long[]>();
+                try (var distribution = query.executeQuery("SELECT applied_ms - produced_ms AS latency, COUNT(*) "
+                        + "FROM lab_projection GROUP BY latency ORDER BY latency")) {
+                    while (distribution.next()) histogram.add(new long[]{distribution.getLong(1), distribution.getLong(2)});
+                }
+                emit(log, Map.of("type", "latency", "trial", trial, "mode", mode, "histogram", histogram));
                 try (var stats = query.executeQuery("SELECT total FROM lab_duplicates")) {
                     stats.next();
                     duplicates = stats.getInt(1);
@@ -199,7 +205,7 @@ class KafkaPartitionRecoveryIT {
             assertThat(duplicates).as("all records committed before the crash are replayed").isEqualTo(inFlight).isPositive();
             Map<String, Object> summary = Map.ofEntries(Map.entry("type", "summary"), Map.entry("trial", trial),
                     Map.entry("mode", mode), Map.entry("events", EVENTS), Map.entry("rate", RATE),
-                    Map.entry("published", published), Map.entry("peakLag", peak), Map.entry("p95Ms", p95),
+                    Map.entry("published", published), Map.entry("sendMs", sender.get()), Map.entry("peakLag", peak), Map.entry("p95Ms", p95),
                     Map.entry("killAtMs", kill), Map.entry("reassignMs", reassign), Map.entry("recoveryMs", recovery),
                     Map.entry("duplicatesSuppressed", duplicates), Map.entry("orderViolations", 0),
                     Map.entry("uniqueApplied", EVENTS), Map.entry("baselineHotPartition", HOT_PARTITION));
@@ -230,6 +236,7 @@ class KafkaPartitionRecoveryIT {
                 String kind = kindBucket < 192 ? "VISIT" : kindBucket < 228 ? "REVIEW" : "REAPPLY";
                 String key = switch (mode) {
                     case "type" -> kind;
+                    case "reservation" -> "reminder-" + reservation;
                     default -> throw new IllegalArgumentException(mode);
                 };
                 String data = i + "," + reservation + "," + (i / RESERVATIONS + 1) + "," + System.currentTimeMillis();
