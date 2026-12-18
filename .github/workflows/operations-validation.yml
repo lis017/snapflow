@@ -1,0 +1,68 @@
+name: Operations validation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ops-search/**'
+      - 'deploy/helm/**'
+      - 'deploy/kubernetes/workloads.yaml'
+      - 'scripts/*traffic-release.mjs'
+      - '.github/workflows/operations-validation.yml'
+  pull_request:
+    paths:
+      - 'ops-search/**'
+      - 'deploy/helm/**'
+      - 'deploy/kubernetes/workloads.yaml'
+      - 'scripts/*traffic-release.mjs'
+      - '.github/workflows/operations-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KUBECONFIG: ${{ runner.temp }}/snapflow-release-kubeconfig
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: ops-search/pom.xml
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build application and independent search service
+        run: |
+          docker build --provenance=false --sbom=false -t snapflow-operations:local .
+          docker build --provenance=false --sbom=false -t snapflow-ops-search:local ops-search
+      - name: Gate candidate on dependency fault and replay recovery
+        run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=OperationsIsolationIT test
+      - name: Deploy candidate and previous release to isolated Kubernetes
+        run: |
+          for stage in blue green green-fault; do
+            docker build --provenance=false --sbom=false -f deploy/helm/traffic/Dockerfile --target "$stage" -t "snapflow-release-$stage:local" .
+          done
+          kind create cluster --name snapflow-release-lab --kubeconfig "$KUBECONFIG" --wait 120s
+          kind load docker-image snapflow-release-blue:local snapflow-release-green:local snapflow-release-green-fault:local --name snapflow-release-lab
+          helm lint deploy/helm/snapflow
+          node scripts/prepare-traffic-release.mjs
+      - name: Compare readiness-only routing with gated cutover and rollback
+        run: |
+          set -o pipefail
+          node scripts/verify-traffic-release.mjs baseline | tee release-baseline.jsonl
+          node scripts/verify-traffic-release.mjs guarded | tee release-guarded.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snapflow-release-evidence
+          path: release-*.jsonl
+          if-no-files-found: ignore
+      - name: Remove isolated cluster
+        if: always()
+        run: kind delete cluster --name snapflow-release-lab --kubeconfig "$KUBECONFIG"
