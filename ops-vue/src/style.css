@@ -1,0 +1,17 @@
+:root { color: #182634; background: #f1f4f5; font: 16px/1.5 system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100% - 2rem, 58rem); margin: 2rem auto; }
+h1 { font-size: clamp(1.4rem, 5vw, 2rem); }
+fieldset { display: flex; flex-wrap: wrap; gap: 1rem; background: white; border: 1px solid #abbcca; }
+label { display: grid; gap: .25rem; }
+input { font: inherit; max-width: 100%; }
+.viewport { height: 360px; overflow: auto; background: white; border: 1px solid #abbcca; }
+.viewport:focus-visible { outline: 3px solid #28698c; outline-offset: 2px; }
+.track { position: relative; list-style: none; padding: 0; margin: 0; }
+.row { position: absolute; left: 0; right: 0; height: 36px; display: flex; align-items: center; gap: 1rem;
+  white-space: nowrap; overflow: hidden; border-bottom: 1px solid #e9eef1; padding: 0 .65rem; }
+.row[aria-selected=true] { background: #d8edfa; }
+.summary { overflow: hidden; text-overflow: ellipsis; }
+.selected { overflow-wrap: anywhere; }
+[role=alert] { color: #942622; }
