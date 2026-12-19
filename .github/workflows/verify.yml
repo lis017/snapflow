@@ -49,3 +49,16 @@ jobs:
         run: |
           node --test ops-rag/guide.test.mjs
           node scripts/evaluate-ops-rag.mjs guarded
+      - name: Verify React inquiry cancellation in Chromium
+        working-directory: frontend
+        run: |
+          export SMOKE_BASE_URL=http://127.0.0.1:4542/
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4542 --strictPort &
+          vite=$!
+          trap 'kill "$vite" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$SMOKE_BASE_URL" -o /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/inquiry-lifecycle.mjs guarded

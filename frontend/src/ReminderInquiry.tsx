@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage, eventLabels } from './api';
 
 type Kind = keyof typeof eventLabels;
@@ -19,35 +19,61 @@ const koreanTime = new Intl.DateTimeFormat('ko-KR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul',
 });
 
-export function ReminderInquiry({ campaignId, onSignedOut }: { campaignId: number; onSignedOut: () => void }) {
+export function ReminderInquiry({ campaignId, active, onSignedOut }: {
+  campaignId: number; active: boolean; onSignedOut: () => void;
+}) {
   const [kind, setKind] = useState<Kind>('VISIT');
   const [result, setResult] = useState<Diagnosis>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const current = useRef<AbortController | null>(null);
+
+  const clear = useCallback(() => {
+    current.current?.abort();
+    current.current = null;
+    setBusy(false);
+    setResult(undefined);
+    setError('');
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!active) clear();
+    return () => {
+      current.current?.abort();
+      current.current = null;
+    };
+  }, [active, clear]);
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!active || current.current) return;
+    const request = new AbortController();
+    current.current = request;
     setBusy(true);
     setError('');
     setResult(undefined);
     try {
-      setResult(await api<Diagnosis>(`/campaigns/${campaignId}/reminder-diagnosis/${kind}`));
+      const diagnosis = await api<Diagnosis>(`/campaigns/${campaignId}/reminder-diagnosis/${kind}`, { signal: request.signal });
+      if (!request.signal.aborted) setResult(diagnosis);
     } catch (cause) {
+      if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError(errorMessage(cause));
     } finally {
-      setBusy(false);
+      if (current.current === request) {
+        current.current = null;
+        setBusy(false);
+      }
     }
   }
 
-  return <details>
+  return <details onToggle={(event) => { if (!event.currentTarget.open) clear(); }}>
     <summary>알림이 왜 안 왔나요?</summary>
     <form onSubmit={ask} className="actions">
       <label>알림 종류{' '}
-        <select value={kind} disabled={busy} onChange={(event) => {
+        <select value={kind} onChange={(event) => {
+          clear();
           setKind(event.target.value as Kind);
-          setResult(undefined);
-          setError('');
         }}>
           {Object.entries(eventLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
