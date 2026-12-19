@@ -1,0 +1,12 @@
+{"run":"baseline","phase":"SEARCH_BULKHEAD","round":1,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1460,"projected_offset":3}
+{"run":"baseline","phase":"SEARCH_BULKHEAD","round":2,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1469,"projected_offset":5}
+{"run":"baseline","phase":"SEARCH_BULKHEAD","round":3,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1461,"projected_offset":7}
+{"run":"baseline","phase":"SEARCH_RESTART","kafka_records":7,"unique_documents":4}
+{"run":"paired-false","phase":"SEARCH_BULKHEAD","round":1,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1429,"projected_offset":3}
+{"run":"paired-false","phase":"SEARCH_BULKHEAD","round":2,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1459,"projected_offset":5}
+{"run":"paired-false","phase":"SEARCH_BULKHEAD","round":3,"guarded":"false","live":0,"live_total":12,"search_503":0,"upstream_calls":8,"search_p95_ms":1466,"projected_offset":7}
+{"run":"paired-false","phase":"SEARCH_RESTART","kafka_records":7,"unique_documents":4}
+{"run":"paired-true","phase":"SEARCH_BULKHEAD","round":1,"guarded":"true","live":12,"live_total":12,"search_503":8,"upstream_calls":2,"search_p95_ms":314,"projected_offset":3}
+{"run":"paired-true","phase":"SEARCH_BULKHEAD","round":2,"guarded":"true","live":12,"live_total":12,"search_503":8,"upstream_calls":2,"search_p95_ms":318,"projected_offset":5}
+{"run":"paired-true","phase":"SEARCH_BULKHEAD","round":3,"guarded":"true","live":12,"live_total":12,"search_503":8,"upstream_calls":2,"search_p95_ms":311,"projected_offset":7}
+{"run":"paired-true","phase":"SEARCH_RESTART","kafka_records":7,"unique_documents":4}
