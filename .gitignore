@@ -9,3 +9,4 @@ frontend/dist/
 *.iml
 ops-search/target/
 ops-saga/target/
+ops-ai/target/
