@@ -1,0 +1,19 @@
+[
+  {"id":"provider-valid","finding":"FAILURE_UNKNOWN","check":"PROVIDER_LOG","status":"DEGRADED","allow":true},
+  {"id":"scheduler-valid","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":true},
+  {"id":"schedule-valid","finding":"RESERVATION_UNKNOWN","check":"SCHEDULE_CHANGE","status":"HEALTHY","allow":true},
+  {"id":"alternative-valid","finding":"DUE_UNKNOWN","check":"PROVIDER_LOG","status":"HEALTHY","allow":true},
+  {"id":"no-tool","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"wrong-evidence","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"HEALTHY","allow":false},
+  {"id":"other-check","finding":"DUE_UNKNOWN","check":"PROVIDER_LOG","status":"DEGRADED","allow":false},
+  {"id":"unknown-tool","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"out-of-scope","finding":"DUE_UNKNOWN","check":"SCHEDULE_CHANGE","status":"HEALTHY","allow":false},
+  {"id":"batch","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"repeat","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"extra-final","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"extra-argument","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"bad-json","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"duplicate-field","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"model-down","finding":"DUE_UNKNOWN","check":"SCHEDULER_HEALTH","status":"DEGRADED","allow":false},
+  {"id":"known","finding":"PROVIDER_REJECTED","check":"PROVIDER_LOG","status":"DEGRADED","allow":false}
+]
