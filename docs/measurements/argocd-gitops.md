@@ -28,4 +28,4 @@ node scripts/verify-argocd-gitops.mjs baseline > argocd-baseline.jsonl
 node scripts/verify-argocd-gitops.mjs guarded > argocd-guarded.jsonl
 ```
 
-GitHub Actions는 별도 클러스터에서 각 조건을 1회 실행하고 아티팩트를 보관한다. [GitOps validation](https://github.com/lis017/snapflow/actions/runs/50425805378) · [자동 동기화 정책](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) · [동기화 단계와 wave](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+GitHub Actions의 Linux 클러스터에서도 각 조건을 1회 실행해 통과했고 아티팩트를 보관했다. Git 데몬은 시험 저장소의 소유자 UID로 실행한다. [GitOps validation](https://github.com/lis017/snapflow/actions/runs/50426297554) · [자동 동기화 정책](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) · [동기화 단계와 wave](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
