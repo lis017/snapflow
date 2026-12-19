@@ -33,7 +33,13 @@ export async function proposeCheck(diagnosis, choose) {
   return { source, checkCode: selected, nextCheck: checks[selected] };
 }
 
-export async function chooseWithCodex(facts) {
+const aggregateInstructions = [
+  "Pick the first read-only check for a delayed email reminder from candidate codes.",
+  "These aggregate observations provide leads. Do not diagnose an individual delivery or use tools.",
+  "If an outbox is accumulating and its oldest row is over 60 seconds, prioritize checking the relay.",
+];
+
+export async function chooseWithCodex(facts, instructions = aggregateInstructions) {
   const executable = process.env.SNAPFLOW_CODEX_EXECUTABLE ?? "codex";
   const folder = await mkdtemp(join(tmpdir(), "snapflow-incident-"));
   const schema = join(folder, "schema.json");
@@ -43,12 +49,7 @@ export async function chooseWithCodex(facts) {
       type: "object", properties: { check: { type: "string", enum: facts.candidates.map(({ code }) => code) } },
       required: ["check"], additionalProperties: false,
     }));
-    const message = [
-      "Pick the first read-only check for a delayed email reminder from candidate codes.",
-      "These aggregate observations provide leads. Do not diagnose an individual delivery or use tools.",
-      "If an outbox is accumulating and its oldest row is over 60 seconds, prioritize checking the relay.",
-      JSON.stringify(facts),
-    ].join("\n");
+    const message = [...instructions, JSON.stringify(facts)].join("\n");
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       !/^CODEX_/i.test(name) && !/(KEY|TOKEN|SECRET|PASSWORD)/i.test(name)));
     await new Promise((resolve, reject) => {

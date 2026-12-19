@@ -5,6 +5,7 @@ import { EmailReminderSettings } from './EmailReminderSettings';
 import { Schedule } from './Schedule';
 import { Statistics } from './Statistics';
 import { AccountSettings } from './AccountSettings';
+import { ReminderInquiry } from './ReminderInquiry';
 
 type Editor = 'new' | Campaign | null;
 
@@ -247,6 +248,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                   <div><dt>리뷰 마감</dt><dd>{campaign.reviewDueDate ?? '미정'}</dd></div>
                   <div><dt>재지원 가능일</dt><dd>{campaign.reapplyDate ?? '미정'}</dd></div>
                 </dl>
+                <ReminderInquiry key={[campaign.status, campaign.visitDate, campaign.reviewDueDate, campaign.reapplyDate].join("|")} campaignId={campaign.id} onSignedOut={onSignedOut} />
                 <div className="campaign-actions">
                   {deleteId === campaign.id ? <>
                     <button className="danger" disabled={deleting} aria-label={campaign.name + ' 삭제 확인'}

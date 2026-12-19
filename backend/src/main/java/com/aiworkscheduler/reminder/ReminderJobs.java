@@ -80,12 +80,12 @@ class ReminderJobs {
                 row.getString("state"), row.getInt("attempts"))).optional();
     }
 
-    void finish(Job job, String state, int attempts, long nextAttempt) {
+    void finish(Job job, String state, int attempts, long nextAttempt, ReminderOutbox.Reason outcome) {
         jdbc.sql("""
-                UPDATE email_reminder SET state = :state, attempts = :attempts, next_attempt_at = :next
+                UPDATE email_reminder SET state = :state, attempts = :attempts, next_attempt_at = :next, last_outcome = :outcome
                 WHERE id = :id
                 """).param("id", job.id()).param("state", state).param("attempts", attempts)
-                .param("next", nextAttempt).update();
+                .param("next", nextAttempt).param("outcome", outcome.name()).update();
     }
 
     private record Existing(long id, String state) {}

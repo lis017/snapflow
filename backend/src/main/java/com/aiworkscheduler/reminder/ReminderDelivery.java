@@ -40,8 +40,7 @@ class ReminderDelivery {
 
         long expires = job.scheduledAt() + ReminderPolicy.DELIVERY_WINDOW;
         if (now >= expires || !mail.allows(job.recipient())) {
-            jobs.finish(job, "FAILED", job.attempts(), now);
-            outbox.record(job.kind(), now >= expires ? EXPIRED : RECIPIENT_BLOCKED, job.attempts(), now);
+            finish(job, "FAILED", job.attempts(), now, now, now >= expires ? EXPIRED : RECIPIENT_BLOCKED);
             return;
         }
 
@@ -50,15 +49,13 @@ class ReminderDelivery {
         var result = callProvider(job);
         int attempts = job.attempts() + 1;
         if (result == ResendMail.Result.ACCEPTED) {
-            jobs.finish(job, "SENT", attempts, now);
-            outbox.record(job.kind(), ACCEPTED, attempts, now);
+            finish(job, "SENT", attempts, now, now, ACCEPTED);
         } else if (result == ResendMail.Result.RETRY && attempts <= RETRY_DELAYS.length) {
             long next = clock.instant().getEpochSecond() + RETRY_DELAYS[attempts - 1];
-            jobs.finish(job, next < expires ? "PENDING" : "FAILED", attempts, next);
-            outbox.record(job.kind(), next < expires ? PROVIDER_RETRY : RETRY_EXHAUSTED, attempts, now);
+            finish(job, next < expires ? "PENDING" : "FAILED", attempts, next, now,
+                    next < expires ? PROVIDER_RETRY : RETRY_EXHAUSTED);
         } else {
-            jobs.finish(job, "FAILED", attempts, now);
-            outbox.record(job.kind(), result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED, attempts, now);
+            finish(job, "FAILED", attempts, now, now, result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
         }
     }
 
@@ -74,4 +71,8 @@ class ReminderDelivery {
         }
     }
 
+    private void finish(ReminderJobs.Job job, String state, int attempts, long next, long now, ReminderOutbox.Reason reason) {
+        jobs.finish(job, state, attempts, next, reason);
+        outbox.record(job.kind(), reason, attempts, now);
+    }
 }

@@ -162,7 +162,7 @@ class ReminderBrokerIT {
             long outageStart = System.nanoTime();
             var baseline = new ReminderOutbox.Event(UUID.randomUUID(), kind, ReminderOutbox.Reason.ACCEPTED, 1, now);
             try {
-                tx.executeWithoutResult(status -> jobs.finish(jobs.lock(ids.getFirst()).orElseThrow(), "SENT", 1, now));
+                tx.executeWithoutResult(status -> jobs.finish(jobs.lock(ids.getFirst()).orElseThrow(), "SENT", 1, now, ReminderOutbox.Reason.ACCEPTED));
                 String baselineBody = json.writeValueAsString(baseline);
                 assertThatThrownBy(() -> wire.publish(kind.name(), baselineBody)).isInstanceOf(Exception.class);
                 assertThat(received(jdbc, baseline.id())).isFalse();

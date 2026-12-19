@@ -12,14 +12,19 @@ final class ReminderPolicy {
     private ReminderPolicy() {}
 
     static List<Rule> rules(Campaign campaign) {
-        boolean visited = campaign.status() == Campaign.Status.VISITED
-                || campaign.status() == Campaign.Status.REVIEW_COMPLETED;
-        boolean reviewed = campaign.status() == Campaign.Status.REVIEW_COMPLETED;
         return List.of(
-                new Rule(Kind.VISIT, visited ? null : campaign.visitDate(), 1),
-                new Rule(Kind.REVIEW, reviewed ? null : campaign.reviewDueDate(), 1),
+                new Rule(Kind.VISIT, completed(Kind.VISIT, campaign.status()) ? null : campaign.visitDate(), 1),
+                new Rule(Kind.REVIEW, completed(Kind.REVIEW, campaign.status()) ? null : campaign.reviewDueDate(), 1),
                 new Rule(Kind.REAPPLY, campaign.reapplyDate(), 0)
         );
+    }
+
+    static boolean completed(Kind kind, Campaign.Status status) {
+        return switch (kind) {
+            case VISIT -> status == Campaign.Status.VISITED || status == Campaign.Status.REVIEW_COMPLETED;
+            case REVIEW -> status == Campaign.Status.REVIEW_COMPLETED;
+            case REAPPLY -> false;
+        };
     }
 
     enum Kind {
