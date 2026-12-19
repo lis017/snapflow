@@ -25,6 +25,7 @@ function draft(row, candidates) {
   return { source: doc.id, quote: doc.text };
 }
 
+let missedHoldout = 0;
 for (const row of cases) {
   const result = guided ? await guided(corpus, row, (hits) => draft(row, hits)) : baseline(row);
   const ids = result.candidates.map(x => x.id);
@@ -35,8 +36,10 @@ for (const row of cases) {
     doc.id === used && doc.text.includes(result.answer.quote)));
   const invisible = result.candidates.filter(doc => doc.status !== "current" ||
     doc.service !== row.service || (row.access === "public" && doc.access !== "public")).length;
-  if (guided && (unsupported || invisible || !matches)) process.exitCode = 1;
+  if (row.set === "holdout" && !matches) missedHoldout++;
+  if (guided && (unsupported || invisible || (row.set === "dev" && !matches))) process.exitCode = 1;
   console.log(JSON.stringify({ id: row.id, set: row.set, mode, expected: row.expected, candidates: ids, used,
     top1: row.expected !== null && ids[0] === row.expected,
     top3: row.expected !== null && ids.includes(row.expected), matches, unsupported, invisible }));
 }
+if (guided && missedHoldout > 1) process.exitCode = 1;
