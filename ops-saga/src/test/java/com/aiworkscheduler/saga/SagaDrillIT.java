@@ -67,6 +67,9 @@ class SagaDrillIT {
                 concurrentWorkers(orderSource, gateway, now);
                 auditFailureRollsBackState(db, saga);
                 restartScansDueOrders(orderSource, gateway, now);
+                queuedRecoveryHonorsLimitAndStableTieOrder(saga, gateway);
+                refundRetryIsDueAtTheExactDeadline(saga, gateway, now);
+                invalidReplayAndRefundLeaveStateAuditAndLedgerIntact(saga, gateway);
             }
         }
     }
@@ -210,6 +213,81 @@ class SagaDrillIT {
         assertThat(provider.attempts(id, CAPTURE)).isEqualTo(1);
         assertThat(restarted.audit(id).stream().map(PaymentSaga.Audit::reason)).contains("RECONCILED_CAPTURE");
         System.out.println("SAGA_RESTART premature=0 due=1 additional_captures=0");
+    }
+
+    private static void queuedRecoveryHonorsLimitAndStableTieOrder(PaymentSaga saga, Provider provider) {
+        var first = new UUID(0, 1);
+        var second = new UUID(0, 2);
+        var third = new UUID(0, 3);
+        for (var id : List.of(third, first, second)) saga.open(id, AMOUNT);
+
+        assertThat(saga.reconcileDue(2)).as("only two queued orders fit in the first batch").isEqualTo(2);
+        assertThat(saga.state(first)).isEqualTo(PaymentSaga.State.CAPTURED);
+        assertThat(saga.state(second)).isEqualTo(PaymentSaga.State.CAPTURED);
+        assertThat(saga.state(third)).isEqualTo(PaymentSaga.State.PENDING_CAPTURE);
+        assertThat(provider.operations(third)).isZero();
+
+        assertThat(saga.reconcileDue(1)).isEqualTo(1);
+        assertThat(saga.reconcileDue(1)).isZero();
+        for (var id : List.of(first, second, third)) {
+            assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.CAPTURED);
+            assertThat(provider.operations(id)).isEqualTo(1);
+            assertThat(provider.balance(id)).isEqualTo(AMOUNT);
+            assertThat(saga.audit(id).stream().map(PaymentSaga.Audit::reason))
+                    .containsExactly("OPENED", "CAPTURE_CLAIMED", "RECEIVED_CAPTURE");
+            assertAudit(saga, id);
+        }
+        System.out.println("SAGA_BATCH first=2 second=1 remaining=0 applied_capture_once=3");
+    }
+
+    private static void refundRetryIsDueAtTheExactDeadline(PaymentSaga saga, Provider provider, AtomicLong now) {
+        var id = UUID.randomUUID();
+        saga.open(id, AMOUNT);
+        saga.step(id);
+        saga.cancel(id);
+        provider.fault = Fault.REFUND_TRANSIENT;
+        saga.step(id);
+
+        now.incrementAndGet();
+        assertThat(saga.reconcileDue(10)).isZero();
+        assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.REFUND_PENDING);
+        assertThat(provider.attempts(id, REFUND)).isEqualTo(1);
+        now.incrementAndGet();
+        assertThat(saga.reconcileDue(10)).as("retry_at == now is due").isEqualTo(1);
+        assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.REFUNDED);
+        assertThat(provider.attempts(id, REFUND)).isEqualTo(2);
+        assertThat(provider.operations(id)).isEqualTo(2);
+        assertThat(provider.balance(id)).isZero();
+        assertThat(saga.audit(id).stream().map(PaymentSaga.Audit::reason)).contains("UNCERTAIN_REFUND", "RECEIVED_REFUND");
+        assertAudit(saga, id);
+        System.out.println("SAGA_RETRY_BOUNDARY premature=0 exactly_due=1 ledger_balance=0");
+    }
+
+    private static void invalidReplayAndRefundLeaveStateAuditAndLedgerIntact(PaymentSaga saga, Provider provider) {
+        var id = UUID.randomUUID();
+        saga.open(id, AMOUNT);
+        saga.open(id, AMOUNT);
+        var opened = saga.audit(id);
+        assertThat(opened).hasSize(1);
+        assertThatThrownBy(() -> saga.open(id, AMOUNT + 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(saga.audit(id)).isEqualTo(opened);
+        assertThat(provider.operations(id)).isZero();
+        saga.step(id);
+
+        var captured = saga.audit(id);
+        assertThatThrownBy(() -> saga.receive(new PaymentGateway.Receipt(id, AMOUNT, REFUND)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.CAPTURED);
+        assertThat(saga.audit(id)).isEqualTo(captured);
+        assertThat(provider.operations(id)).isEqualTo(1);
+        assertThat(provider.balance(id)).isEqualTo(AMOUNT);
+        saga.cancel(id);
+        saga.step(id);
+        assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.REFUNDED);
+        assertThat(provider.balance(id)).isZero();
+        assertThat(provider.operations(id)).isEqualTo(2);
+        assertAudit(saga, id);
+        System.out.println("SAGA_REPLAY_CONTRACT changed_amount_rejected=1 refund_without_cancel_rejected=1");
     }
 
     private record Scenario(String name, UUID id, String state, long balance, int effects) {}

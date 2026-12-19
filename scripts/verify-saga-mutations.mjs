@@ -1,14 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-const [mode, ref, ...extra] = process.argv.slice(2);
-if (!['baseline', 'candidate'].includes(mode) || extra.length || (ref && !/^[0-9a-f]{7,40}$/.test(ref))) {
-  throw new Error('Usage: node scripts/verify-saga-mutations.mjs baseline|candidate [git-sha]');
+const [mode, snapshot, selectedCase, ...extra] = process.argv.slice(2);
+if (!['baseline', 'candidate'].includes(mode) || extra.length ||
+    (snapshot && snapshot !== 'worktree' && !/^[0-9a-f]{7,40}$/.test(snapshot))) {
+  throw new Error('Usage: node scripts/verify-saga-mutations.mjs baseline|candidate [worktree|git-sha] [case]');
 }
+const ref = snapshot === 'worktree' ? undefined : snapshot;
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const source = 'src/main/java/com/aiworkscheduler/saga/PaymentSaga.java';
@@ -22,6 +24,8 @@ const cases = [
   ['batch_tie_order_reversed', 'ORDER BY retry_at,id LIMIT', 'ORDER BY retry_at,id DESC LIMIT'],
   ['open_replay_amount_ignored', 'if (load(id, true).amount() != amount)', 'if (load(id, true).amount() != amount && false)'],
 ];
+const selected = selectedCase ? cases.filter(([name]) => name === selectedCase) : cases;
+if (!selected.length) throw new Error(`Unknown case: ${selectedCase}`);
 
 function run(command, args, cwd = repo) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
@@ -33,7 +37,9 @@ function requireSuccess(result) {
   if (result.status !== 0) throw new Error(result.stdout + result.stderr);
 }
 
-const temporary = mkdtempSync(join(tmpdir(), 'snapflow-saga-mutation-'));
+const tempRoot = realpathSync(tmpdir());
+const tempPrefix = 'snapflow-saga-mutation-';
+const temporary = mkdtempSync(join(tempRoot, tempPrefix));
 try {
   const module = join(temporary, 'ops-saga');
   if (ref) {
@@ -55,7 +61,7 @@ try {
   const testBlob = checksum('src/test/java/com/aiworkscheduler/saga/SagaDrillIT.java');
   const xmlFile = join(module, 'target', 'surefire-reports', 'TEST-com.aiworkscheduler.saga.SagaDrillIT.xml');
   let detected = 0;
-  for (const [id, from, to] of cases) {
+  for (const [id, from, to] of selected) {
     if (from && original.split(from).length !== 2) throw new Error(`Expected one target for ${id}`);
     writeFileSync(javaFile, from ? original.replace(from, to) : original);
     rmSync(xmlFile, { force: true });
@@ -79,9 +85,13 @@ try {
     console.log(JSON.stringify({ mode, id, outcome: id === 'clean' ? 'clean_pass' : killed ? 'detected' : 'survived',
       elapsedMs, sourceBlob, testBlob }));
   }
-  console.log(JSON.stringify({ mode, detected, total: cases.length - 1, sourceBlob, testBlob }));
-  if (mode === 'candidate' && detected !== cases.length - 1) process.exitCode = 1;
+  if (!selectedCase) console.log(JSON.stringify({ mode, detected, total: cases.length - 1, sourceBlob, testBlob }));
+  const expectedDetections = selected.filter(([id]) => id !== 'clean').length;
+  if (mode === 'candidate' && detected !== expectedDetections) process.exitCode = 1;
 } finally {
-  // This directory was created just for this invocation and contains only its source copy and Maven output.
-  rmSync(temporary, { recursive: true, force: true });
+  const target = realpathSync(temporary);
+  if (dirname(target) !== tempRoot || !basename(target).startsWith(tempPrefix)) {
+    throw new Error('Refusing to remove a path outside the dedicated mutation directory');
+  }
+  rmSync(target, { recursive: true, force: true });
 }
