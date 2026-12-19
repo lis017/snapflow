@@ -22,13 +22,16 @@ class ReminderEventRelay {
     @Scheduled(fixedDelayString = "${app.reminder-events.poll-delay:PT5S}", initialDelayString = "${app.reminder-events.initial-delay:PT0S}", scheduler = "reminderEventScheduler")
     void relay() {
         for (var event : outbox.pending()) {
+            ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.QUEUED);
             try {
                 wire.publish(event.kind().name(), json.writeValueAsString(event));
                 outbox.published(event.id());
+                ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.PUBLISHED);
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception failed) {
+                ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.PUBLISH_RETRY);
                 failures.increment();
                 return;
             }

@@ -1,0 +1,9 @@
+{"mode":"indexed","round":1,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":240,"exactTraces":12,"sampledTraces":12,"traceP95Ms":4.63,"bodyBytes":52633}
+{"mode":"indexed","round":2,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":240,"exactTraces":12,"sampledTraces":12,"traceP95Ms":40.02,"bodyBytes":52633}
+{"mode":"indexed","round":3,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":240,"exactTraces":12,"sampledTraces":12,"traceP95Ms":39.56,"bodyBytes":52633}
+{"mode":"indexed","round":1,"quota":true,"pushStatus":429,"expectedLogs":480,"acceptedLogs":200,"indexedStreams":100,"exactTraces":5,"sampledTraces":12,"traceP95Ms":4.71,"bodyBytes":52633}
+{"mode":"metadata","round":1,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":2,"exactTraces":12,"sampledTraces":12,"traceP95Ms":32.52,"bodyBytes":48568}
+{"mode":"metadata","round":2,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":2,"exactTraces":12,"sampledTraces":12,"traceP95Ms":43.38,"bodyBytes":48568}
+{"mode":"metadata","round":3,"quota":false,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":2,"exactTraces":12,"sampledTraces":12,"traceP95Ms":39.71,"bodyBytes":48568}
+{"mode":"metadata","round":1,"quota":true,"pushStatus":204,"expectedLogs":480,"acceptedLogs":480,"indexedStreams":2,"exactTraces":12,"sampledTraces":12,"traceP95Ms":25.47,"bodyBytes":48568}
+{"mode":"collector","incomingLines":6,"keptLines":3,"indexedStreams":2,"markerAndSuffixStripped":true,"malformedAndForeignDropped":true}

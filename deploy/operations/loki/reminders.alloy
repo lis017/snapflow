@@ -1,0 +1,43 @@
+loki.source.file "reminder" {
+  targets = [{
+    "__path__" = sys.env("SNAPFLOW_LOG_PATH"),
+    "job" = "snapflow-reminder",
+  }]
+  forward_to = [loki.process.reminder.receiver]
+}
+
+loki.process "reminder" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.match {
+    selector = "{job=\"snapflow-reminder\"} !~ \"reminder_trace trace_id=[a-f0-9]{32} service_name=(relay|worker) event=(queued|published|publish_retry|consumed|received|receive_retry)$\""
+    action = "drop"
+    drop_counter_reason = "outside_reminder_trace_contract"
+  }
+
+  stage.regex {
+    expression = "reminder_trace trace_id=(?P<trace_id>[a-f0-9]{32}) service_name=(?P<component>relay|worker) event=(?P<event>queued|published|publish_retry|consumed|received|receive_retry)$"
+  }
+
+  stage.labels {
+    values = { "service_name" = "component" }
+  }
+
+  stage.structured_metadata {
+    values = { "trace_id" = "trace_id" }
+  }
+
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.output {
+    source = "event"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = sys.env("SNAPFLOW_LOKI_PUSH_URL")
+  }
+}

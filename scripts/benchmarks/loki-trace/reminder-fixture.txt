@@ -1,0 +1,6 @@
+unrelated fixture payload marker
+fixture prefix reminder_trace trace_id=00000000000000000000000000000011 service_name=relay event=queued
+fixture prefix reminder_trace trace_id=00000000000000000000000000000011 service_name=worker event=receive_retry
+fixture prefix reminder_trace trace_id=00000000000000000000000000000011 service_name=worker event=received
+reminder_trace trace_id=bad service_name=worker event=received
+reminder_trace trace_id=00000000000000000000000000000011 service_name=worker event=received arbitrary fixture suffix

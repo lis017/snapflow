@@ -49,6 +49,10 @@ jobs:
         run: |
           node --test ops-rag/guide.test.mjs
           node scripts/evaluate-ops-rag.mjs guarded
+      - name: Verify bounded Loki streams and the Alloy log projection
+        run: |
+          node scripts/benchmarks/loki-trace/compare.mjs metadata
+          node scripts/benchmarks/loki-trace/compare.mjs collector
       - name: Verify React inquiry cancellation in Chromium
         working-directory: frontend
         run: |

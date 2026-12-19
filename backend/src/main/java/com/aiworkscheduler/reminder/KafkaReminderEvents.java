@@ -65,6 +65,14 @@ class KafkaReminderEvents {
 
     @KafkaListener(topics = TOPIC, groupId = "${app.reminder-events.kafka-group:snapflow-audit-v1}")
     void consume(String payload) throws JsonProcessingException {
-        outbox.receive(ReminderEventRelay.decode(json, payload));
+        var event = ReminderEventRelay.decode(json, payload);
+        ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.CONSUMED);
+        try {
+            outbox.receive(event);
+        } catch (RuntimeException failed) {
+            ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.RECEIVE_RETRY);
+            throw failed;
+        }
+        ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.RECEIVED);
     }
 }
