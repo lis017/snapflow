@@ -2,12 +2,17 @@ package com.aiworkscheduler.reminder;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.kafka.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
@@ -25,8 +30,23 @@ class KafkaReminderEvents {
     }
 
     @Bean
-    ReminderEventWire kafkaReminderWire(KafkaTemplate<String, String> kafka) {
+    ReminderEventWire kafkaReminderWire(KafkaTemplate<String, String> kafka, ObservationRegistry observations,
+            @Value("${app.reminder-events.kafka-observation:false}") boolean tracing) {
+        kafka.setObservationRegistry(observations);
+        kafka.setObservationEnabled(tracing);
         return (key, body) -> kafka.send(TOPIC, key, body).get(3, TimeUnit.SECONDS);
+    }
+
+    @Bean
+    ConcurrentKafkaListenerContainerFactory<Object, Object> kafkaListenerContainerFactory(
+            ConcurrentKafkaListenerContainerFactoryConfigurer configurer, ConsumerFactory<Object, Object> consumer,
+            ObservationRegistry observations,
+            @Value("${app.reminder-events.kafka-observation:false}") boolean tracing) {
+        var factory = new ConcurrentKafkaListenerContainerFactory<Object, Object>();
+        configurer.configure(factory, consumer);
+        factory.getContainerProperties().setObservationRegistry(observations);
+        factory.getContainerProperties().setObservationEnabled(tracing);
+        return factory;
     }
 
     @Bean
