@@ -45,3 +45,7 @@ jobs:
         run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress '-Dtest=SagaDrillIT' '-Dsaga.lab.guarded=true' test
       - name: Verify Spring AI provider and tool output contracts
         run: sh backend/mvnw -f ops-ai/pom.xml -B --no-transfer-progress test
+      - name: Verify grounded operations retrieval and held-out cases
+        run: |
+          node --test ops-rag/guide.test.mjs
+          node scripts/evaluate-ops-rag.mjs guarded
