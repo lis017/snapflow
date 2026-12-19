@@ -43,6 +43,8 @@ jobs:
         working-directory: backend
       - name: Verify payment saga ledger reconciliation and replay
         run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress '-Dtest=SagaDrillIT' '-Dsaga.lab.guarded=true' test
+      - name: Verify closed-day settlement reconciliation and report exit codes
+        run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress test
       - name: Verify Spring AI provider and tool output contracts
         run: sh backend/mvnw -f ops-ai/pom.xml -B --no-transfer-progress test
       - name: Verify grounded operations retrieval and held-out cases

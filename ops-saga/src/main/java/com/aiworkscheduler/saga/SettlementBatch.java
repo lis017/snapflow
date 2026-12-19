@@ -17,7 +17,7 @@ public record SettlementBatch(Instant completeBefore, List<Line> lines) {
             Objects.requireNonNull(order);
             Objects.requireNonNull(effect);
             Objects.requireNonNull(occurredAt);
-            if (!List.of("KRW", "USD", "EUR").contains(currency) || minorUnits < 1
+            if (currency == null || !List.of("KRW", "USD", "EUR").contains(currency) || minorUnits < 1
                     || reference == null || !reference.matches("[a-zA-Z0-9_-]{1,64}")) {
                 throw new IllegalArgumentException("Invalid settlement line");
             }
