@@ -179,14 +179,21 @@ function enroll(ns, url) {
 }
 
 async function waitRevision(ns, sha, failed = false) {
-  return eventually(`${ns} operation for ${sha.slice(0, 8)}`, async () => {
-    const status = await appState(ns);
-    const operation = status?.operationState;
-    if (operation?.syncResult?.revision !== sha) return false;
-    if (failed) return ["Failed", "Error"].includes(operation.phase) && operation;
-    if (["Failed", "Error"].includes(operation.phase)) throw new Error(operation.message);
-    return operation.phase === "Succeeded" && status.sync?.revision === sha && status.sync?.status === "Synced";
-  });
+  try {
+    return await eventually(`${ns} operation for ${sha.slice(0, 8)}`, async () => {
+      const status = await appState(ns);
+      const operation = status?.operationState;
+      if (operation?.syncResult?.revision !== sha) return false;
+      if (failed) return ["Failed", "Error"].includes(operation.phase) && operation;
+      if (["Failed", "Error"].includes(operation.phase)) throw new Error(operation.message);
+      return operation.phase === "Succeeded" && status.sync?.revision === sha && status.sync?.status === "Synced";
+    });
+  } catch (error) {
+    const status = await appState(ns).catch(() => null);
+    console.error(JSON.stringify({ app: ns, conditions: status?.conditions,
+      phase: status?.operationState?.phase, message: status?.operationState?.message }));
+    throw error;
+  }
 }
 
 function assertHealthy(rows, ...versions) {
@@ -254,9 +261,12 @@ try {
   let address;
   if (mode === "guarded") {
     folder = await mkdtemp(join(tmpdir(), "snapflow-gitops-"));
+    // On POSIX, match the owner of the bind-mounted repositories and their private parent directory.
+    const owner = process.getuid ? ["--user", `${process.getuid()}:${process.getgid()}`] : [];
     web = await run("docker", "run", "--rm", "-d", "--network", "kind", "--label", "snapflow.lab=argocd",
+      ...owner,
       "--mount", `type=bind,source=${folder},target=/git,readonly`, "node:24",
-      "git", "daemon", "--reuseaddr", "--export-all", "--base-path=/git", "--port=9418", "/git");
+      "git", "daemon", "--verbose", "--reuseaddr", "--export-all", "--base-path=/git", "--port=9418", "/git");
     address = await run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.kind.IPAddress}}", web);
     assert.match(address, /^\d+\.\d+\.\d+\.\d+$/);
   }
@@ -266,6 +276,9 @@ try {
     if (mode === "baseline") await baseline(origin, ns, round);
     else await guarded(origin, ns, round, await repository(folder, address, round));
   }
+} catch (error) {
+  if (web) console.error(await run("docker", "logs", "--tail", "12", web).catch(() => ""));
+  throw error;
 } finally {
   child.kill();
   if (web) await run("docker", "stop", web);
