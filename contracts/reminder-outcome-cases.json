@@ -1,0 +1,87 @@
+[
+  {
+    "name": "current_producer",
+    "accepted": true,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "additive_future_metadata",
+    "accepted": true,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"REVIEW\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":1800000000,\"sourceMetadata\":{\"channel\":\"synthetic-canary\"}}"
+  },
+  {
+    "name": "maximum_attempt",
+    "accepted": true,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"REAPPLY\",\"reason\":\"RETRY_EXHAUSTED\",\"attempt\":4,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "zero_attempt",
+    "accepted": true,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":0,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "field_order_independent",
+    "accepted": true,
+    "payload": "{\"reason\":\"ACCEPTED\",\"occurredAt\":1800000000,\"id\":\"00000000-0000-0000-0000-000000000001\",\"attempt\":2,\"kind\":\"VISIT\"}"
+  },
+  {
+    "name": "string_attempt",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":\"2\",\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "fractional_attempt",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":1.75,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "string_timestamp",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":\"1800000000\"}"
+  },
+  {
+    "name": "fractional_timestamp",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":1800000000.5}"
+  },
+  {
+    "name": "duplicate_attempt",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":4,\"attempt\":2,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "trailing_document",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":1800000000} {}"
+  },
+  {
+    "name": "noncanonical_uuid",
+    "accepted": false,
+    "payload": "{\"id\":\"AAAAAAAAAAAAAAAAAAAAAQ==\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "attempt_out_of_range",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":5,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "unknown_outcome",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"FUTURE_OUTCOME\",\"attempt\":2,\"occurredAt\":1800000000}"
+  },
+  {
+    "name": "missing_timestamp",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2}"
+  },
+  {
+    "name": "null_payload",
+    "accepted": false,
+    "payload": "null"
+  },
+  {
+    "name": "timestamp_out_of_range",
+    "accepted": false,
+    "payload": "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"VISIT\",\"reason\":\"ACCEPTED\",\"attempt\":2,\"occurredAt\":9223372036854775808}"
+  }
+]
