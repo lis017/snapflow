@@ -112,10 +112,44 @@ try {
       await page.getByRole('heading', { name: '기본 통계', exact: true }).waitFor();
       await page.getByRole('button', { name: '계정 관리', exact: true }).click();
       await page.getByRole('heading', { name: '계정 관리', exact: true }).waitFor();
-      return { dashboard, allTabs: collected(), firstScheduleAdditional: afterSchedule.gzipBytes - dashboard.gzipBytes,
+      const allTabs = collected();
+      await page.getByRole('button', { name: '내 체험단', exact: true }).click();
+      await page.getByRole('button', { name: '취소', exact: true }).click();
+      await page.getByRole('button', { name: 'AI로 등록', exact: true }).click();
+      await page.getByRole('heading', { name: 'AI로 등록 초안 만들기', exact: true }).waitFor();
+      await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+      await page.getByRole('textbox', { name: '체험단 이름' }).waitFor();
+      return { dashboard, allTabs, firstScheduleAdditional: afterSchedule.gzipBytes - dashboard.gzipBytes,
+        extractionAdditional: collected().gzipBytes - allTabs.gzipBytes,
         secondScheduleAdditional: afterRevisit.gzipBytes - afterSchedule.gzipBytes, draftRetained: true };
     });
+    if (mode === 'split') {
+      assert.ok(login.gzipBytes < results.dashboard.gzipBytes, 'Dashboard must stay outside cold login');
+      assert.ok(login.gzipBytes <= 72000, 'Cold login gzip transfer budget');
+      assert.ok(results.firstScheduleAdditional > 0, 'Schedule first visit loads the deferred chunk');
+      assert.ok(results.extractionAdditional > 0, 'AI extraction loads only through its action');
+      assert.equal(results.secondScheduleAdditional, 0, 'Schedule revisit reuses the module');
+    }
     console.log(JSON.stringify({ mode, round, login, ...results }));
+  }
+  if (mode === 'split') {
+    await context(true, async page => {
+      let blocked = 0;
+      await page.route('**/assets/SchedulePanel-*.js', async route => {
+        blocked++;
+        await route.abort('failed');
+      });
+      await page.goto(base);
+      await page.getByRole('heading', { name: campaign.name }).waitFor();
+      await page.getByRole('button', { name: '체험단 등록', exact: true }).click();
+      await page.getByRole('textbox', { name: '체험단 이름' }).fill('청크 오류 직전의 입력');
+      await page.getByRole('button', { name: '월간 일정', exact: true }).click();
+      await page.getByRole('alert').filter({ hasText: '화면을 불러오지 못했습니다.' }).waitFor();
+      assert.equal(blocked, 1);
+      await page.getByRole('button', { name: '내 체험단', exact: true }).click();
+      assert.equal(await page.getByRole('textbox', { name: '체험단 이름' }).inputValue(), '청크 오류 직전의 입력');
+      console.log(JSON.stringify({ mode, scenario: 'schedule_chunk_failure', blocked, localizedFallback: true, draftRetained: true }));
+    });
   }
 } finally {
   await browser?.close();

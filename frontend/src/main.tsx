@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { lazy, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, api, errorMessage } from './api';
-import { Dashboard } from './Dashboard';
+import { DeferredScreen } from './DeferredScreen';
 import './style.css';
+
+const Dashboard = lazy(() => import('./Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
 
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [register, setRegister] = useState(false);
@@ -106,7 +108,8 @@ function App() {
       </main>
     );
   }
-  return email ? <Dashboard email={email} onSignedOut={onSignedOut} /> : <Login onLogin={setEmail} />;
+  if (!email) return <Login onLogin={setEmail} />;
+  return <DeferredScreen><Dashboard email={email} onSignedOut={onSignedOut} /></DeferredScreen>;
 }
 
 const container = document.getElementById('root');

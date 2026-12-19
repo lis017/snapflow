@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
-import { ExtractionForm } from './ExtractionForm';
-import { EmailReminderSettings } from './EmailReminderSettings';
-import { Schedule } from './Schedule';
-import { Statistics } from './Statistics';
-import { AccountSettings } from './AccountSettings';
+import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+
+const SchedulePanel = lazy(() => import('./SchedulePanel'));
+const Statistics = lazy(() => import('./Statistics').then(({ Statistics }) => ({ default: Statistics })));
+const AccountSettings = lazy(() => import('./AccountSettings').then(({ AccountSettings }) => ({ default: AccountSettings })));
+const ExtractionForm = lazy(() => import('./ExtractionForm').then(({ ExtractionForm }) => ({ default: ExtractionForm })));
 
 type Editor = 'new' | Campaign | null;
 
@@ -212,12 +213,12 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <ExtractionForm onDraft={(next) => {
+          {extracting && <DeferredScreen><ExtractionForm onDraft={(next) => {
             setDraft(next);
             setExtracting(false);
             setEditor('new');
           }} onManual={() => { setExtracting(false); setEditor('new'); }}
-            onCancel={() => setExtracting(false)} onSignedOut={onSignedOut} />}
+            onCancel={() => setExtracting(false)} onSignedOut={onSignedOut} /></DeferredScreen>}
           {possibleMatches.length > 0 && <section className="panel duplicate-warning" aria-label="기존 등록 확인">
             <p>이름이 같은 체험단이 있습니다.</p>
             {possibleMatches.map((match) => <button key={match.id} onClick={() => setEditor(match)}>
@@ -267,12 +268,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             ))}
           </ul>}
         </div>
-        {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
-        {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
-        {tab === 'schedule' && <>
-          <Schedule onSignedOut={onSignedOut} />
-          <EmailReminderSettings onSignedOut={onSignedOut} />
-        </>}
+        {tab !== 'campaigns' && <DeferredScreen key={tab}>
+          {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
+          {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
+          {tab === 'schedule' && <SchedulePanel onSignedOut={onSignedOut} />}
+        </DeferredScreen>}
       </main>
     </>
   );
