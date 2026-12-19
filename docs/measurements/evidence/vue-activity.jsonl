@@ -1,0 +1,6 @@
+{"mode":"eager","round":1,"dataset":20000,"initialOptions":20000,"atMiddle":20000,"paintMs":1703,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}
+{"mode":"eager","round":2,"dataset":20000,"initialOptions":20000,"atMiddle":20000,"paintMs":838.7,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}
+{"mode":"eager","round":3,"dataset":20000,"initialOptions":20000,"atMiddle":20000,"paintMs":1555.8,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}
+{"mode":"windowed","round":1,"dataset":20000,"initialOptions":15,"atMiddle":20,"paintMs":32.9,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}
+{"mode":"windowed","round":2,"dataset":20000,"initialOptions":15,"atMiddle":20,"paintMs":19.4,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}
+{"mode":"windowed","round":3,"dataset":20000,"initialOptions":15,"atMiddle":20,"paintMs":19.9,"keyboardPositions":4,"filtered":20,"invalidInputPreserved":true,"validActiveReference":true}

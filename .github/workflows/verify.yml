@@ -59,6 +59,12 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node frontend/scripts/mobile-bundle.mjs split frontend/dist
+      - name: Verify bounded Vue activity rendering and keyboard navigation
+        run: |
+          npm ci --prefix ops-vue --no-audit --no-fund
+          npm run build --prefix ops-vue
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          node frontend/scripts/vue-activity.mjs windowed ops-vue/dist
       - name: Verify Sentry envelope privacy and collector failure isolation
         run: |
           node --test frontend/scripts/sentry-policy.test.mjs
