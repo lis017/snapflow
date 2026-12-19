@@ -9,19 +9,27 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.aiworkscheduler.saga.PaymentGateway.Effect.CAPTURE;
 import static com.aiworkscheduler.saga.PaymentGateway.Effect.REFUND;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SagaDrillIT {
     private static final long AMOUNT = 2500;
 
     @Test
-    void fixedPaymentFaultsAcrossSeparateDatabases() {
+    void fixedPaymentFaultsAcrossSeparateDatabases() throws Exception {
+        boolean guarded = Boolean.getBoolean("saga.lab.guarded");
         try (var orders = new MySQLContainer<>("mysql:8.4.13");
              var processor = new MySQLContainer<>("mysql:8.4.13")) {
             Startables.deepStart(orders, processor).join();
@@ -30,7 +38,9 @@ class SagaDrillIT {
             var db = JdbcClient.create(orderSource);
             var gateway = new Provider(JdbcClient.create(source(processor)));
             var now = new AtomicLong(1000);
-            Flow flow = new DirectFlow(db, gateway);
+            var saga = new PaymentSaga(orderSource, gateway, now::get);
+            Flow flow = guarded ? new CoordinatedFlow(saga) : new DirectFlow(db, gateway);
+            String mode = guarded ? "saga" : "direct";
             for (int round = 1; round <= 3; round++) {
                 var cases = scenarios(flow, gateway, now);
                 long mismatches = 0;
@@ -41,10 +51,22 @@ class SagaDrillIT {
                     boolean pass = actual.equals(row.state()) && balance == row.balance() && effects == row.effects();
                     if (!pass) mismatches++;
                     assertThat(effects).isLessThanOrEqualTo(row.effects());
-                    System.out.printf("SAGA_CASE round=%d mode=direct name=%s matched=%b expected=%s state=%s balance=%d expected_balance=%d effects=%d%n",
-                            round, row.name(), pass, row.state(), actual, balance, row.balance(), effects);
+                    if (guarded) {
+                        assertAudit(saga, row.id());
+                        if (row.name().equals("refund_replay_and_reorder")) {
+                            assertThat(saga.audit(row.id()).stream().map(PaymentSaga.Audit::reason))
+                                    .contains("DUPLICATE_RECEIPT", "STALE_RECEIPT");
+                        }
+                    }
+                    System.out.printf("SAGA_CASE round=%d mode=%s name=%s matched=%b expected=%s state=%s balance=%d expected_balance=%d effects=%d%n",
+                            round, mode, row.name(), pass, row.state(), actual, balance, row.balance(), effects);
                 }
-                assertThat(mismatches).isEqualTo(4);
+                assertThat(mismatches).isEqualTo(guarded ? 0 : 4);
+            }
+            if (guarded) {
+                concurrentWorkers(orderSource, gateway, now);
+                auditFailureRollsBackState(db, saga);
+                restartScansDueOrders(orderSource, gateway, now);
             }
         }
     }
@@ -67,6 +89,9 @@ class SagaDrillIT {
         flow.cancel(retry);
         gateway.fault = Fault.REFUND_TRANSIENT;
         flow.step(retry);
+        assertThat(gateway.attempts(retry, REFUND)).isEqualTo(1);
+        flow.step(retry);
+        assertThat(gateway.attempts(retry, REFUND)).isEqualTo(1);
         now.addAndGet(3);
         flow.step(retry);
         flow.reconcile(retry);
@@ -102,6 +127,91 @@ class SagaDrillIT {
         return new DriverManagerDataSource(container.getJdbcUrl(), container.getUsername(), container.getPassword());
     }
 
+    private static void assertAudit(PaymentSaga saga, UUID id) {
+        var audit = saga.audit(id);
+        assertThat(audit).isNotEmpty();
+        assertThat(audit.getFirst().before()).isNull();
+        for (int i = 1; i < audit.size(); i++) {
+            assertThat(audit.get(i).before()).isEqualTo(audit.get(i - 1).after());
+            assertThat(audit.get(i).occurredAt()).isGreaterThanOrEqualTo(audit.get(i - 1).occurredAt());
+            assertThat(audit.get(i).providerVersion()).isGreaterThanOrEqualTo(audit.get(i - 1).providerVersion());
+        }
+        assertThat(audit.getLast().after()).isEqualTo(saga.state(id));
+    }
+
+    private static void concurrentWorkers(DriverManagerDataSource source, Provider provider, AtomicLong now) throws Exception {
+        var id = UUID.randomUUID();
+        var reachedProvider = new CyclicBarrier(2);
+        PaymentGateway duplicate = new PaymentGateway() {
+            @Override public Receipt perform(UUID order, long amount, Effect effect) {
+                try {
+                    reachedProvider.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(stopped);
+                } catch (Exception failed) {
+                    throw new IllegalStateException(failed);
+                }
+                return provider.perform(order, amount, effect);
+            }
+            @Override public Optional<Receipt> latest(UUID order) { return provider.latest(order); }
+        };
+        var left = new PaymentSaga(source, duplicate, now::get);
+        var right = new PaymentSaga(source, duplicate, now::get);
+        left.open(id, AMOUNT);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var a = workers.submit(() -> left.step(id));
+            var b = workers.submit(() -> right.step(id));
+            a.get(15, TimeUnit.SECONDS);
+            b.get(15, TimeUnit.SECONDS);
+        }
+        var restarted = new PaymentSaga(source, provider, now::get);
+        assertThat(restarted.state(id)).isEqualTo(PaymentSaga.State.CAPTURED);
+        restarted.open(id, AMOUNT);
+        assertThatThrownBy(() -> restarted.receive(new PaymentGateway.Receipt(id, AMOUNT + 1, REFUND)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(provider.operations(id)).isEqualTo(1);
+        assertThat(provider.attempts(id, CAPTURE)).isEqualTo(2);
+        assertThat(provider.balance(id)).isEqualTo(AMOUNT);
+        assertAudit(restarted, id);
+        assertThat(restarted.audit(id).stream().map(PaymentSaga.Audit::reason)).contains("DUPLICATE_RECEIPT");
+        System.out.println("SAGA_CONCURRENT capture_calls=2 ledger_effects=1 restart_state=CAPTURED rejected_amount=1");
+    }
+
+    private static void auditFailureRollsBackState(JdbcClient db, PaymentSaga saga) {
+        var id = UUID.randomUUID();
+        saga.open(id, AMOUNT);
+        db.sql("RENAME TABLE saga_audit TO lab_audit_paused").update();
+        try {
+            assertThatThrownBy(() -> saga.cancel(id)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.PENDING_CAPTURE);
+        } finally {
+            db.sql("RENAME TABLE lab_audit_paused TO saga_audit").update();
+        }
+        assertThat(saga.audit(id)).hasSize(1);
+        saga.cancel(id);
+        assertAudit(saga, id);
+        assertThat(saga.state(id)).isEqualTo(PaymentSaga.State.CANCELLED);
+        System.out.println("SAGA_AUDIT failed_write_rolled_back_state=1 transitions_after_retry=2");
+    }
+
+    private static void restartScansDueOrders(DriverManagerDataSource source, Provider provider, AtomicLong now) {
+        var first = new PaymentSaga(source, provider, now::get);
+        var id = UUID.randomUUID();
+        first.open(id, AMOUNT);
+        provider.fault = Fault.CAPTURE_RESPONSE;
+        first.step(id);
+        assertThat(first.state(id)).isEqualTo(PaymentSaga.State.CAPTURE_IN_FLIGHT);
+        var restarted = new PaymentSaga(source, provider, now::get);
+        assertThat(restarted.reconcileDue(10)).isZero();
+        now.addAndGet(3);
+        assertThat(restarted.reconcileDue(10)).isEqualTo(1);
+        assertThat(restarted.state(id)).isEqualTo(PaymentSaga.State.CAPTURED);
+        assertThat(provider.attempts(id, CAPTURE)).isEqualTo(1);
+        assertThat(restarted.audit(id).stream().map(PaymentSaga.Audit::reason)).contains("RECONCILED_CAPTURE");
+        System.out.println("SAGA_RESTART premature=0 due=1 additional_captures=0");
+    }
+
     private record Scenario(String name, UUID id, String state, long balance, int effects) {}
     interface Flow {
         void open(UUID id, long amount);
@@ -110,6 +220,15 @@ class SagaDrillIT {
         void receive(PaymentGateway.Receipt receipt);
         void reconcile(UUID id);
         String state(UUID id);
+    }
+
+    private record CoordinatedFlow(PaymentSaga saga) implements Flow {
+        public void open(UUID id, long amount) { saga.open(id, amount); }
+        public void step(UUID id) { saga.step(id); }
+        public void cancel(UUID id) { saga.cancel(id); }
+        public void receive(PaymentGateway.Receipt receipt) { saga.receive(receipt); }
+        public void reconcile(UUID id) { saga.reconcile(id); }
+        public String state(UUID id) { return saga.state(id).name(); }
     }
 
     private record DirectFlow(JdbcClient db, PaymentGateway gateway) implements Flow {
@@ -143,6 +262,7 @@ class SagaDrillIT {
     enum Fault { NONE, CAPTURE_RESPONSE, REFUND_TRANSIENT, REFUND_RESPONSE }
     static final class Provider implements PaymentGateway {
         private final JdbcClient ledger;
+        private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
         volatile Fault fault = Fault.NONE;
         Provider(JdbcClient ledger) {
             this.ledger = ledger;
@@ -154,6 +274,7 @@ class SagaDrillIT {
                     """).update();
         }
         public Receipt perform(UUID id, long amount, Effect effect) {
+            calls.computeIfAbsent(id + ":" + effect, key -> new AtomicInteger()).incrementAndGet();
             var injection = fault;
             fault = Fault.NONE;
             if (effect == REFUND && injection == Fault.REFUND_TRANSIENT) throw new UncertainResult();
@@ -185,6 +306,10 @@ class SagaDrillIT {
         int operations(UUID id) {
             return ledger.sql("SELECT COUNT(*) FROM payment_ledger WHERE id=:id")
                     .param("id", id.toString()).query(Integer.class).single();
+        }
+        int attempts(UUID id, Effect effect) {
+            var count = calls.get(id + ":" + effect);
+            return count == null ? 0 : count.get();
         }
     }
 }

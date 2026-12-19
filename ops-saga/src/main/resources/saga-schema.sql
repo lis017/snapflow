@@ -4,7 +4,8 @@ CREATE TABLE saga_order (
     state VARCHAR(24) NOT NULL,
     cancelled BOOLEAN NOT NULL DEFAULT FALSE,
     provider_version INT NOT NULL DEFAULT 0,
-    retry_at BIGINT NOT NULL DEFAULT 0
+    retry_at BIGINT NOT NULL DEFAULT 0,
+    INDEX saga_due (state, retry_at, id)
 );
 
 CREATE TABLE saga_audit (
@@ -14,6 +15,7 @@ CREATE TABLE saga_audit (
     after_state VARCHAR(24) NOT NULL,
     provider_version INT NOT NULL,
     reason VARCHAR(32) NOT NULL,
+    occurred_at BIGINT NOT NULL,
     FOREIGN KEY (order_id) REFERENCES saga_order(id),
     INDEX saga_audit_order (order_id, seq)
 );

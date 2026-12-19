@@ -41,3 +41,5 @@ jobs:
           sh ./mvnw -B --no-transfer-progress '-Dtest=KafkaTracingIT' '-Dtrace.lab.mode=sampled' test
           sh ./mvnw -B --no-transfer-progress '-Dtest=KafkaTracingIT' '-Dtrace.lab.mode=unsampled' test
         working-directory: backend
+      - name: Verify payment saga ledger reconciliation and replay
+        run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress '-Dtest=SagaDrillIT' '-Dsaga.lab.guarded=true' test
