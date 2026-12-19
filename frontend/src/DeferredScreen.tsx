@@ -1,10 +1,18 @@
 import { Component, Suspense, type PropsWithChildren } from 'react';
+import { reportDeferredScreen } from './sentryScreen';
+import type { ScreenKey } from './sentryProjection';
 
-class ScreenLoadBoundary extends Component<PropsWithChildren, { failed: boolean }> {
+type ScreenProps = PropsWithChildren<{ screen: ScreenKey }>;
+
+class ScreenLoadBoundary extends Component<ScreenProps, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    reportDeferredScreen(this.props.screen, error);
   }
 
   render() {
@@ -18,9 +26,9 @@ class ScreenLoadBoundary extends Component<PropsWithChildren, { failed: boolean 
   }
 }
 
-export function DeferredScreen({ children }: PropsWithChildren) {
+export function DeferredScreen({ children, screen }: ScreenProps) {
   return (
-    <ScreenLoadBoundary>
+    <ScreenLoadBoundary screen={screen}>
       <Suspense fallback={<p role="status" className="panel">화면 불러오는 중…</p>}>{children}</Suspense>
     </ScreenLoadBoundary>
   );

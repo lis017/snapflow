@@ -213,7 +213,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen><ExtractionForm onDraft={(next) => {
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next) => {
             setDraft(next);
             setExtracting(false);
             setEditor('new');
@@ -268,7 +268,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             ))}
           </ul>}
         </div>
-        {tab !== 'campaigns' && <DeferredScreen key={tab}>
+        {tab !== 'campaigns' && <DeferredScreen key={tab} screen={tab}>
           {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
           {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
           {tab === 'schedule' && <SchedulePanel onSignedOut={onSignedOut} />}

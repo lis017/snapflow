@@ -59,6 +59,13 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node frontend/scripts/mobile-bundle.mjs split frontend/dist
+      - name: Verify Sentry envelope privacy and collector failure isolation
+        run: |
+          node --test frontend/scripts/sentry-policy.test.mjs
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          (cd frontend && VITE_SENTRY_DSN=http://fixture@127.0.0.1:18463/42 VITE_SENTRY_RELEASE=snapflow-local-observation npm run build -- --outDir "$RUNNER_TEMP/sentry-fixture")
+          node frontend/scripts/sentry-screen.mjs sentry "$RUNNER_TEMP/sentry-fixture"
+          node frontend/scripts/sentry-screen.mjs unavailable "$RUNNER_TEMP/sentry-fixture"
       - name: Verify React inquiry cancellation in Chromium
         working-directory: frontend
         run: |

@@ -109,7 +109,7 @@ function App() {
     );
   }
   if (!email) return <Login onLogin={setEmail} />;
-  return <DeferredScreen><Dashboard email={email} onSignedOut={onSignedOut} /></DeferredScreen>;
+  return <DeferredScreen screen="dashboard"><Dashboard email={email} onSignedOut={onSignedOut} /></DeferredScreen>;
 }
 
 const container = document.getElementById('root');

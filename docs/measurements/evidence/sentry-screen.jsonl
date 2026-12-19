@@ -1,0 +1,9 @@
+{"mode":"baseline","round":1,"failures":3,"reports":0,"screenKeys":[],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"baseline","round":2,"failures":3,"reports":0,"screenKeys":[],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"baseline","round":3,"failures":3,"reports":0,"screenKeys":[],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"sentry","round":1,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"sentry","round":2,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"sentry","round":3,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":200}
+{"mode":"unavailable","round":1,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":503}
+{"mode":"unavailable","round":2,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":503}
+{"mode":"unavailable","round":3,"failures":3,"reports":2,"screenKeys":["schedule","stats"],"privateCanaries":0,"draftChecks":3,"destinationResponse":503}

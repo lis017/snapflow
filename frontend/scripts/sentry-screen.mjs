@@ -61,7 +61,6 @@ try {
       assert.equal(await name.inputValue(), marker);
     }
     if (mode !== 'baseline') {
-      await page.waitForFunction(() => document.visibilityState !== 'unloaded');
       const waitUntil = Date.now() + 5000;
       while (responses.length < from + 2 && Date.now() < waitUntil) {
         await new Promise(done => setTimeout(done, 50));
@@ -76,6 +75,7 @@ try {
       assert.deepEqual(events.map(e => e.tags.screen).sort(), ['schedule','stats']);
       assert.ok(events.every(e => e.release === 'snapflow-local-observation' &&
         e.fingerprint.join('/') === 'snapflow-deferred-screen/' + e.tags.screen));
+      assert.ok(events.every(e => !e.request && !e.user && !e.breadcrumbs && !e.extra));
     }
     console.log(JSON.stringify({ mode, round, failures: 3, reports: events.length, screenKeys: events.map(e => e.tags.screen).sort(),
       privateCanaries: 0, draftChecks: 3, destinationResponse: mode === 'unavailable' ? 503 : 200 }));
