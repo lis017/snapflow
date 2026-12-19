@@ -1,0 +1,4 @@
+{"mode":"baseline","expected":3,"reconstructable":0,"lookupStatus":405}
+{"mode":"atomic","expected":3,"reconstructable":3,"lookupStatus":200,"extraReplayEvents":0,"visibleToOtherAccount":0,"remainingAfterAccountDeletion":0}
+{"mode":"rollback","injectedAuditWriteFailures":1,"campaignTransitionRolledBack":1,"auditRowsFromFailedWrite":0,"newTransitionsAfterRetry":1}
+{"mode":"registration_browser","browser":"Chromium","database":"MySQL 8.4.13","viewportWidth":390,"frontendBuild":"Linux","passed":5,"total":5}

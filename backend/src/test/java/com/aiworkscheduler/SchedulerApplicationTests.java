@@ -244,7 +244,56 @@ class SchedulerApplicationTests {
         if (baseline) {
             request.andExpect(status().isMethodNotAllowed());
             System.out.println("AUDIT_RESULT {\"mode\":\"baseline\",\"expected\":3,\"reconstructable\":0,\"lookupStatus\":405}");
+            return;
         }
+        request.andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].action").value("DELETED")).andExpect(jsonPath("$[0].beforeStatus").value("SELECTED"))
+                .andExpect(jsonPath("$[1].action").value("STATUS_CHANGED")).andExpect(jsonPath("$[1].beforeStatus").value("APPLIED"))
+                .andExpect(jsonPath("$[1].afterStatus").value("SELECTED")).andExpect(jsonPath("$[2].action").value("CREATED"))
+                .andExpect(jsonPath("$[2].afterStatus").value("APPLIED"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("audit-canary-title"))));
+        mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)).session(other))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)).param("limit", "1").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(write(delete("/api/auth/me"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + PASSWORD + "\"}")).andExpect(status().isNoContent());
+        assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM campaign_audit WHERE campaign_id = :id").param("id", id)
+                .query(Integer.class).single());
+        System.out.println("AUDIT_RESULT {\"mode\":\"atomic\",\"expected\":3,\"reconstructable\":3,"
+                + "\"lookupStatus\":200,\"extraReplayEvents\":0,\"visibleToOtherAccount\":0,\"remainingAfterAccountDeletion\":0}");
+    }
+
+    @Test
+    void auditWriteFailureRollsBackTheCampaignChange() throws Exception {
+        MockHttpSession owner = signUpAndLogin("audit-rollback@example.test");
+        String original = "{\"name\":\"audit-fixture\",\"status\":\"APPLIED\"}";
+        String updated = original.replace("APPLIED", "VISITED");
+        String created = mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(original)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).path("id").asLong();
+        jdbc.sql("ALTER TABLE campaign_audit ADD CONSTRAINT audit_test_failure CHECK (campaign_id <> "
+                + id + " OR action <> 'STATUS_CHANGED')").update();
+        try {
+            var rejected = org.junit.jupiter.api.Assertions.assertThrows(jakarta.servlet.ServletException.class,
+                    () -> mvc.perform(write(put("/api/campaigns/{id}", id), owner)
+                            .contentType(MediaType.APPLICATION_JSON).content(updated)));
+            org.assertj.core.api.Assertions.assertThat(rejected.getCause())
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            mvc.perform(get("/api/campaigns").session(owner)).andExpect(jsonPath("$[0].status").value("APPLIED"));
+            mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)).session(owner))
+                    .andExpect(jsonPath("$.length()").value(1));
+        } finally {
+            jdbc.sql("ALTER TABLE campaign_audit DROP CONSTRAINT audit_test_failure").update();
+        }
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner).contentType(MediaType.APPLICATION_JSON).content(updated))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VISITED"));
+        mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)).session(owner))
+                .andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[0].action").value("STATUS_CHANGED"));
+        System.out.println("AUDIT_RESULT {\"mode\":\"rollback\",\"injectedAuditWriteFailures\":1,"
+                + "\"campaignTransitionRolledBack\":1,\"auditRowsFromFailedWrite\":0,\"newTransitionsAfterRetry\":1}");
     }
 
     private long reminderRows(long campaignId) {

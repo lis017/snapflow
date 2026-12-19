@@ -52,6 +52,12 @@ class CampaignStore {
         return query.query(CAMPAIGN_ROW).list();
     }
 
+    Optional<Campaign.Status> status(long owner, long id) {
+        return jdbc.sql("SELECT status FROM campaign WHERE owner_id = :owner AND id = :id")
+                .param("owner", owner).param("id", id)
+                .query((row, index) -> Campaign.Status.valueOf(row.getString("status"))).optional();
+    }
+
     List<Campaign> inMonth(long owner, YearMonth month) {
         return jdbc.sql("""
                 SELECT %s FROM campaign

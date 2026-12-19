@@ -39,10 +39,12 @@ class CampaignController {
 
     private final CampaignStore store;
     private final Reminders reminders;
+    private final CampaignAudit audit;
 
-    CampaignController(CampaignStore store, Reminders reminders) {
+    CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit) {
         this.store = store;
         this.reminders = reminders;
+        this.audit = audit;
     }
 
     @GetMapping
@@ -62,6 +64,13 @@ class CampaignController {
     }
 
     record CampaignPage(List<Campaign> items, Long nextBefore) {}
+
+    @GetMapping("/audit")
+    List<CampaignAudit.Event> audit(@AuthenticationPrincipal AccountPrincipal user, @RequestParam long campaign,
+                                    @RequestParam(defaultValue = "50") int limit) {
+        if (campaign < 1 || limit < 1 || limit > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return audit.latest(user.id(), campaign, limit);
+    }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -86,6 +95,7 @@ class CampaignController {
         }
         Campaign saved = store.insert(owner, input, registrationKey, fingerprint);
         reminders.onSave(user.getUsername(), saved, enabled);
+        audit.append(owner, saved.id(), CampaignAudit.Action.CREATED, null, saved.status());
         return saved;
     }
 
@@ -118,11 +128,13 @@ class CampaignController {
         validateDates(input);
         long owner = user.id();
         boolean enabled = reminders.lockPreference(owner);
+        var previous = store.status(owner, id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (!store.update(owner, id, input)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         Campaign saved = input.toCampaign(id);
         reminders.onSave(user.getUsername(), saved, enabled);
+        if (previous != saved.status()) audit.append(owner, id, CampaignAudit.Action.STATUS_CHANGED, previous, saved.status());
         return saved;
     }
 
@@ -130,10 +142,13 @@ class CampaignController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     void delete(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id) {
-        reminders.lockPreference(user.id());
-        if (!store.delete(user.id(), id)) {
+        long owner = user.id();
+        reminders.lockPreference(owner);
+        var previous = store.status(owner, id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!store.delete(owner, id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        audit.append(owner, id, CampaignAudit.Action.DELETED, previous, null);
     }
 
     @GetMapping("/email-reminders")
