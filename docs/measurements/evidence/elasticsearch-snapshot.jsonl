@@ -1,0 +1,9 @@
+{"round":"roundalpha","duplicates":0,"observed":63,"expected":60,"missing":3,"foreign":6,"mode":"search_after","exactOrder":false}
+{"round":"roundbeta","duplicates":0,"observed":63,"expected":60,"missing":3,"foreign":6,"mode":"search_after","exactOrder":false}
+{"round":"roundgamma","duplicates":0,"observed":63,"expected":60,"missing":3,"foreign":6,"mode":"search_after","exactOrder":false}
+{"foreign":0,"missing":0,"expected":60,"observed":60,"duplicates":0,"round":"roundalpha","exactOrder":true,"mode":"pit"}
+{"upstreamFailureClosed":1,"upstreamFailureStatus":503,"round":"roundalpha","successClosed":1,"overflowClosed":1,"overflowStatus":422,"mode":"cleanup"}
+{"foreign":0,"missing":0,"expected":60,"observed":60,"duplicates":0,"round":"roundbeta","exactOrder":true,"mode":"pit"}
+{"upstreamFailureClosed":1,"upstreamFailureStatus":503,"round":"roundbeta","successClosed":1,"overflowClosed":1,"overflowStatus":422,"mode":"cleanup"}
+{"foreign":0,"missing":0,"expected":60,"observed":60,"duplicates":0,"round":"roundgamma","exactOrder":true,"mode":"pit"}
+{"upstreamFailureClosed":1,"upstreamFailureStatus":503,"round":"roundgamma","successClosed":1,"overflowClosed":1,"overflowStatus":422,"mode":"cleanup"}

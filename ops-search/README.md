@@ -8,6 +8,7 @@
 | 데이터 | 이벤트 ID·알림 종류·결과 코드·시도 횟수·시각과 결과 코드에서 생성한 정해진 운영 문구 |
 | 재처리 | 이벤트 ID를 문서 ID로 사용해 `_create`의 충돌을 멱등 재전달로 처리. 쓰기 실패 중 소비 오프셋을 유지 |
 | 요청 | 사설 `GET /operations/events?q=backoff&kind=VISIT&limit=20`, `X-Operations-Token` 필요 |
+| 감사 내보내기 | 사설 `GET /operations/events/snapshot?q=backoff&kind=VISIT&limit=100`. 인덱스가 시점 일관적인 단일 응답을 반환한다. `limit` 최대 300, 초과 시 422로 범위를 줄여 다시 조회한다. |
 | 상태 | `/livez`는 프로세스, `/readyz`는 Elasticsearch 읽기 경로를 확인 |
 
 검색 서비스의 기본 HTTP 바인딩은 루프백이다. 컨테이너에서는 사설 네트워크에 연결한다. 관리 토큰은 `OPS_SEARCH_TOKEN`, Elasticsearch는 `ELASTICSEARCH_URL` 및 필요 시 `ELASTICSEARCH_AUTHORIZATION`, Kafka는 `KAFKA_BOOTSTRAP_SERVERS`로 설정한다. 실제 토픽에서 서비스할 때는 토픽 인증과 인덱스 읽기·생성 권한을 별도 제공한다. 실습의 Elasticsearch는 격리 네트워크에서 인증을 끈 단일 노드다.

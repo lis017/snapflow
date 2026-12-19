@@ -47,6 +47,8 @@ jobs:
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=OperationsIsolationIT test
       - name: Verify search body stall stays inside its admission boundary
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=SearchBulkheadIT '-Dsearch.lab.guarded=true' test
+      - name: Verify Elasticsearch snapshot consistency and context cleanup
+        run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=SearchSnapshotIT test
       - name: Deploy candidate and previous release to isolated Kubernetes
         run: |
           for stage in blue green green-fault; do
