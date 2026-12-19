@@ -43,7 +43,6 @@ class CampaignPaginationLoadIT {
                 var db = JdbcClient.create(pool);
                 seed(db);
                 var store = new CampaignStore(db, Clock.systemUTC());
-                var lookup = guarded ? CampaignStore.class.getDeclaredMethod("pageRows", long.class, Long.class, int.class) : null;
                 System.out.println("PAGE_PLAN offset " + db.sql("EXPLAIN ANALYZE " + OFFSET.formatted(810_000))
                         .query(String.class).single().replace("\n", " ").trim());
                 if (guarded) {
@@ -60,8 +59,7 @@ class CampaignPaginationLoadIT {
                             List<Campaign> items;
                             if (guarded) {
                                 Long before = offset == 0 ? null : idAt(offset - 1);
-                                items = ((List<?>) lookup.invoke(store, 1L, before, PAGE_SIZE)).stream()
-                                        .map(Campaign.class::cast).toList();
+                                items = store.pageRows(1L, before, PAGE_SIZE);
                             } else {
                                 items = db.sql(OFFSET.formatted(offset)).query((row, i) -> new Campaign(row.getLong("id"),
                                         row.getString("name"), Campaign.Status.valueOf(row.getString("status")),

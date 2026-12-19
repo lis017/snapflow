@@ -184,6 +184,38 @@ class SchedulerApplicationTests {
                 .andExpect(jsonPath("$.statusCounts.REVIEW_COMPLETED").value(0));
     }
 
+    @Test
+    void campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor() throws Exception {
+        MockHttpSession owner = signUpAndLogin("page-owner@example.test");
+        MockHttpSession other = signUpAndLogin("page-other@example.test");
+        String input = "{\"name\":\"fixture\",\"status\":\"APPLIED\"}";
+        for (String name : java.util.List.of("oldest", "middle", "latest")) {
+            mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                    .content(input.replace("fixture", name))).andExpect(status().isCreated());
+        }
+        mvc.perform(write(post("/api/campaigns"), other).contentType(MediaType.APPLICATION_JSON)
+                .content(input.replace("fixture", "other owner"))).andExpect(status().isCreated());
+
+        mvc.perform(get("/api/campaigns/page")).andExpect(status().isUnauthorized());
+        String first = mvc.perform(get("/api/campaigns/page").param("limit", "2").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].name").value("latest"))
+                .andExpect(jsonPath("$.items[1].name").value("middle"))
+                .andExpect(jsonPath("$.nextBefore").isNumber()).andReturn().getResponse().getContentAsString();
+        String before = new com.fasterxml.jackson.databind.ObjectMapper().readTree(first).path("nextBefore").asText();
+        mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content(input.replace("fixture", "newest"))).andExpect(status().isCreated());
+
+        mvc.perform(get("/api/campaigns/page").param("before", before).param("limit", "2").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].name").value("oldest"))
+                .andExpect(jsonPath("$.nextBefore").doesNotExist());
+        mvc.perform(get("/api/campaigns/page").param("before", before).session(other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        mvc.perform(get("/api/campaigns/page").param("before", "0").session(owner)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/campaigns/page").param("limit", "101").session(owner)).andExpect(status().isBadRequest());
+    }
+
     private long reminderRows(long campaignId) {
         return jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE campaign_id = :id")
                 .param("id", campaignId).query(Long.class).single();

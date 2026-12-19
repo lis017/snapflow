@@ -43,6 +43,15 @@ class CampaignStore {
                 .list();
     }
 
+    List<Campaign> pageRows(long owner, Long before, int limit) {
+        var query = jdbc.sql("SELECT " + COLUMNS + " FROM campaign WHERE owner_id = :owner"
+                        + (before == null ? "" : " AND id < :before") + " ORDER BY id DESC LIMIT :limit")
+                .param("owner", owner)
+                .param("limit", limit);
+        if (before != null) query.param("before", before);
+        return query.query(CAMPAIGN_ROW).list();
+    }
+
     List<Campaign> inMonth(long owner, YearMonth month) {
         return jdbc.sql("""
                 SELECT %s FROM campaign

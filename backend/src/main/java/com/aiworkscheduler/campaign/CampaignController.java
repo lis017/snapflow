@@ -50,6 +50,19 @@ class CampaignController {
         return store.list(user.id());
     }
 
+    @GetMapping("/page")
+    CampaignPage page(@AuthenticationPrincipal AccountPrincipal user,
+                      @RequestParam(required = false) Long before, @RequestParam(defaultValue = "50") int limit) {
+        if (limit < 1 || limit > 100 || (before != null && before < 1)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        var rows = store.pageRows(user.id(), before, limit + 1);
+        if (rows.size() <= limit) return new CampaignPage(rows, null);
+        return new CampaignPage(rows.subList(0, limit), rows.get(limit - 1).id());
+    }
+
+    record CampaignPage(List<Campaign> items, Long nextBefore) {}
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
