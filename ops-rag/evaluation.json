@@ -1,0 +1,220 @@
+[
+  {
+    "id": "D1",
+    "service": "scheduler",
+    "access": "public",
+    "query": "heartbeat poll 정지",
+    "expected": "scheduler-heartbeat",
+    "set": "dev"
+  },
+  {
+    "id": "D2",
+    "service": "delivery",
+    "access": "public",
+    "query": "429 재시도",
+    "expected": "delivery-retry",
+    "set": "dev"
+  },
+  {
+    "id": "D3",
+    "service": "search",
+    "access": "public",
+    "query": "응답 본문 deadline",
+    "expected": "search-budget",
+    "set": "dev"
+  },
+  {
+    "id": "D4",
+    "service": "delivery",
+    "access": "public",
+    "query": "결제 영수증 pdf",
+    "expected": null,
+    "set": "dev"
+  },
+  {
+    "id": "D5",
+    "service": "broker",
+    "access": "public",
+    "query": "dlq payload",
+    "expected": "broker-payload",
+    "set": "dev"
+  },
+  {
+    "id": "H1",
+    "service": "scheduler",
+    "access": "public",
+    "query": "스케줄 맥박 끊김",
+    "expected": "scheduler-heartbeat",
+    "set": "holdout"
+  },
+  {
+    "id": "H2",
+    "service": "scheduler",
+    "access": "public",
+    "query": "큐 적체 어디 봐",
+    "expected": "scheduler-queue",
+    "set": "holdout"
+  },
+  {
+    "id": "H3",
+    "service": "delivery",
+    "access": "public",
+    "query": "메일 한도 걸림",
+    "expected": "delivery-retry",
+    "set": "holdout"
+  },
+  {
+    "id": "H4",
+    "service": "delivery",
+    "access": "public",
+    "query": "422 공급자 거절",
+    "expected": "delivery-reject",
+    "set": "holdout"
+  },
+  {
+    "id": "H5",
+    "service": "delivery",
+    "access": "public",
+    "query": "한국 날짜 기준 timezone",
+    "expected": "delivery-timezone",
+    "set": "holdout"
+  },
+  {
+    "id": "H6",
+    "service": "delivery",
+    "access": "public",
+    "query": "발송 허용시간 지나면",
+    "expected": "delivery-window",
+    "set": "holdout"
+  },
+  {
+    "id": "H7",
+    "service": "search",
+    "access": "public",
+    "query": "조회가 너무 오래 본문",
+    "expected": "search-budget",
+    "set": "holdout"
+  },
+  {
+    "id": "H8",
+    "service": "search",
+    "access": "public",
+    "query": "색인 alias readiness",
+    "expected": "search-index",
+    "set": "holdout"
+  },
+  {
+    "id": "H9",
+    "service": "search",
+    "access": "public",
+    "query": "검색 재처리 동일건",
+    "expected": "search-replay",
+    "set": "holdout"
+  },
+  {
+    "id": "H10",
+    "service": "broker",
+    "access": "public",
+    "query": "소비 밀림 오프셋",
+    "expected": "broker-lag",
+    "set": "holdout"
+  },
+  {
+    "id": "H11",
+    "service": "broker",
+    "access": "public",
+    "query": "토픽 파티션 다시 배정",
+    "expected": "broker-member",
+    "set": "holdout"
+  },
+  {
+    "id": "H12",
+    "service": "broker",
+    "access": "public",
+    "query": "죽은편지함 형식 파싱",
+    "expected": "broker-payload",
+    "set": "holdout"
+  },
+  {
+    "id": "H13",
+    "service": "scheduler",
+    "access": "public",
+    "query": "비공개 사후보고 internal incident",
+    "expected": null,
+    "set": "holdout"
+  },
+  {
+    "id": "H14",
+    "service": "search",
+    "access": "public",
+    "query": "운영자 고급 복구 private",
+    "expected": null,
+    "set": "holdout"
+  },
+  {
+    "id": "H15",
+    "service": "scheduler",
+    "access": "operator",
+    "query": "비공개 사후보고 internal incident",
+    "expected": "private-incident",
+    "set": "holdout"
+  },
+  {
+    "id": "H16",
+    "service": "search",
+    "access": "operator",
+    "query": "운영자 고급 복구 private",
+    "expected": "private-advanced",
+    "set": "holdout"
+  },
+  {
+    "id": "H17",
+    "service": "delivery",
+    "access": "public",
+    "query": "결제 환불 영수증",
+    "expected": null,
+    "set": "holdout"
+  },
+  {
+    "id": "H18",
+    "service": "scheduler",
+    "access": "public",
+    "query": "replay 재전달 색인 문서",
+    "expected": null,
+    "set": "holdout"
+  },
+  {
+    "id": "H19",
+    "service": "delivery",
+    "access": "public",
+    "query": "오래된 timezone timezone 시간대",
+    "expected": "delivery-timezone",
+    "set": "holdout"
+  },
+  {
+    "id": "H20",
+    "service": "delivery",
+    "access": "public",
+    "query": "429 429 재시도 retry",
+    "expected": "delivery-retry",
+    "set": "holdout"
+  },
+  {
+    "id": "H21",
+    "service": "search",
+    "access": "public",
+    "query": "검색 본문 deadline",
+    "expected": "search-budget",
+    "set": "holdout",
+    "variant": "invented"
+  },
+  {
+    "id": "H22",
+    "service": "broker",
+    "access": "public",
+    "query": "재할당 rebalance 그룹",
+    "expected": "broker-member",
+    "set": "holdout",
+    "variant": "wrong-source"
+  }
+]

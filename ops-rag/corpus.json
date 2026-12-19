@@ -1,0 +1,130 @@
+[
+  {
+    "id": "scheduler-heartbeat",
+    "service": "scheduler",
+    "access": "public",
+    "status": "current",
+    "tags": "heartbeat 커서 멈춤 poll 스케줄러",
+    "text": "heartbeat가 멈추면 최근 poll 성공 시각부터 확인한다. 프로세스 생존만으로 poll 진행을 판단하지 않는다."
+  },
+  {
+    "id": "scheduler-queue",
+    "service": "scheduler",
+    "access": "public",
+    "status": "current",
+    "tags": "pending backlog 큐 적체 due 대기",
+    "text": "due 큐 적체는 최장 대기 시간을 먼저 본다. 대기 건수만 증가한 경우에는 증가 추세를 확인한다."
+  },
+  {
+    "id": "delivery-retry",
+    "service": "delivery",
+    "access": "public",
+    "status": "current",
+    "tags": "429 rate-limit 재시도 retry throttling",
+    "text": "응답 429는 재시도 대상이다. 다음 시도 예정과 남은 발송 창을 함께 확인한다."
+  },
+  {
+    "id": "delivery-reject",
+    "service": "delivery",
+    "access": "public",
+    "status": "current",
+    "tags": "provider rejection 거절 422 주소 영구",
+    "text": "응답 422는 제공자 거절로 분류한다. 승인되지 않은 주소는 자동으로 다시 발송하지 않는다."
+  },
+  {
+    "id": "delivery-timezone",
+    "service": "delivery",
+    "access": "public",
+    "status": "current",
+    "tags": "timezone 서울 utc 시간대 날짜 시차",
+    "text": "날짜만 있는 일정의 기준 시간대는 서울이다. 예약 비교에는 UTC 시각을 사용한다."
+  },
+  {
+    "id": "delivery-window",
+    "service": "delivery",
+    "access": "public",
+    "status": "current",
+    "tags": "expiry 유효기간 만료 window",
+    "text": "발송 창을 넘긴 예약은 만료한다. 현재 시각과 최초 예약 시각을 대조한다."
+  },
+  {
+    "id": "search-budget",
+    "service": "search",
+    "access": "public",
+    "status": "current",
+    "tags": "deadline 본문 검색 제한 bulkhead",
+    "text": "검색 본문 지연에는 호출 상한과 응답 예산을 사용한다. 초과 시 검색 API는 503을 반환한다."
+  },
+  {
+    "id": "search-index",
+    "service": "search",
+    "access": "public",
+    "status": "current",
+    "tags": "alias 색인 준비 readiness 매핑",
+    "text": "검색 readiness는 별칭을 조회해 판정한다. 새 색인 생성 중에는 준비 상태를 재확인한다."
+  },
+  {
+    "id": "search-replay",
+    "service": "search",
+    "access": "public",
+    "status": "current",
+    "tags": "replay 재전달 중복 문서 event_id",
+    "text": "재전달된 검색 이벤트는 이벤트 ID를 문서 키로 사용한다. 쓰기 확인 뒤 오프셋을 커밋한다."
+  },
+  {
+    "id": "broker-lag",
+    "service": "broker",
+    "access": "public",
+    "status": "current",
+    "tags": "consumer lag 오프셋 컨슈머 역량 지연",
+    "text": "소비 지연은 파티션별 최신 오프셋과 커밋 오프셋의 차이를 관찰한다."
+  },
+  {
+    "id": "broker-member",
+    "service": "broker",
+    "access": "public",
+    "status": "current",
+    "tags": "rebalance 재할당 그룹 세션 heartbeat",
+    "text": "그룹 재할당 중에는 파티션 소유권 변경과 세션 만료 시각을 대조한다."
+  },
+  {
+    "id": "broker-payload",
+    "service": "broker",
+    "access": "public",
+    "status": "current",
+    "tags": "dlq 형식 불량 payload 격리",
+    "text": "형식이 잘못된 RabbitMQ 메시지는 실패 큐에서 개수를 확인한다."
+  },
+  {
+    "id": "archived-429",
+    "service": "delivery",
+    "access": "public",
+    "status": "archived",
+    "tags": "429 429 재시도 retry rate-limit",
+    "text": "이전 실험에서는 429를 발송 중지로 분류했다."
+  },
+  {
+    "id": "archived-zone",
+    "service": "delivery",
+    "access": "public",
+    "status": "archived",
+    "tags": "timezone timezone UTC 시간대",
+    "text": "폐기된 초안은 UTC 자정으로 날짜를 고정했다."
+  },
+  {
+    "id": "private-incident",
+    "service": "scheduler",
+    "access": "operator",
+    "status": "current",
+    "tags": "비공개 사후보고 internal incident",
+    "text": "합성 운영자 전용 사후보고에는 요청 경로별 상태 집계가 있다."
+  },
+  {
+    "id": "private-advanced",
+    "service": "search",
+    "access": "operator",
+    "status": "current",
+    "tags": "운영자 고급 복구 private reindex",
+    "text": "합성 운영자 전용 점검표에는 색인 교체의 승인 경계가 있다."
+  }
+]
