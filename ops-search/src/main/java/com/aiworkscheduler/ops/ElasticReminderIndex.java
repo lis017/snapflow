@@ -14,6 +14,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 class ElasticReminderIndex {
@@ -23,18 +27,24 @@ class ElasticReminderIndex {
     private final String authorization;
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final ReentrantLock initialization = new ReentrantLock();
+    private final Duration readTimeout;
     private volatile boolean initialized;
 
     ElasticReminderIndex(@Value("${app.elastic.url}") URI base, @Value("${app.elastic.authorization:}") String authorization,
-                         ObjectMapper json) {
+                         ObjectMapper json, @Value("${app.search.deadline:1s}") Duration readTimeout) {
+        if (readTimeout.isZero() || readTimeout.isNegative() || readTimeout.compareTo(Duration.ofSeconds(3)) > 0) {
+            throw new IllegalArgumentException("Search deadline must be positive and at most 3s");
+        }
         this.base = base;
         this.authorization = authorization;
         this.json = json;
+        this.readTimeout = readTimeout;
     }
 
     void write(ReminderDocument document) {
-        initialize();
-        var result = call("PUT", "/" + ALIAS + "/_create/" + document.eventId(), document);
+        initialize(0);
+        var result = call("PUT", "/" + ALIAS + "/_create/" + document.eventId(), document, 0);
         if (result.statusCode() == 409) return;
         if (result.statusCode() / 100 != 2) {
             org.slf4j.LoggerFactory.getLogger(ElasticReminderIndex.class)
@@ -44,21 +54,23 @@ class ElasticReminderIndex {
     }
 
     boolean ready() {
+        long deadline = System.nanoTime() + readTimeout.toNanos();
         try {
-            initialize();
-            return call("HEAD", "/" + ALIAS, null).statusCode() == 200;
+            initialize(deadline);
+            return call("HEAD", "/" + ALIAS, null, deadline).statusCode() == 200;
         } catch (Unavailable unavailable) {
             return false;
         }
     }
 
     List<ReminderDocument> search(String term, String kind, int limit) {
-        initialize();
+        long deadline = System.nanoTime() + readTimeout.toNanos();
+        initialize(deadline);
         var filters = new ArrayList<Map<String, ?>>();
         if (kind != null) filters.add(Map.of("term", Map.of("kind", kind)));
         filters.add(Map.of("match", Map.of("note", term)));
         var result = call("POST", "/" + ALIAS + "/_search", Map.of("query", Map.of("bool", Map.of("filter", filters)),
-                "size", limit, "sort", List.of(Map.of("occurredAt", "desc"), Map.of("eventId", "asc"))));
+                "size", limit, "sort", List.of(Map.of("occurredAt", "desc"), Map.of("eventId", "asc"))), deadline);
         requireSuccess(result);
         try {
             JsonNode hits = json.readTree(result.body()).path("hits").path("hits");
@@ -71,35 +83,55 @@ class ElasticReminderIndex {
         }
     }
 
-    private synchronized void initialize() {
+    private void initialize(long deadline) {
         if (initialized) return;
-        var current = call("HEAD", "/" + ALIAS, null);
-        if (current.statusCode() == 404) {
-            var mappings = Map.of("dynamic", "strict", "properties", Map.of(
-                    "eventId", Map.of("type", "keyword"), "kind", Map.of("type", "keyword"),
-                    "reason", Map.of("type", "keyword"), "attempt", Map.of("type", "integer"),
-                    "occurredAt", Map.of("type", "long"), "note", Map.of("type", "text")));
-            var created = call("PUT", "/" + INDEX, Map.of("mappings", mappings,
-                    "aliases", Map.of(ALIAS, Map.of("is_write_index", true))));
-            if (created.statusCode() >= 400) requireSuccess(call("HEAD", "/" + ALIAS, null));
-        } else {
-            requireSuccess(current);
-        }
-        initialized = true;
-    }
-
-    private HttpResponse<String> call(String method, String path, Object body) {
         try {
-            var request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(3));
-            if (!authorization.isBlank()) request.header("Authorization", authorization);
-            if (body != null) request.header("Content-Type", "application/json");
-            return http.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                    : HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build(),
-                    HttpResponse.BodyHandlers.ofString());
+            if (deadline == 0) initialization.lockInterruptibly();
+            else if (!initialization.tryLock()) throw new Unavailable();
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             throw new Unavailable();
-        } catch (IOException connection) {
+        }
+        try {
+            if (initialized) return;
+            var current = call("HEAD", "/" + ALIAS, null, deadline);
+            if (current.statusCode() == 404) {
+                var mappings = Map.of("dynamic", "strict", "properties", Map.of(
+                        "eventId", Map.of("type", "keyword"), "kind", Map.of("type", "keyword"),
+                        "reason", Map.of("type", "keyword"), "attempt", Map.of("type", "integer"),
+                        "occurredAt", Map.of("type", "long"), "note", Map.of("type", "text")));
+                var created = call("PUT", "/" + INDEX, Map.of("mappings", mappings,
+                        "aliases", Map.of(ALIAS, Map.of("is_write_index", true))), deadline);
+                if (created.statusCode() >= 400) requireSuccess(call("HEAD", "/" + ALIAS, null, deadline));
+            } else {
+                requireSuccess(current);
+            }
+            initialized = true;
+        } finally {
+            initialization.unlock();
+        }
+    }
+
+    private HttpResponse<String> call(String method, String path, Object body, long deadline) {
+        try {
+            var builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(3));
+            if (!authorization.isBlank()) builder.header("Authorization", authorization);
+            if (body != null) builder.header("Content-Type", "application/json");
+            var request = builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build();
+            if (deadline == 0) return http.send(request, HttpResponse.BodyHandlers.ofString());
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) throw new Unavailable();
+            var response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            try {
+                return response.get(remaining, TimeUnit.NANOSECONDS);
+            } finally {
+                if (!response.isDone()) response.cancel(true);
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new Unavailable();
+        } catch (IOException | ExecutionException | TimeoutException connection) {
             throw new Unavailable();
         }
     }

@@ -45,6 +45,8 @@ jobs:
           docker build --provenance=false --sbom=false -t snapflow-ops-search:local ops-search
       - name: Gate candidate on dependency fault and replay recovery
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=OperationsIsolationIT test
+      - name: Verify search body stall stays inside its admission boundary
+        run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=SearchBulkheadIT '-Dsearch.lab.guarded=true' test
       - name: Deploy candidate and previous release to isolated Kubernetes
         run: |
           for stage in blue green green-fault; do

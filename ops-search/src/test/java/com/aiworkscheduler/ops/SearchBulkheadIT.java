@@ -64,7 +64,7 @@ class SearchBulkheadIT {
                 admin.createTopics(List.of(new NewTopic(TOPIC, 1, (short) 1))).all().get(15, TimeUnit.SECONDS);
                 try (var context = start(kafka, proxy, guarded)) {
                     String endpoint = endpoint(context);
-                    assertThat(request(endpoint + "/readyz", 3000).join().status()).isEqualTo(200);
+                    await(() -> request(endpoint + "/readyz", 1000).join().status() == 200);
                     send(producer, UUID.randomUUID());
                     waitOffset(admin, 1);
                     assertThat(request(endpoint + QUERY, 3000).join().status()).isEqualTo(200);
@@ -73,6 +73,7 @@ class SearchBulkheadIT {
                     }
                 }
                 try (var restarted = start(kafka, proxy, guarded)) {
+                    await(() -> request(endpoint(restarted) + "/readyz", 1000).join().status() == 200);
                     waitOffset(admin, 7);
                     HTTP.send(HttpRequest.newBuilder(URI.create(upstream + "/" + ElasticReminderIndex.ALIAS + "/_refresh"))
                             .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
