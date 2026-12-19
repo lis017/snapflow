@@ -9,16 +9,24 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.testcontainers.containers.MySQLContainer;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -30,30 +38,27 @@ class ReminderWorkerIT {
     @Test
     void fixedBatchRetainsRetryAndFailureSemantics() throws Exception {
         int workers = Integer.getInteger("reminder.lab.workers", 1);
+        int management = -1;
+        if (Boolean.getBoolean("reminder.lab.http")) {
+            try (var port = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                management = port.getLocalPort();
+            }
+        }
         try (var mysql = new MySQLContainer<>("mysql:8.4.13")) {
             mysql.start();
             try (var context = new SpringApplicationBuilder(SchedulerApplication.class, ProviderFixture.class).run(
                     "--spring.config.location=file:src/main/resources/application.properties",
+                    "--spring.profiles.active=operations",
                     "--spring.datasource.url=" + mysql.getJdbcUrl(), "--spring.datasource.username=" + mysql.getUsername(),
-                    "--spring.datasource.password=" + mysql.getPassword(), "--server.port=-1",
+                    "--spring.datasource.password=" + mysql.getPassword(), "--server.port=" + (management < 0 ? -1 : 0),
+                    "--server.address=127.0.0.1", "--management.server.address=127.0.0.1",
+                    "--management.server.port=" + management, "--management.endpoints.web.exposure.include=prometheus",
                     "--app.reminders.scheduler-enabled=false", "--app.reminders.delivery-workers=" + workers)) {
                 var jdbc = context.getBean(JdbcClient.class);
                 var scheduler = context.getBean(ReminderScheduler.class);
                 var provider = context.getBean(Provider.class);
                 for (int round = 0; round <= 3; round++) {
-                    jdbc.sql("DELETE FROM email_reminder").update();
-                    jdbc.sql("DELETE FROM campaign").update();
-                    jdbc.sql("DELETE FROM app_user").update();
-                    jdbc.sql("INSERT INTO app_user (email, password_hash) VALUES ('worker@example.test', 'synthetic')").update();
-                    for (int index = 0; index < 20; index++) {
-                        String name = "fixture-" + index;
-                        jdbc.sql("INSERT INTO campaign (owner_id, name, status) SELECT id, :name, 'SELECTED' FROM app_user")
-                                .param("name", name).update();
-                        long campaign = jdbc.sql("SELECT id FROM campaign WHERE name=:name").param("name", name)
-                                .query(Long.class).single();
-                        context.getBean(ReminderJobs.class).reconcile(campaign, name, "worker@example.test",
-                                ReminderPolicy.Kind.REAPPLY, LocalDate.of(2027, 1, 1), DUE.getEpochSecond());
-                    }
+                    seed(jdbc, context.getBean(ReminderJobs.class));
                     provider.reset();
                     scheduler.sendDue();
                     long duration = millis(System.nanoTime() - provider.started);
@@ -75,8 +80,59 @@ class ReminderWorkerIT {
                                 round, workers, duration, p95, millis(provider.providerNanos.get()), provider.peak.get());
                     }
                 }
+                if (management > 0) {
+                    try (var client = HttpClient.newHttpClient()) {
+                        var operations = get(client, management);
+                        assertThat(operations.statusCode()).isEqualTo(200);
+                        assertThat(operations.body().lines().filter(line -> line.startsWith("snapflow_reminder")))
+                                .anyMatch(line -> line.matches("snapflow_reminder_sweep_seconds_count 8(\\.0)?"))
+                                .anyMatch(line -> line.matches("snapflow_reminder_due_query_seconds_count 8(\\.0)?"))
+                                .anyMatch(line -> line.matches("snapflow_reminder_provider_seconds_count\\{outcome=\"accepted\",?} 68(\\.0)?"))
+                                .anyMatch(line -> line.startsWith("snapflow_reminder_provider_seconds_bucket{"));
+                        assertThat(operations.body()).doesNotContain("worker@example.test", "fixture-0");
+                        assertThat(get(client, context.getEnvironment().getRequiredProperty("local.server.port", Integer.class))
+                                .statusCode()).isEqualTo(401);
+                        System.out.println("REMINDER_METRICS operations=200 user_port=401 sweep_count=8 provider_accepted=68");
+                    }
+                }
+                if (workers > 1) {
+                    seed(jdbc, context.getBean(ReminderJobs.class));
+                    provider.reset();
+                    provider.failNext.set(true);
+                    assertThatThrownBy(scheduler::sendDue).hasMessage("Reminder worker failed")
+                            .hasRootCauseMessage("synthetic worker failure");
+                    assertThat(provider.calls.get()).isEqualTo(19);
+                    assertThat(jdbc.sql("SELECT attempts FROM email_reminder WHERE campaign_name='fixture-0'")
+                            .query(Integer.class).single()).isZero();
+                    scheduler.sendDue();
+                    assertThat(provider.calls.get()).isEqualTo(20);
+                    assertThat(jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE state='SENT'")
+                            .query(Integer.class).single()).isEqualTo(17);
+                    System.out.println("REMINDER_FAILURE rollback=1 sibling_calls=19 recovered_calls=20");
+                }
             }
         }
+    }
+
+    private static void seed(JdbcClient jdbc, ReminderJobs jobs) {
+        jdbc.sql("DELETE FROM email_reminder").update();
+        jdbc.sql("DELETE FROM campaign").update();
+        jdbc.sql("DELETE FROM app_user").update();
+        jdbc.sql("INSERT INTO app_user (email, password_hash) VALUES ('worker@example.test', 'synthetic')").update();
+        for (int index = 0; index < 20; index++) {
+            String name = "fixture-" + index;
+            jdbc.sql("INSERT INTO campaign (owner_id, name, status) SELECT id, :name, 'SELECTED' FROM app_user")
+                    .param("name", name).update();
+            long campaign = jdbc.sql("SELECT id FROM campaign WHERE name=:name").param("name", name)
+                    .query(Long.class).single();
+            jobs.reconcile(campaign, name, "worker@example.test", ReminderPolicy.Kind.REAPPLY,
+                    LocalDate.of(2027, 1, 1), DUE.getEpochSecond());
+        }
+    }
+
+    private static HttpResponse<String> get(HttpClient client, int port) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/prometheus")).GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static long millis(long nanos) {
@@ -90,6 +146,7 @@ class ReminderWorkerIT {
         final AtomicInteger active = new AtomicInteger();
         final AtomicInteger calls = new AtomicInteger();
         final AtomicInteger peak = new AtomicInteger();
+        final AtomicBoolean failNext = new AtomicBoolean();
         final AtomicLong providerNanos = new AtomicLong();
         volatile long started;
 
@@ -102,6 +159,9 @@ class ReminderWorkerIT {
         }
 
         ResendMail.Result send(ReminderJobs.Job job) throws InterruptedException {
+            if (job.campaignName().equals("fixture-0") && failNext.compareAndSet(true, false)) {
+                throw new IllegalStateException("synthetic worker failure");
+            }
             calls.incrementAndGet();
             int running = active.incrementAndGet();
             peak.accumulateAndGet(running, Math::max);

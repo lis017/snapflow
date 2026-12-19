@@ -1,9 +1,12 @@
 package com.aiworkscheduler.reminder;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.Locale;
 
 import static com.aiworkscheduler.reminder.ReminderOutbox.Reason.*;
 
@@ -16,12 +19,14 @@ class ReminderDelivery {
     private final ResendMail mail;
     private final Clock clock;
     private final ReminderOutbox outbox;
+    private final MeterRegistry meters;
 
-    ReminderDelivery(ReminderJobs jobs, ResendMail mail, Clock clock, ReminderOutbox outbox) {
+    ReminderDelivery(ReminderJobs jobs, ResendMail mail, Clock clock, ReminderOutbox outbox, MeterRegistry meters) {
         this.jobs = jobs;
         this.mail = mail;
         this.clock = clock;
         this.outbox = outbox;
+        this.meters = meters;
     }
 
     @Transactional
@@ -42,7 +47,7 @@ class ReminderDelivery {
 
         // Keep the row locked through the bounded HTTP call so a competing worker or
         // a cancellation cannot race the actual send. Crash recovery reuses the key.
-        var result = mail.send(job);
+        var result = callProvider(job);
         int attempts = job.attempts() + 1;
         if (result == ResendMail.Result.ACCEPTED) {
             jobs.finish(job, "SENT", attempts, now);
@@ -56,4 +61,17 @@ class ReminderDelivery {
             outbox.record(job.kind(), result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED, attempts, now);
         }
     }
+
+    private ResendMail.Result callProvider(ReminderJobs.Job job) {
+        var sample = Timer.start(meters);
+        String outcome = "error";
+        try {
+            var result = mail.send(job);
+            outcome = result.name().toLowerCase(Locale.ROOT);
+            return result;
+        } finally {
+            sample.stop(meters.timer("snapflow.reminder.provider", "outcome", outcome));
+        }
+    }
+
 }
