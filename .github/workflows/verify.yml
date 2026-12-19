@@ -22,6 +22,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: node scripts/verify.mjs
+      - name: Verify shared reminder wire fixtures against the search consumer
+        run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=ReminderOutcomeContractTest test
       - name: Verify Kafka and RabbitMQ recovery in parallel
         run: >
           sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderBrokerIT'

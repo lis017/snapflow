@@ -1,7 +1,10 @@
 package com.aiworkscheduler.ops;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,11 +15,12 @@ import org.springframework.stereotype.Component;
 class ReminderSearchListener {
     private static final Logger LOG = LoggerFactory.getLogger(ReminderSearchListener.class);
 
-    private final ObjectMapper json;
+    private final ObjectReader outcomeReader;
     private final ElasticReminderIndex index;
 
     ReminderSearchListener(ObjectMapper json, ElasticReminderIndex index) {
-        this.json = json;
+        this.outcomeReader = json.reader().with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.index = index;
     }
 
@@ -24,9 +28,7 @@ class ReminderSearchListener {
     void project(ConsumerRecord<String, String> record) {
         ReminderDocument document;
         try {
-            var outcome = json.readValue(record.value(), ReminderDocument.Outcome.class);
-            if (outcome == null) throw new IllegalArgumentException("Null outcome");
-            document = outcome.document();
+            document = ReminderDocument.fromWire(outcomeReader.readTree(record.value()));
         } catch (JsonProcessingException | IllegalArgumentException invalid) {
             // Track the bad source position without storing or printing the input.
             LOG.warn("Ignored invalid reminder outcome at partition {} offset {}", record.partition(), record.offset());

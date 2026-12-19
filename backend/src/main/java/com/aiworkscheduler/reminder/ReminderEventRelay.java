@@ -6,6 +6,8 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.scheduling.annotation.Scheduled;
 
+import java.util.UUID;
+
 class ReminderEventRelay {
     private final ReminderOutbox outbox;
     private final ReminderEventWire wire;
@@ -24,7 +26,8 @@ class ReminderEventRelay {
         for (var event : outbox.pending()) {
             ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.QUEUED);
             try {
-                wire.publish(event.kind().name(), json.writeValueAsString(event));
+                var message = new OutcomeMessage(event.id(), event.kind(), event.reason(), event.attempt(), event.occurredAt());
+                wire.publish(event.kind().name(), json.writeValueAsString(message));
                 outbox.published(event.id());
                 ReminderTraceLog.checkpoint(event.id(), ReminderTraceLog.Point.PUBLISHED);
             } catch (InterruptedException stopped) {
@@ -41,6 +44,9 @@ class ReminderEventRelay {
     static ReminderOutbox.Event decode(ObjectMapper json, String payload) throws JsonProcessingException {
         return json.readValue(payload, ReminderOutbox.Event.class);
     }
+
+    // Keep the external message stable if the internal outbox event grows new fields.
+    private record OutcomeMessage(UUID id, ReminderPolicy.Kind kind, ReminderOutbox.Reason reason, int attempt, long occurredAt) {}
 }
 
 interface ReminderEventWire {
