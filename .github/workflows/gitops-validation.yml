@@ -1,0 +1,49 @@
+name: GitOps validation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'deploy/gitops/**'
+      - 'scripts/verify-argocd-gitops.mjs'
+      - '.github/workflows/gitops-validation.yml'
+  pull_request:
+    paths:
+      - 'deploy/gitops/**'
+      - 'scripts/verify-argocd-gitops.mjs'
+      - '.github/workflows/gitops-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ARGO_GITOPS_ROUNDS: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare isolated kind and Argo CD
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/snapflow-gitops-kubeconfig"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name snapflow-argo-lab --kubeconfig "$KUBECONFIG" --wait 120s
+          sh deploy/gitops/prepare.sh
+      - name: Compare imperative readiness and Argo release waves
+        run: |
+          set -o pipefail
+          node scripts/verify-argocd-gitops.mjs baseline | tee argocd-baseline.jsonl
+          node scripts/verify-argocd-gitops.mjs guarded | tee argocd-guarded.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: argocd-gitops-evidence
+          path: 'argocd-*.jsonl'
+          if-no-files-found: ignore
+      - name: Remove isolated cluster
+        if: always()
+        run: kind delete cluster --name snapflow-argo-lab --kubeconfig "$RUNNER_TEMP/snapflow-gitops-kubeconfig"
