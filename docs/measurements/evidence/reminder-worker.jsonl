@@ -1,0 +1,12 @@
+{"run":"baseline","phase":"REMINDER_WORKER","round":1,"workers":1,"batch_ms":1829,"completion_p95_ms":1746,"provider_ms":1690,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"baseline","phase":"REMINDER_WORKER","round":2,"workers":1,"batch_ms":1826,"completion_p95_ms":1745,"provider_ms":1708,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"baseline","phase":"REMINDER_WORKER","round":3,"workers":1,"batch_ms":1827,"completion_p95_ms":1744,"provider_ms":1699,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-1","phase":"REMINDER_WORKER","round":1,"workers":1,"batch_ms":1825,"completion_p95_ms":1742,"provider_ms":1692,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-1","phase":"REMINDER_WORKER","round":2,"workers":1,"batch_ms":1820,"completion_p95_ms":1739,"provider_ms":1702,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-1","phase":"REMINDER_WORKER","round":3,"workers":1,"batch_ms":1808,"completion_p95_ms":1726,"provider_ms":1672,"peak":1,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-1","phase":"REMINDER_METRICS","operations":200,"user_port":401,"sweep_count":8,"provider_accepted":68}
+{"run":"public-4","phase":"REMINDER_WORKER","round":1,"workers":4,"batch_ms":461,"completion_p95_ms":442,"provider_ms":1660,"peak":4,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-4","phase":"REMINDER_WORKER","round":2,"workers":4,"batch_ms":460,"completion_p95_ms":454,"provider_ms":1682,"peak":4,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-4","phase":"REMINDER_WORKER","round":3,"workers":4,"batch_ms":456,"completion_p95_ms":450,"provider_ms":1655,"peak":4,"sent":17,"retry":2,"rejected":1,"duplicate":0}
+{"run":"public-4","phase":"REMINDER_METRICS","operations":200,"user_port":401,"sweep_count":8,"provider_accepted":68}
+{"run":"public-4","phase":"REMINDER_FAILURE","rollback":1,"sibling_calls":19,"recovered_calls":20}
