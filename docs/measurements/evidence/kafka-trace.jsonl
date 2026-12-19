@@ -1,0 +1,16 @@
+{"run":"baseline","phase":"KAFKA_TRACE","round":1,"mode":"baseline","events":3,"headers":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"baseline","phase":"KAFKA_TRACE","round":2,"mode":"baseline","events":3,"headers":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"baseline","phase":"KAFKA_TRACE","round":3,"mode":"baseline","events":3,"headers":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"off","phase":"KAFKA_TRACE","round":1,"mode":"off","events":3,"headers":0,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"off","phase":"KAFKA_TRACE","round":2,"mode":"off","events":3,"headers":0,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"off","phase":"KAFKA_TRACE","round":3,"mode":"off","events":3,"headers":0,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"off","phase":"KAFKA_EXPORT","mode":"off","sdk_spans":0,"otlp_posts":0,"otlp_body_bytes":0}
+{"run":"public-sampled","phase":"KAFKA_TRACE","round":1,"mode":"sampled","events":3,"headers":3,"consumer_links":4,"error_spans":1,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-sampled","phase":"KAFKA_TRACE","round":2,"mode":"sampled","events":3,"headers":3,"consumer_links":4,"error_spans":1,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-sampled","phase":"KAFKA_TRACE","round":3,"mode":"sampled","events":3,"headers":3,"consumer_links":4,"error_spans":1,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-sampled","phase":"KAFKA_EXPORT","mode":"sampled","sdk_spans":21,"otlp_posts":2,"otlp_body_bytes":34185}
+{"run":"public-sampled","phase":"KAFKA_EXPORT_FAULT","status":400,"rejected_posts":1,"durable_receipt":1}
+{"run":"public-unsampled","phase":"KAFKA_TRACE","round":1,"mode":"unsampled","events":3,"headers":3,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-unsampled","phase":"KAFKA_TRACE","round":2,"mode":"unsampled","events":3,"headers":3,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-unsampled","phase":"KAFKA_TRACE","round":3,"mode":"unsampled","events":3,"headers":3,"consumer_links":0,"error_spans":0,"failed_receipt":1,"recovered_receipt":1,"duplicates":0}
+{"run":"public-unsampled","phase":"KAFKA_EXPORT","mode":"unsampled","sdk_spans":0,"otlp_posts":0,"otlp_body_bytes":0}
