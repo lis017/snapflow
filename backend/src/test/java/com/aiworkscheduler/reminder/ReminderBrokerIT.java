@@ -23,6 +23,8 @@ import org.testcontainers.containers.RabbitMQContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
@@ -45,15 +47,41 @@ class ReminderBrokerIT {
     private static final CyclicBarrier OVERLAP = Boolean.getBoolean("broker.it.overlap") ? new CyclicBarrier(2) : null;
 
     @BeforeAll
-    static void startDatabase() {
+    static void startDatabase() throws SQLException {
         long start = System.nanoTime();
         MYSQL.start();
         System.out.printf("BROKER_IT phase=mysql_start elapsed_ms=%d%n", millisSince(start));
+        long provisioning = System.nanoTime();
+        try (var admin = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+             var statement = admin.createStatement()) {
+            for (String schema : List.of("brokerkafka", "brokerrabbit")) {
+                statement.execute("CREATE DATABASE " + schema);
+                try (var user = admin.prepareStatement("CREATE USER '" + schema + "'@'%' IDENTIFIED BY ?")) {
+                    user.setString(1, MYSQL.getPassword());
+                    user.executeUpdate();
+                }
+                statement.execute("GRANT ALL PRIVILEGES ON " + schema + ".* TO '" + schema + "'@'%'");
+            }
+        }
+        verifyGrants("brokerkafka", "brokerrabbit");
+        verifyGrants("brokerrabbit", "brokerkafka");
+        System.out.printf("BROKER_IT phase=schema_provision elapsed_ms=%d%n", millisSince(provisioning));
     }
 
     @AfterAll
     static void stopDatabase() {
         MYSQL.stop();
+    }
+
+    private static String jdbcUrl(String schema) {
+        return MYSQL.getJdbcUrl().replace("/" + MYSQL.getDatabaseName(), "/" + schema);
+    }
+
+    private static void verifyGrants(String schema, String otherSchema) throws SQLException {
+        try (var connection = DriverManager.getConnection(jdbcUrl(schema), schema, MYSQL.getPassword())) {
+            assertThatThrownBy(() -> connection.setCatalog(otherSchema))
+                    .isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getErrorCode()).isEqualTo(1044));
+        }
     }
 
     @Test
@@ -84,9 +112,10 @@ class ReminderBrokerIT {
 
     private void compare(String mode, GenericContainer<?> broker, String brokerAddress) throws Exception {
         long start = System.nanoTime();
+        String schema = "broker" + mode;
         try (var context = new SpringApplicationBuilder(SchedulerApplication.class, MailFixture.class).run(
                 "--spring.config.location=file:src/main/resources/application.properties",
-                "--spring.datasource.url=" + MYSQL.getJdbcUrl(), "--spring.datasource.username=" + MYSQL.getUsername(),
+                "--spring.datasource.url=" + jdbcUrl(schema), "--spring.datasource.username=" + schema,
                 "--spring.datasource.password=" + MYSQL.getPassword(), "--server.port=-1",
                 "--app.reminders.scheduler-enabled=false", "--app.reminder-events.initial-delay=PT1H",
                 "--app.reminder-events.mode=" + mode, brokerAddress)) {
@@ -98,8 +127,8 @@ class ReminderBrokerIT {
             var json = context.getBean(ObjectMapper.class);
             var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
 
-            jdbc.sql("DELETE FROM reminder_event_receipt").update();
-            jdbc.sql("DELETE FROM reminder_outbox").update();
+            assertThat(receiptCount(jdbc)).isZero();
+            assertThat(outbox.pending()).isEmpty();
             rendezvous();
             var kind = ReminderPolicy.Kind.values()[0];
             long now = context.getBean(java.time.Clock.class).instant().getEpochSecond();

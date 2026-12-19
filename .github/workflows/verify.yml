@@ -22,5 +22,14 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: node scripts/verify.mjs
-      - run: sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderBrokerIT,RabbitRetryIsolationIT' '-Drabbit.lab.plan=inline,delayed' test
+      - name: Verify Kafka and RabbitMQ recovery in parallel
+        run: >
+          sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderBrokerIT'
+          '-Djunit.jupiter.execution.parallel.enabled=true'
+          '-Djunit.jupiter.execution.parallel.config.strategy=fixed'
+          '-Djunit.jupiter.execution.parallel.config.fixed.parallelism=2'
+          '-Djunit.jupiter.execution.parallel.config.fixed.max-pool-size=2'
+          '-Dbroker.it.overlap=true' test
+        working-directory: backend
+      - run: sh ./mvnw -B --no-transfer-progress '-Dtest=RabbitRetryIsolationIT' '-Drabbit.lab.plan=inline,delayed' test
         working-directory: backend
