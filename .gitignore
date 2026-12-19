@@ -8,3 +8,4 @@ frontend/dist/
 .vscode/
 *.iml
 ops-search/target/
+ops-saga/target/
