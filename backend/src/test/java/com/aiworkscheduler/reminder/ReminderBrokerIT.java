@@ -4,7 +4,11 @@ import com.aiworkscheduler.SchedulerApplication;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -16,8 +20,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -26,6 +28,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -36,15 +39,27 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-@Testcontainers
+@Execution(ExecutionMode.CONCURRENT)
 class ReminderBrokerIT {
-    @Container
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.13");
+    private static final CyclicBarrier OVERLAP = Boolean.getBoolean("broker.it.overlap") ? new CyclicBarrier(2) : null;
+
+    @BeforeAll
+    static void startDatabase() {
+        long start = System.nanoTime();
+        MYSQL.start();
+        System.out.printf("BROKER_IT phase=mysql_start elapsed_ms=%d%n", millisSince(start));
+    }
+
+    @AfterAll
+    static void stopDatabase() {
+        MYSQL.stop();
+    }
 
     @Test
     void kafkaRecoversAndReplaysWithoutDuplicateReceipts() throws Exception {
         try (var kafka = new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.0"))) {
-            kafka.start();
+            startBroker("kafka", kafka);
             compare("kafka", kafka, "--spring.kafka.bootstrap-servers=" + kafka.getBootstrapServers());
         }
     }
@@ -52,12 +67,23 @@ class ReminderBrokerIT {
     @Test
     void rabbitRecoversAndDeadLettersInvalidPayload() throws Exception {
         try (var rabbit = new RabbitMQContainer(DockerImageName.parse("rabbitmq:4.2.4-management-alpine"))) {
-            rabbit.start();
+            startBroker("rabbit", rabbit);
             compare("rabbit", rabbit, "--spring.rabbitmq.addresses=" + rabbit.getAmqpUrl());
         }
     }
 
+    private static void startBroker(String mode, GenericContainer<?> broker) {
+        long start = System.nanoTime();
+        broker.start();
+        System.out.printf("BROKER_IT phase=broker_start mode=%s elapsed_ms=%d%n", mode, millisSince(start));
+    }
+
+    private static void rendezvous() throws Exception {
+        if (OVERLAP != null) OVERLAP.await(45, TimeUnit.SECONDS);
+    }
+
     private void compare(String mode, GenericContainer<?> broker, String brokerAddress) throws Exception {
+        long start = System.nanoTime();
         try (var context = new SpringApplicationBuilder(SchedulerApplication.class, MailFixture.class).run(
                 "--spring.config.location=file:src/main/resources/application.properties",
                 "--spring.datasource.url=" + MYSQL.getJdbcUrl(), "--spring.datasource.username=" + MYSQL.getUsername(),
@@ -74,6 +100,7 @@ class ReminderBrokerIT {
 
             jdbc.sql("DELETE FROM reminder_event_receipt").update();
             jdbc.sql("DELETE FROM reminder_outbox").update();
+            rendezvous();
             var kind = ReminderPolicy.Kind.values()[0];
             long now = context.getBean(java.time.Clock.class).instant().getEpochSecond();
             int before = receiptCount(jdbc);
@@ -117,7 +144,13 @@ class ReminderBrokerIT {
                     outbox.record(kind, ReminderOutbox.Reason.PROVIDER_RETRY, 2, now);
                     status.setRollbackOnly();
                 });
-                assertThat(outbox.pending()).hasSize(1);
+                rendezvous();
+                var pending = outbox.pending();
+                String database = jdbc.sql("SELECT DATABASE()").query(String.class).single();
+                System.out.printf("BROKER_IT phase=pending mode=%s database=%s rows=%d%n", mode, database, pending.size());
+                // Keep both transactions' committed rows visible until both tests have sampled them.
+                rendezvous();
+                assertThat(pending).as("outbox ownership at shared checkpoint").hasSize(1);
                 relay.relay();
                 assertThat(outbox.pending()).hasSize(1);
             } finally {
@@ -172,6 +205,7 @@ class ReminderBrokerIT {
                             + "outbox_recovered=1 duplicate_receipt_rows=1 rollback_events=0 outage_ms=%d recovery_ms=%d%n",
                     mode, received(jdbc, baseline.id()) ? 1 : 0, after - before, TimeUnit.NANOSECONDS.toMillis(resumed - outageStart), recoveredMs);
         }
+        System.out.printf("BROKER_IT phase=scenario mode=%s elapsed_ms=%d%n", mode, millisSince(start));
     }
 
     @TestConfiguration(proxyBeanMethods = false)
