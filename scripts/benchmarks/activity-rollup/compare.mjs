@@ -72,6 +72,50 @@ async function measure(query, mode, expected) {
   return oracle;
 }
 
+async function waitFor(predicate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    if (await predicate()) return;
+    await delay(80);
+  } while (Date.now() < deadline);
+  throw new Error('Expected InnoDB lock activity was not observed');
+}
+
+async function verifyReplayAndRollback() {
+  await sql("START TRANSACTION; INSERT INTO activity_import(id) VALUES (102); "
+    + "INSERT INTO activity_event VALUES (102,1,3,2),(102,2,4,2); COMMIT;");
+  const holder = sql("START TRANSACTION; SELECT id FROM activity_import WHERE id=102 FOR UPDATE; DO SLEEP(3); COMMIT;");
+  const pendingWaits = () => sql("SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits;");
+  await Promise.all([holder, (async () => {
+    await waitFor(async () => Number(await sql("SELECT COUNT(*) FROM performance_schema.data_locks "
+      + "WHERE OBJECT_SCHEMA='activity_lab' AND OBJECT_NAME='activity_import' AND LOCK_TYPE='RECORD' AND LOCK_MODE LIKE 'X%';")) > 0, 2000);
+    await Promise.all([sql('CALL apply_activity_batch(102);'), sql('CALL apply_activity_batch(102);'),
+      waitFor(async () => Number(await pendingWaits()) === 2, 2200)]);
+  })()]);
+  assert.equal(await sql('SELECT SUM(event_count) FROM activity_hour;'), '10000002');
+
+  await sql("START TRANSACTION; INSERT INTO activity_import(id) VALUES (101); "
+    + "INSERT INTO activity_event VALUES (101,1,3,2),(101,2,5,0),(101,3,6,1); COMMIT;");
+  assert.equal(await sql('SELECT applied_batches,pending_batches FROM activity_rollup_progress;'), '101\t1');
+  await sql("CREATE TRIGGER lab_reject_ack BEFORE UPDATE ON activity_import FOR EACH ROW "
+    + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic checkpoint failure';");
+  try {
+    await assert.rejects(sql('CALL apply_activity_batch(101);'), /synthetic checkpoint failure/);
+    assert.equal(await sql('SELECT SUM(event_count) FROM activity_hour;'), '10000002');
+    assert.equal(await sql('SELECT applied_batches,pending_batches FROM activity_rollup_progress;'), '101\t1');
+  } finally {
+    await sql('DROP TRIGGER lab_reject_ack;');
+  }
+  await sql('CALL apply_activity_batch(101); CALL apply_activity_batch(101);');
+  assert.equal(await sql('SELECT SUM(event_count) FROM activity_hour;'), '10000005');
+  assert.equal(await sql('SELECT applied_batches,pending_batches FROM activity_rollup_progress;'), '102\t0');
+  const after = await sql(rollupQuery + ';');
+  assert.equal(after, await sql(rawQuery + ';'));
+  console.log(JSON.stringify({ mode: 'recovery', concurrentSameBatchCalls: 2, observedLockWaiters: 2,
+    repeatedRowsApplied: 2, failedBatchRowsApplied: 0, lateLowerIdRowsAppliedAfterRetry: 3,
+    pendingAfterRetry: 0, totalRows: 10_000_005, bucketsMatching: after.split('\n').length }));
+}
+
 if (phase === 'setup') {
   await docker(['run','--rm','-d','--name',name,'--label',label + '=fixture-only','--network','none',
     '--cpus','2','--memory','1536m','-e','MYSQL_DATABASE=activity_lab','-e','MYSQL_ROOT_PASSWORD=fixture-' + randomUUID(),
@@ -98,6 +142,14 @@ if (phase === 'setup') {
     await verifyFixture();
     await measure(rawQuery, 'direct');
   } else {
-    throw new Error('Guarded rollup comparison will be added after the baseline');
+    await verifyFixture();
+    const oracle = await sql(rawQuery + ';');
+    await sql(await readFile(new URL('./hourly-rollup.sql', import.meta.url), 'utf8'));
+    const buildStart = performance.now();
+    await sql(Array.from({ length: 100 }, (_, i) => 'CALL apply_activity_batch(' + (i + 1) + ');').join('\n'));
+    assert.equal(await sql('SELECT applied_batches,pending_batches FROM activity_rollup_progress;'), '100\t0');
+    console.log(JSON.stringify({ mode: 'build', appliedBatches: 100, buildMs: Math.round(performance.now() - buildStart) }));
+    await measure(rollupQuery, 'rollup', oracle);
+    await verifyReplayAndRollback();
   }
 }
