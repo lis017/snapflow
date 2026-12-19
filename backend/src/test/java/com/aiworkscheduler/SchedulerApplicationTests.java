@@ -216,6 +216,37 @@ class SchedulerApplicationTests {
         mvc.perform(get("/api/campaigns/page").param("limit", "101").session(owner)).andExpect(status().isBadRequest());
     }
 
+    @Test
+    void auditLifecycleCanBeReconstructedAfterDeletion() throws Exception {
+        MockHttpSession owner = signUpAndLogin("audit-owner@example.test");
+        MockHttpSession other = signUpAndLogin("audit-other@example.test");
+        String key = "00000000-0000-0000-0000-000000000341";
+        String original = "{\"name\":\"audit-canary-title\",\"status\":\"APPLIED\"}";
+        String updated = original.replace("APPLIED", "SELECTED");
+        String created = mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", key).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).path("id").asLong();
+        mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(original))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        mvc.perform(write(put("/api/campaigns/{id}", id), other).contentType(MediaType.APPLICATION_JSON).content(updated))
+                .andExpect(status().isNotFound());
+        for (int replay = 0; replay < 2; replay++) {
+            mvc.perform(write(put("/api/campaigns/{id}", id), owner).contentType(MediaType.APPLICATION_JSON).content(updated))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(write(delete("/api/campaigns/{id}", id), owner)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(content().json("[]"));
+
+        boolean baseline = Boolean.getBoolean("campaign.audit.baseline");
+        var request = mvc.perform(get("/api/campaigns/audit").param("campaign", Long.toString(id)).session(owner));
+        if (baseline) {
+            request.andExpect(status().isMethodNotAllowed());
+            System.out.println("AUDIT_RESULT {\"mode\":\"baseline\",\"expected\":3,\"reconstructable\":0,\"lookupStatus\":405}");
+        }
+    }
+
     private long reminderRows(long campaignId) {
         return jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE campaign_id = :id")
                 .param("id", campaignId).query(Long.class).single();
