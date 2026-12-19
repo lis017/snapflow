@@ -19,7 +19,21 @@ spec:
       command: ["sh", "-ec"]
       args:
         - |
-          wget -T 5 -O /tmp/index "http://{{ .Release.Name }}/"
+          get() {
+            for attempt in 1 2 3; do
+              if wget -T 5 -S "$@" 2>/tmp/headers; then
+                return 0
+              fi
+              if grep -Eq '^[[:space:]]*HTTP/' /tmp/headers; then
+                echo 'Unexpected HTTP response'
+                return 1
+              fi
+              echo "Service connection attempt $attempt failed"
+              sleep "$attempt"
+            done
+            return 1
+          }
+          get -O /tmp/index "http://{{ .Release.Name }}/"
           grep -F "name=\"snapflow-release\" content=\"$EXPECTED_RELEASE\"" /tmp/index
-          wget -T 5 -S -O /tmp/csrf "http://{{ .Release.Name }}/api/auth/csrf" 2>/tmp/headers
+          get -O /tmp/csrf "http://{{ .Release.Name }}/api/auth/csrf"
           grep -Fiq "Set-Cookie: $EXPECTED_COOKIE=" /tmp/headers
