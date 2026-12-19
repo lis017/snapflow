@@ -5,7 +5,7 @@
 `REMINDER_EVENTS_MODE`는 기본 `off`이며 `kafka` 또는 `rabbit`을 하나만 선택한다. 이메일 결과와 이벤트를 같은 MySQL 트랜잭션에 저장하고, 릴레이는 브로커 확인을 받은 행만 발행 처리한다. 확인 직후 릴레이가 종료되면 동일 이벤트를 다시 전송할 수 있다. 수신 이력의 PK로 중복을 제거한다. 이메일 수신자·본문·캠페인 이름을 이벤트에 싣지 않는다.
 
 - Kafka는 관리되는 브로커 주소를 `SPRING_KAFKA_BOOTSTRAP_SERVERS`로 설정한다. 별도 그룹으로 보관 기간 안의 원본 스트림을 재생할 수 있다. 단일 파티션·복제 1은 로컬 실습 설정이다. 컨슈머의 DB 오류는 오프셋을 유지한 채 재시도한다. 스키마가 맞지 않는 레코드도 현재는 파티션 진행을 막을 수 있다.
-- RabbitMQ는 `SPRING_RABBITMQ_ADDRESSES`로 연결한다. 발행 확인과 unroutable 반환을 검사하고, 소비 측에서 성공 처리 후 ack한다. 실행이 실패해 재시도 한도를 넘기면 DLQ로 보낸다.
+- RabbitMQ는 `SPRING_RABBITMQ_ADDRESSES`로 연결한다. 발행 확인과 unroutable 반환을 검사한다. 일시 DB 실패는 별도 quorum 재시도 큐에 confirmed 발행한 뒤 원본을 ACK한다. 큐의 1초 TTL 뒤 원래 큐로 돌아오며 최대 두 번 재시도한다. 형식 오류·영구 실패·재시도 소진은 confirmed 발행으로 DLQ에 보낸다. [재시도 격리 실험](../../docs/measurements/rabbit-retry-isolation.md)
 - 이벤트 릴레이는 이메일 스케줄러와 독립적으로 실행된다. 실험의 브로커 선택은 서비스 운영 중 병행 전송이나 브로커 간 마이그레이션 절차를 포함하지 않는다. 발행된 outbox와 수신 이력의 보존 정책은 트래픽·감사 요건에 맞춰 별도로 정해야 한다.
 
 ```sh

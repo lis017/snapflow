@@ -1,0 +1,7 @@
+{"normalP95Micros":3310605,"quarantineMs":3169,"trial":1,"normal":48,"duplicateRows":0,"recoveryMs":1067,"receipts":49,"mode":"inline"}
+{"normalP95Micros":175490,"quarantineMs":2029,"trial":2,"normal":48,"duplicateRows":0,"recoveryMs":1019,"receipts":49,"mode":"delayed"}
+{"normalP95Micros":150461,"quarantineMs":2027,"trial":3,"normal":48,"duplicateRows":0,"recoveryMs":1017,"receipts":49,"mode":"delayed"}
+{"normalP95Micros":3281748,"quarantineMs":3048,"trial":4,"normal":48,"duplicateRows":0,"recoveryMs":1022,"receipts":49,"mode":"inline"}
+{"normalP95Micros":3219697,"quarantineMs":3039,"trial":5,"normal":48,"duplicateRows":0,"recoveryMs":1018,"receipts":49,"mode":"inline"}
+{"normalP95Micros":171658,"quarantineMs":2025,"trial":6,"normal":48,"duplicateRows":0,"recoveryMs":1015,"receipts":49,"mode":"delayed"}
+{"unresolvedRoute":1,"originalRedelivered":1,"uniqueReceipts":1}
