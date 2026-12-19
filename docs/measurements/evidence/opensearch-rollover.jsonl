@@ -1,0 +1,6 @@
+{"mode":"blind","round":1,"stale":18,"unexpected":8,"missing":0,"visible":52,"expectedVisible":44,"cutoverWithMismatch":true}
+{"mode":"blind","round":2,"stale":18,"unexpected":8,"missing":0,"visible":52,"expectedVisible":44,"cutoverWithMismatch":true}
+{"mode":"blind","round":3,"stale":18,"unexpected":8,"missing":0,"visible":52,"expectedVisible":44,"cutoverWithMismatch":true}
+{"mode":"guarded","round":1,"stale":0,"unexpected":0,"missing":0,"visible":44,"expectedVisible":44,"cutoverWithMismatch":false,"missingCandidateBlocked":true,"staleBackfillsBlocked":26,"duplicateReplays":1,"conflictingReplaysBlocked":1,"titleMatches":18,"rollbackLatestRevision":3}
+{"mode":"guarded","round":2,"stale":0,"unexpected":0,"missing":0,"visible":44,"expectedVisible":44,"cutoverWithMismatch":false,"missingCandidateBlocked":true,"staleBackfillsBlocked":26,"duplicateReplays":1,"conflictingReplaysBlocked":1,"titleMatches":18,"rollbackLatestRevision":3}
+{"mode":"guarded","round":3,"stale":0,"unexpected":0,"missing":0,"visible":44,"expectedVisible":44,"cutoverWithMismatch":false,"missingCandidateBlocked":true,"staleBackfillsBlocked":26,"duplicateReplays":1,"conflictingReplaysBlocked":1,"titleMatches":18,"rollbackLatestRevision":3}

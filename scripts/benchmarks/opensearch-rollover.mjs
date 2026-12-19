@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { connectSearch, filteredAlias, readDocuments } from '../../ops-opensearch/client.mjs';
 
 const [mode, ...extra] = process.argv.slice(2);
-assert.ok(mode === 'blind' && !extra.length);
+assert.ok(['blind', 'guarded'].includes(mode) && !extra.length);
+const guarded = mode === 'guarded' ? await import('../../ops-opensearch/rollover.mjs') : undefined;
 const image = 'opensearchproject/opensearch:2.19.4';
 const docker = (...args) => execFileSync('docker', args, { encoding:'utf8', timeout:30000 }).trim();
 const name = 'snapflow-os-' + randomUUID();
@@ -62,14 +63,48 @@ async function trial(search, round) {
   await search('PUT', '/' + old, mapping('keyword'));
   await search('PUT', '/' + next, mapping('text'));
   await search('POST', '/_aliases', { actions:[filteredAlias(old,alias)] });
-  for (const row of initial) await putBlind(search,old,row);
+  const put = guarded ? guarded.applyVersion : putBlind;
+  for (const row of initial) await put(search,old,row);
   await refresh(search, old);
   const snapshot = (await readDocuments(search, alias, 100)).map(({ version, ...row }) => row);
   assert.equal(snapshot.length, 48);
 
+  const delayed = guarded ? changed.at(-1) : undefined;
   for (const row of changed) {
-    await putBlind(search,old,row);
-    await putBlind(search,next,row);
+    await put(search,old,row);
+    if (row !== delayed) await put(search,next,row);
+  }
+  if (guarded) {
+    const replay = await put(search,next,changed[0]);
+    assert.equal(replay,'duplicate');
+    await assert.rejects(put(search,next,{ ...changed[0], status:'conflicting' }), /Conflicting contents/);
+    const reordered = [];
+    for (const row of snapshot) reordered.push(await put(search,next,row));
+    assert.equal(reordered.filter(result => result === 'stale').length,26);
+    await assert.rejects(guarded.switchAlias(search,alias,old,next,manifest), /does not match the manifest/);
+    assert.equal(await guarded.activeIndex(search,alias),old);
+    await put(search,next,delayed);
+    await guarded.switchAlias(search,alias,old,next,manifest);
+
+    const metrics = compare(await readDocuments(search,alias,100), manifest);
+    assert.deepEqual(metrics, { stale:0, unexpected:0, missing:0, visible:44, expectedVisible:44 });
+    const newTitleSearch = await search('POST','/' + alias + '/_search', {
+      query:{ match:{ title:{ query:'updated alert', operator:'and' } } }, size:0, track_total_hits:true,
+    });
+    assert.equal(newTitleSearch.hits.total.value,18);
+    const later = event(1,3,'ready','later across rollback');
+    await put(search,old,later);
+    await put(search,next,later);
+    const revised = manifest.map(row => row.id === later.id ? later : row);
+    await guarded.switchAlias(search,alias,next,old,revised);
+    const restored = await readDocuments(search,alias,100);
+    assert.equal(await guarded.activeIndex(search,alias),old);
+    assert.equal(restored.find(row => row.id === later.id).revision,3);
+    assert.deepEqual(compare(restored,revised),metrics);
+    console.log(JSON.stringify({ mode, round, ...metrics, cutoverWithMismatch:false,
+      missingCandidateBlocked:true, staleBackfillsBlocked:26, duplicateReplays:1,
+      conflictingReplaysBlocked:1, titleMatches:18, rollbackLatestRevision:3 }));
+    return;
   }
   for (const row of snapshot) await putBlind(search,next,row);
   await refresh(search, old, next);
