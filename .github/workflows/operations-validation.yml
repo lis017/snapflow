@@ -8,6 +8,7 @@ on:
       - 'deploy/helm/**'
       - 'deploy/kubernetes/workloads.yaml'
       - 'scripts/*traffic-release.mjs'
+      - 'scripts/verify-helm-config.mjs'
       - '.github/workflows/operations-validation.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - 'deploy/helm/**'
       - 'deploy/kubernetes/workloads.yaml'
       - 'scripts/*traffic-release.mjs'
+      - 'scripts/verify-helm-config.mjs'
       - '.github/workflows/operations-validation.yml'
 
 permissions:
@@ -57,11 +59,18 @@ jobs:
           set -o pipefail
           node scripts/verify-traffic-release.mjs baseline | tee release-baseline.jsonl
           node scripts/verify-traffic-release.mjs guarded | tee release-guarded.jsonl
+      - name: Verify Helm configuration rendering, rollout and atomic rollback
+        run: |
+          set -o pipefail
+          kind load docker-image snapflow-operations:local --name snapflow-release-lab
+          HELM_CONFIG_ROUNDS=1 node scripts/verify-helm-config.mjs | tee helm-config-evidence.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: snapflow-release-evidence
-          path: release-*.jsonl
+          path: |
+            release-*.jsonl
+            helm-config-evidence.jsonl
           if-no-files-found: ignore
       - name: Remove isolated cluster
         if: always()

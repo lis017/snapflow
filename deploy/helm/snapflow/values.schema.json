@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["appConfig", "database"],
+  "properties": {
+    "appConfig": {
+      "type": "object",
+      "required": ["sessionCookieName"],
+      "additionalProperties": false,
+      "properties": {
+        "sessionCookieName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }
+      }
+    },
+    "database": {
+      "type": "object",
+      "required": ["url", "username", "existingSecret", "passwordKey"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^jdbc:mysql:" },
+        "username": { "type": "string", "minLength": 1 },
+        "existingSecret": { "type": "string", "minLength": 1 },
+        "passwordKey": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

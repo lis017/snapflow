@@ -16,6 +16,8 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/runtime-config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
@@ -27,13 +29,12 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-runtime
           env:
             - name: RELEASE_ID
               value: {{ .Values.releaseId | quote }}
-            - name: DB_URL
-              value: {{ .Values.database.url | quote }}
-            - name: DB_USERNAME
-              value: {{ .Values.database.username | quote }}
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:

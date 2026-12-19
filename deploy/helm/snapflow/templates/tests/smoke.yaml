@@ -14,7 +14,12 @@ spec:
       env:
         - name: EXPECTED_RELEASE
           value: {{ .Values.releaseId | quote }}
+        - name: EXPECTED_COOKIE
+          value: {{ .Values.appConfig.sessionCookieName | quote }}
       command: ["sh", "-ec"]
       args:
-        - wget -T 5 -O /tmp/index "http://{{ .Release.Name }}/" &&
+        - |
+          wget -T 5 -O /tmp/index "http://{{ .Release.Name }}/"
           grep -F "name=\"snapflow-release\" content=\"$EXPECTED_RELEASE\"" /tmp/index
+          wget -T 5 -S -O /tmp/csrf "http://{{ .Release.Name }}/api/auth/csrf" 2>/tmp/headers
+          grep -Fiq "Set-Cookie: $EXPECTED_COOKIE=" /tmp/headers

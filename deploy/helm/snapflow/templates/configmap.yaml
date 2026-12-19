@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-runtime
+data:
+  DB_URL: {{ .Values.database.url | quote }}
+  DB_USERNAME: {{ .Values.database.username | quote }}
+  SERVER_SERVLET_SESSION_COOKIE_NAME: {{ .Values.appConfig.sessionCookieName | quote }}

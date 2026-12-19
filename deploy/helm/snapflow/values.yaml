@@ -4,6 +4,8 @@ image:
   tag: local
   pullPolicy: IfNotPresent
 releaseId: local
+appConfig:
+  sessionCookieName: JSESSIONID
 database:
   url: jdbc:mysql://mysql:3306/snapflow?allowPublicKeyRetrieval=true
   username: snapflow
