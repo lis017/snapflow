@@ -1,0 +1,9 @@
+{"mode":"baseline","round":1,"tickets":5,"expectedIncidents":3,"duplicates":2,"linked":2,"concurrentConfluenceEditPreserved":true}
+{"mode":"baseline","round":2,"tickets":5,"expectedIncidents":3,"duplicates":2,"linked":2,"concurrentConfluenceEditPreserved":true}
+{"mode":"baseline","round":3,"tickets":5,"expectedIncidents":3,"duplicates":2,"linked":2,"concurrentConfluenceEditPreserved":true}
+{"mode":"guarded","round":1,"tickets":3,"expectedIncidents":3,"duplicates":0,"linked":3,"concurrentConfluenceEditPreserved":true}
+{"mode":"guarded","round":1,"case":"confluence_response_lost","jiraIssues":1,"confluenceLinks":1}
+{"mode":"guarded","round":2,"tickets":3,"expectedIncidents":3,"duplicates":0,"linked":3,"concurrentConfluenceEditPreserved":true}
+{"mode":"guarded","round":2,"case":"confluence_response_lost","jiraIssues":1,"confluenceLinks":1}
+{"mode":"guarded","round":3,"tickets":3,"expectedIncidents":3,"duplicates":0,"linked":3,"concurrentConfluenceEditPreserved":true}
+{"mode":"guarded","round":3,"case":"confluence_response_lost","jiraIssues":1,"confluenceLinks":1}
