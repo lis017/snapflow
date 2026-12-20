@@ -1,5 +1,7 @@
 # Argo CD ApplicationSet fleet failure containment
 
+This report records the initial native RollingSync comparison at public commit `1035f78`. The current runner uses independently pinned cohorts after a later ordering regression. [Current width comparison and pin gate](argocd-fleet-width.md).
+
 | Three runs per arm, four Applications per run | AllAtOnce | RollingSync |
 | --- | ---: | ---: |
 | Applications that started the bad revision | 12/12 | 3/12 (canaries only) |
