@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -21,10 +23,17 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Verify change-selection policy
+        run: node --test scripts/ci/verification-impact.test.mjs
+      - name: Select independent checks
+        id: impact
+        run: node scripts/ci/verification-impact.mjs
       - run: node scripts/verify.mjs
       - name: Verify Jira and Confluence incident recovery against the REST fixture
+        if: steps.impact.outputs.incident == 'true'
         run: node scripts/ops-incident/exercise.mjs guarded
       - name: Verify OpenTelemetry tail retention and late span boundary
+        if: steps.impact.outputs.otel == 'true'
         run: node scripts/benchmarks/otel-retention/compare.mjs tail
       - name: Verify shared reminder wire fixtures against the search consumer
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=ReminderOutcomeContractTest test
@@ -62,8 +71,10 @@ jobs:
           node scripts/benchmarks/loki-trace/compare.mjs metadata
           node scripts/benchmarks/loki-trace/compare.mjs collector
       - name: Verify OpenSearch versioned cutover and alias rollback
+        if: steps.impact.outputs.opensearch == 'true'
         run: node scripts/benchmarks/opensearch-rollover.mjs guarded
       - name: Verify Elasticsearch bulk retries and checkpoint boundaries
+        if: steps.impact.outputs.elastic == 'true'
         run: node scripts/benchmarks/es-replay/compare.mjs bulk
       - name: Verify cold mobile JS budget and deferred chunk recovery
         run: |

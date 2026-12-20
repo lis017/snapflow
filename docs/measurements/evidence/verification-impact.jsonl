@@ -1,1 +1,4 @@
 {"mode":"baseline","change":"incident-only","runtime":"v24.22.3","suites":[{"suite":"incident","ms":1137,"status":0},{"suite":"elastic","ms":18200,"status":0}],"wallMs":19337}
+{"mode":"guided","change":"incident-only","runtime":"v24.22.3","suites":[{"suite":"incident","ms":768,"status":0}],"wallMs":770}
+{"case":"path-matrix","cases":14,"selectedBefore":56,"selectedAfter":31,"omittedRequired":0}
+{"case":"git-events-and-outputs","assertionsPassed":7}
