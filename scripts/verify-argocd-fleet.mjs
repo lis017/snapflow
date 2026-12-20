@@ -7,12 +7,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { workload } from "../deploy/gitops/workload.mjs";
 import { promoteFleet } from "../deploy/gitops/promote-fleet.mjs";
+import { rolloutPhases } from "../deploy/gitops/rollout-phases.mjs";
 import rollingStrategy from "../deploy/gitops/fleet-strategy.json" with { type: "json" };
 
 const exec = promisify(execFile);
 const [mode = "baseline", capArgument] = process.argv.slice(2);
 const matrix = mode === "matrix";
-const staged = mode === "rolling" || matrix;
+const timing = mode === "timing";
+const traceTiming = timing && process.env.ARGO_FLEET_PHASE_TRACE !== "0";
+const splitTargets = matrix || timing;
+const staged = mode === "rolling" || splitTargets;
 const configuredCap = rollingStrategy.rollingSync.steps[1].maxUpdate;
 const requestedCap = Number(capArgument ?? configuredCap);
 const rounds = Number(process.env.ARGO_FLEET_ROUNDS ?? 3);
@@ -33,7 +37,7 @@ async function kubectl(...args) {
     try {
       return await run("kubectl", ...args);
     } catch (error) {
-      if (attempt === 2 || !args.includes("get") || !isTransient(error.stderr)) throw error;
+      if (attempt === 2 || !args.some(arg => arg === "get" || arg === "logs") || !isTransient(error.stderr)) throw error;
       retriedReads++;
       await delay(250 * (attempt + 1));
     }
@@ -79,7 +83,7 @@ async function makeRepo(folder, address, name) {
   await git("config", "user.email", "fleet@example.invalid");
   await git("config", "commit.gpgsign", "false");
   await git("remote", "add", "origin", bare);
-  const paths = matrix ? ["canary", "followers"] : ["."];
+  const paths = splitTargets ? ["canary", "followers"] : ["."];
   await Promise.all(paths.map(path => mkdir(join(work, path), { recursive: true })));
   const publish = async () => {
     await git("push", "-q", "origin", "HEAD:refs/heads/main");
@@ -90,7 +94,7 @@ async function makeRepo(folder, address, name) {
     async release(version, followerVersion = version) {
       for (const path of paths) {
         const release = path === "followers" ? followerVersion : version;
-        for (const resource of workload(release, true)) {
+        for (const resource of workload(release, true, { trace: traceTiming })) {
           await writeFile(join(work, path, resource.kind + "-" + resource.metadata.name + ".json"),
             JSON.stringify(resource));
         }
@@ -99,8 +103,8 @@ async function makeRepo(folder, address, name) {
       await git("commit", "-qm", "Release " + version);
       return publish();
     },
-    async revert() {
-      await git("revert", "--no-edit", "HEAD");
+    async revert(revision = "HEAD") {
+      await git("revert", "--no-edit", revision);
       return publish();
     },
   };
@@ -129,10 +133,10 @@ function fixture(name, url, pins, cap) {
         revision: pins[name + "-" + slot],
       })) } }],
       strategy,
-      ...(matrix ? { syncPolicy: { preserveResourcesOnDeletion: true } } : {}),
+      ...(splitTargets ? { syncPolicy: { preserveResourcesOnDeletion: true } } : {}),
       template: {
         metadata: { name: "{{.name}}", labels: { "snapflow-lab": name, "release-stage": "{{.stage}}" } },
-        spec: { project: name, source: { repoURL: url, path: matrix ? "{{.stage}}" : ".", targetRevision: "{{.revision}}" },
+        spec: { project: name, source: { repoURL: url, path: splitTargets ? "{{.stage}}" : ".", targetRevision: "{{.revision}}" },
           destination: { server, namespace: "{{.name}}" },
           syncPolicy: staged ? { retry: { limit: 0 } }
             : { retry: { limit: 0 }, automated: { prune: false, selfHeal: false } },
@@ -274,13 +278,20 @@ async function trial(folder, address, round, cap, position = null) {
   const all = sha => Object.fromEntries(names.map(ns => [ns, sha]));
   let pins = all(blue);
   const publish = next => apply(fixture(name, git.url, next, cap));
-  const advance = async (sha, versionFor, noOp = []) => {
+  const advance = async (sha, versionFor, noOp = [], trace) => {
     if (!staged) {
       await publish(all(sha));
       return { failed: [] }; // AllAtOnce retains the control arm's independent observations.
     }
+    let sentAt;
+    let publishMs;
     const result = await promoteFleet({
-      canary, followers, cap, current: pins, revision: sha, publish,
+      canary, followers, cap, current: pins, revision: sha,
+      async publish(next) {
+        sentAt = performance.now();
+        await publish(next);
+        publishMs = time(sentAt);
+      },
       async verify(batch, revision) {
         const states = await until(name + " cohort " + batch.join(","), async () => {
           const rows = await applications(name);
@@ -293,8 +304,13 @@ async function trial(folder, address, round, cap, position = null) {
         });
         const failures = batch.filter(ns => failed(states[ns], revision));
         // Never issue the next pins on a failure or a stale/unhealthy HTTP contract.
+        const checkStarted = performance.now();
         await Promise.all(batch.filter(ns => !failures.includes(ns))
           .map(ns => verifyServing([ns], versionFor(ns))));
+        if (trace) trace.push({
+          names: batch, publishMs, liveHttpMs: time(checkStarted), acceptedMs: time(sentAt),
+          operations: Object.fromEntries(batch.map(ns => [ns, states[ns]])),
+        });
         return failures;
       },
     });
@@ -370,9 +386,12 @@ async function trial(folder, address, round, cap, position = null) {
   const start = performance.now();
   const readsAtGreenStart = retriedReads;
   const appliesAtGreenStart = retriedApplies;
-  assert.deepEqual((await advance(green, () => "green")).failed, []);
+  const cohorts = traceTiming ? [] : undefined;
+  assert.deepEqual((await advance(green, () => "green", [], cohorts)).failed, []);
   const promoted = await successful(green, "green");
+  const finalHttpStart = performance.now();
   await verifyServing(names, "green");
+  const finalHttpMs = time(finalHttpStart);
   const greenReadyMs = time(start);
   const retriedGreenReads = retriedReads - readsAtGreenStart;
   const retriedGreenApplies = retriedApplies - appliesAtGreenStart;
@@ -381,26 +400,46 @@ async function trial(folder, address, round, cap, position = null) {
     assert.ok(peakGreenConcurrent <= cap, "normal rollout exceeded its configured width");
     assert.ok(followers.every(ns => Date.parse(promoted[ns].startedAt) >= Date.parse(promoted[canary].finishedAt)));
   }
-  const followup = matrix ? await followerFailure({ name, names, cap, git, advance, capture, green }) : undefined;
-  if (matrix) await removeTrial(name, names);
+  const phases = traceTiming ? await rolloutPhases({
+    cohorts, kubectl, version: "green", totalMs: greenReadyMs, finalHttpMs,
+  }) : undefined;
+  const followup = matrix || (timing && round === 1)
+    ? await followerFailure({ name, names, cap, git, advance, capture, green }) : undefined;
+  let rollback;
+  if (timing) {
+    // The mixed drill, when run, restores the green content before this revert.
+    const revision = await git.revert(green);
+    const started = performance.now();
+    assert.deepEqual((await advance(revision, () => "blue")).failed, []);
+    const reconciled = await successful(revision, "healthy release revert");
+    await verifyServing(names, "blue");
+    await Promise.all(names.map(async ns => {
+      assert.deepEqual(await contract(ns, "preview"), { release: "blue", schema: 1 });
+    }));
+    rollback = { revision, elapsedMs: time(started), reconciled };
+  }
+  if (splitTargets) await removeTrial(name, names);
   console.log(JSON.stringify({ mode, round, cap, position, badOperations: [...badOperations], changedPreviews,
     liveChangesDuringBad: 0, badObservations: observations, badObservationMs,
     revisions: { blue, bad, undo, green }, failedStates, previewFailures, reverted, promoted,
     peakGreenConcurrent, greenReadyMs, retriedGreenReads, retriedReads: retriedReads - readsBefore,
     retriedGreenApplies, retriedApplies: retriedApplies - appliesBefore,
-    restartController, followup }));
+    restartController, followup, phases, rollback, syncWaveDelay, traceTiming }));
 }
 
 assert.ok(process.env.KUBECONFIG, "Set dedicated KUBECONFIG");
 assert.ok(["kind-snapflow-argo-fleet", "kind-snapflow-argo-lab"]
   .includes(await kubectl("config", "current-context")), "Requires an isolated GitOps lab context");
-assert.ok(["baseline", "rolling", "matrix"].includes(mode));
+assert.ok(["baseline", "rolling", "matrix", "timing"].includes(mode));
 assert.ok([1, 2, 3].includes(requestedCap));
+assert.ok(!timing || requestedCap === 3, "Timing compares a fixed three-follower cohort");
 assert.equal(rollingStrategy.rollingSync.steps[0].maxUpdate, 1, "The canary cap must stay at one");
 assert.ok(!restartController || (mode === "rolling" && rounds === 1),
   "Controller restart is a separate one-round rolling drill");
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 10);
-assert.ok(Number.isInteger(fromCase) && fromCase > 0 && fromCase <= (matrix ? 3 * rounds : 1));
+assert.ok(Number.isInteger(fromCase) && fromCase > 0 && fromCase <= (matrix ? 3 * rounds : timing ? rounds : 1));
+const syncWaveDelay = timing ? JSON.parse(await argocd("get", "statefulset", "argocd-application-controller", "-o", "json"))
+  .spec.template.spec.containers[0].env?.find(entry => entry.name === "ARGOCD_SYNC_WAVE_DELAY")?.value ?? "default" : undefined;
 const folder = await mkdtemp(join(tmpdir(), "snapflow-argo-fleet-"));
 let daemon;
 try {
@@ -410,7 +449,7 @@ try {
     "git", "daemon", "--reuseaddr", "--export-all", "--base-path=/git", "--port=9418", "/git");
   const address = await run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.kind.IPAddress}}", daemon);
   assert.match(address, /^\d+\.\d+\.\d+\.\d+$/);
-  for (let round = 1; round <= rounds; round++) {
+  for (let round = timing ? fromCase : 1; round <= rounds; round++) {
     if (matrix) {
       for (let offset = 0; offset < 3; offset++) {
         if (3 * (round - 1) + offset + 1 < fromCase) continue;

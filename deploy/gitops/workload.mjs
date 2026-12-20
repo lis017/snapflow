@@ -25,18 +25,26 @@ exec httpd -f -p 8080 -h /site`],
   ];
 }
 
-function smoke(version) {
+function smoke(version, trace) {
+  const timing = trace ? `started=$(cut -d ' ' -f 1 /proc/uptime)
+log_timing() {
+  result=$?
+  ended=$(cut -d ' ' -f 1 /proc/uptime)
+  printf 'SNAPFLOW_HTTP_TIME %s %s %s\\n' "$started" "$ended" "$result"
+}
+trap log_timing EXIT
+` : "";
   return {
     apiVersion: "batch/v1", kind: "Job",
     metadata: { name: "verify-preview", annotations: {
       "argocd.argoproj.io/hook": "Sync",
-      "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookSucceeded",
+      "argocd.argoproj.io/hook-delete-policy": trace ? "BeforeHookCreation" : "BeforeHookCreation,HookSucceeded",
       "argocd.argoproj.io/sync-wave": "-1",
     } },
     spec: { backoffLimit: 0, activeDeadlineSeconds: 35, template: { spec: {
       automountServiceAccountToken: false, restartPolicy: "Never",
       containers: [{ name: "smoke", image, env: [{ name: "VERSION", value: version }],
-        command: ["sh", "-ec", `expected=$(printf '{"release":"%s","schema":1}' "$VERSION")
+        command: ["sh", "-ec", timing + `expected=$(printf '{"release":"%s","schema":1}' "$VERSION")
 invalid=$(printf '{"release":"%s","schema":0}' "$VERSION")
 for attempt in $(seq 1 10); do
   body=$(wget -q -T 2 -O - http://release-preview/contract) || body=
@@ -54,9 +62,9 @@ exit 1`],
   };
 }
 
-export function workload(version, gated) {
+export function workload(version, gated, { trace = false } = {}) {
   const schema = version === "bad" ? 0 : 1;
   const resources = [...release("preview", version, schema, -2), ...release("live", version, schema, 0)];
-  if (gated) resources.push(smoke(version));
+  if (gated) resources.push(smoke(version, trace));
   return resources;
 }
