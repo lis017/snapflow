@@ -1,0 +1,31 @@
+name: OpenSearch trace acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'ops-opensearch/client.mjs'
+      - 'ops-opensearch/trace-timeline.mjs'
+      - 'scripts/benchmarks/opensearch-trace-routing.mjs'
+      - '.github/workflows/opensearch-trace.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops-opensearch/client.mjs'
+      - 'ops-opensearch/trace-timeline.mjs'
+      - 'scripts/benchmarks/opensearch-trace-routing.mjs'
+      - '.github/workflows/opensearch-trace.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  trace-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify routing parity and error boundaries
+        run: node scripts/benchmarks/opensearch-trace-routing.mjs smoke

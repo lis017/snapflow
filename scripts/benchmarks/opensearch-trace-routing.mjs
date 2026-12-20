@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectSearch } from '../../ops-opensearch/client.mjs';
@@ -69,7 +70,7 @@ async function seed(base) {
   }
 }
 
-async function run(search) {
+async function run(search, base) {
   const ids = Array.from({ length: sampleSize }, (_, j) => 1 + Math.floor(j * traces / sampleSize));
   const queries = { baseline: n => baseline(search, traceId(n)) };
   if (candidate) queries.routed = n => candidate.traceTimeline(search, index, traceId(n), { from: start, to: end });
@@ -105,7 +106,13 @@ async function run(search) {
     await assert.rejects(candidate.traceTimeline(async () => ({ ...failure, hits: { hits: [] } }),
       index, traceId(1), { from: start, to: end }), /incomplete/);
   }
-  console.log(JSON.stringify({ kind:'acceptance', passed:8, total:8 }));
+  const cli = execFileSync(process.execPath, [
+    new URL('../../ops-opensearch/trace-timeline.mjs', import.meta.url), index, traceId(1), start, end,
+  ].map(value => value instanceof URL ? fileURLToPath(value) : value), {
+    env: { ...process.env, OPENSEARCH_URL: base }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.deepEqual(JSON.parse(cli).events, Array.from({length: eventsPerTrace}, (_, j) => event(1, j)));
+  console.log(JSON.stringify({ kind:'acceptance', passed:9, total:9 }));
 }
 
 let owned = false;
@@ -121,12 +128,16 @@ try {
     try { await search('GET', '/_cluster/health?wait_for_status=yellow&timeout=2s'); break; }
     catch (error) { if (i === 79) throw error; await delay(1000); }
   }
-  await search('PUT', '/' + index, candidate ? candidate.timelineMapping(8) : initialMapping);
+  await search('PUT', '/' + index, candidate ? candidate.timelineMapping(8, { replicas: 0, refreshInterval: '-1' }) : initialMapping);
   await seed(base);
   await search('POST', '/' + index + '/_refresh');
   assert.equal((await search('GET', '/' + index + '/_count')).count, traces * eventsPerTrace);
   console.log(JSON.stringify({kind:'run', mode, documents:traces * eventsPerTrace, rounds, sampleSize, image, cpus:2, memoryMiB:1400, heapMiB:512}));
-  await run(search);
+  const counts = await search('GET', '/_cat/shards/' + index + '?format=json&h=shard,docs');
+  const shardDocuments = counts.sort((a, b) => Number(a.shard) - Number(b.shard)).map(x => Number(x.docs));
+  assert.equal(shardDocuments.reduce((sum, n) => sum + n, 0), traces * eventsPerTrace);
+  console.log(JSON.stringify({kind:'distribution', shardDocuments}));
+  await run(search, base);
 } finally {
   if (owned) docker('stop', name);
 }
