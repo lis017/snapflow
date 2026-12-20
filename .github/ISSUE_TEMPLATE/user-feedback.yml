@@ -1,0 +1,41 @@
+name: 실사용 피드백
+description: 실제 사용 중 발견한 문제 또는 사용자가 요청한 개선을 기록합니다.
+title: "[피드백] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        공개 저장소입니다. 이름, 연락처, 계정 정보, 실제 일정 내용, 원본 캡처는 올리지 마세요.
+        사용자가 말한 내용은 식별 정보 없이 요약하고, 관찰과 가설은 구분해 적습니다.
+  - type: dropdown
+    id: source
+    attributes:
+      label: 발견 경로
+      options:
+        - 사용자가 직접 요청하거나 불편을 알림
+        - 실제 사용을 보고 운영자가 관찰함
+        - 운영 중 지표나 로그에서 발견함
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 사용자 상황과 막힌 지점
+      description: 어떤 작업을 하던 중 어떤 일이 발생했고, 다음 행동에 어떤 영향이 있었나요?
+      placeholder: "예시: 폰에서 저장 버튼을 두 번 눌렀더니 일정 항목이 두 개 생겨 하나를 지웠다."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 조건과 성공 기준
+      description: 기기 또는 환경, 재현 순서와 바뀌어야 할 동작을 적습니다. 모르는 부분은 확인 필요로 남겨도 됩니다.
+  - type: textarea
+    id: baseline
+    attributes:
+      label: 개선 전 관찰 또는 수치
+      description: 알 수 있으면 표본 수와 조건을 적습니다. 예시로 완료 시간, 클릭 수, 오류 횟수, 중복 저장 수가 있습니다.
+  - type: markdown
+    attributes:
+      value: |
+        배포 후에는 다시 써봤는지, 같은 문제가 남았는지, 다음에 확인할 점을 이 Issue 댓글에 이어서 남깁니다.
