@@ -1,0 +1,1 @@
+{"mode":"baseline","change":"incident-only","runtime":"v24.22.3","suites":[{"suite":"incident","ms":1137,"status":0},{"suite":"elastic","ms":18200,"status":0}],"wallMs":19337}

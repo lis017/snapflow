@@ -1,0 +1,5 @@
+# Verification impact exercise
+
+Compare unconditional execution with constrained Git path selection. Keep the common build, application, and shared integration gates unconditional. Eligible suites are Jira incident recovery, OpenTelemetry retention, OpenSearch rollback, and Elasticsearch replay. Use the same committed Git fixtures in both arms. Require every expected checker to be selected, including both sides of moves and the owner of deleted files. Any inability to establish or classify a diff must select every eligible checker.
+
+Measure one representative incident-only change in both arms with a local two-suite slice (real Jira REST exercise and the Elasticsearch Docker drill). Time starts before the first suite process and stops after the last exits. Require the incident acceptance gate to pass in both arms and the baseline Elasticsearch drill to pass. Record process intervals and executions, separately from assertions against the policy fixture. The paired duration measures the local slice only; real CI job duration is a separate observation.
