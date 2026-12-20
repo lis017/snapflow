@@ -17,6 +17,8 @@ const timing = mode === "timing";
 const traceTiming = timing && process.env.ARGO_FLEET_PHASE_TRACE !== "0";
 const splitTargets = matrix || timing;
 const staged = mode === "rolling" || splitTargets;
+const syncDriver = process.env.ARGO_FLEET_SYNC_DRIVER ?? "application";
+const nativeRollingSync = staged && syncDriver === "rolling";
 const configuredCap = rollingStrategy.rollingSync.steps[1].maxUpdate;
 const requestedCap = Number(capArgument ?? configuredCap);
 const rounds = Number(process.env.ARGO_FLEET_ROUNDS ?? 3);
@@ -121,8 +123,10 @@ function project(name, url, namespaces) {
 }
 
 function fixture(name, url, pins, cap) {
-  const strategy = staged ? structuredClone(rollingStrategy) : { type: "AllAtOnce" };
-  if (staged) strategy.rollingSync.steps[1].maxUpdate = cap;
+  // The pin publisher releases one approved cohort, so the application
+  // controller can sync changed pins directly instead of scheduling them twice.
+  const strategy = nativeRollingSync ? structuredClone(rollingStrategy) : { type: "AllAtOnce" };
+  if (nativeRollingSync) strategy.rollingSync.steps[1].maxUpdate = cap;
   return { apiVersion: "argoproj.io/v1alpha1", kind: "ApplicationSet",
     metadata: { name },
     spec: {
@@ -138,7 +142,7 @@ function fixture(name, url, pins, cap) {
         metadata: { name: "{{.name}}", labels: { "snapflow-lab": name, "release-stage": "{{.stage}}" } },
         spec: { project: name, source: { repoURL: url, path: splitTargets ? "{{.stage}}" : ".", targetRevision: "{{.revision}}" },
           destination: { server, namespace: "{{.name}}" },
-          syncPolicy: staged ? { retry: { limit: 0 } }
+          syncPolicy: nativeRollingSync ? { retry: { limit: 0 } }
             : { retry: { limit: 0 }, automated: { prune: false, selfHeal: false } },
         },
       },
@@ -210,7 +214,7 @@ async function followerFailure({ name, names, cap, git, advance, capture, green 
   do {
     states = await applications(name);
     assert.ok(ok(states[canary], mixed), "follower-fault candidate must pass the canary");
-    assert.ok(Object.values(states).every(row => !row.automated));
+    assert.ok(Object.values(states).every(row => row.automated === !nativeRollingSync));
     for (const ns of followers) {
       if (touched(states[ns], mixed)) affected.add(ns);
       const attempted = mixedResult.failed.includes(ns);
@@ -347,7 +351,7 @@ async function trial(folder, address, round, cap, position = null) {
     const rows = await applications(name);
     assert.equal(Object.keys(rows).length, names.length);
     if (staged) {
-      assert.ok(Object.values(rows).every(row => !row.automated));
+      assert.ok(Object.values(rows).every(row => row.automated === !nativeRollingSync));
       assert.ok(followers.every(ns => rows[ns]?.desired === blue));
     }
     for (const [ns, row] of Object.entries(rows)) if (touched(row, bad)) badOperations.add(ns);
@@ -383,6 +387,7 @@ async function trial(folder, address, round, cap, position = null) {
     assert.deepEqual(await contract(ns, "preview"), { release: "blue", schema: 1 });
   }));
   const green = await git.release("green");
+  const greenWallStart = new Date(Date.now() - 1000).toISOString();
   const start = performance.now();
   const readsAtGreenStart = retriedReads;
   const appliesAtGreenStart = retriedApplies;
@@ -406,6 +411,7 @@ async function trial(folder, address, round, cap, position = null) {
   const followup = matrix || (timing && round === 1)
     ? await followerFailure({ name, names, cap, git, advance, capture, green }) : undefined;
   let rollback;
+  let successfulGreenOperations;
   if (timing) {
     // The mixed drill, when run, restores the green content before this revert.
     const revision = await git.revert(green);
@@ -417,6 +423,14 @@ async function trial(folder, address, round, cap, position = null) {
       assert.deepEqual(await contract(ns, "preview"), { release: "blue", schema: 1 });
     }));
     rollback = { revision, elapsedMs: time(started), reconciled };
+    const logs = await argocd("logs", "statefulset/argocd-application-controller", "--since-time=" + greenWallStart);
+    const matching = logs.split("\n").filter(line => line.includes("Sync operation to " + green + " succeeded"))
+      .map(line => JSON.parse(line)).filter(event => event.reason === "OperationCompleted");
+    successfulGreenOperations = Object.fromEntries(names.map(ns => [ns, matching
+      .filter(event => event.application === ns).map(event => event.time)]));
+    assert.ok(Object.values(successfulGreenOperations).every(events =>
+      nativeRollingSync ? events.length >= 1 : events.length === 1),
+    "Expected one successful operation per approved SHA with the application driver");
   }
   if (splitTargets) await removeTrial(name, names);
   console.log(JSON.stringify({ mode, round, cap, position, badOperations: [...badOperations], changedPreviews,
@@ -424,17 +438,19 @@ async function trial(folder, address, round, cap, position = null) {
     revisions: { blue, bad, undo, green }, failedStates, previewFailures, reverted, promoted,
     peakGreenConcurrent, greenReadyMs, retriedGreenReads, retriedReads: retriedReads - readsBefore,
     retriedGreenApplies, retriedApplies: retriedApplies - appliesBefore,
-    restartController, followup, phases, rollback, syncWaveDelay, traceTiming }));
+    restartController, followup, phases, rollback, syncWaveDelay, syncDriver, traceTiming,
+    successfulGreenOperations }));
 }
 
 assert.ok(process.env.KUBECONFIG, "Set dedicated KUBECONFIG");
 assert.ok(["kind-snapflow-argo-fleet", "kind-snapflow-argo-lab"]
   .includes(await kubectl("config", "current-context")), "Requires an isolated GitOps lab context");
 assert.ok(["baseline", "rolling", "matrix", "timing"].includes(mode));
+assert.ok(["application", "rolling"].includes(syncDriver), "Unknown Argo CD sync driver");
 assert.ok([1, 2, 3].includes(requestedCap));
 assert.ok(!timing || requestedCap === 3, "Timing compares a fixed three-follower cohort");
 assert.equal(rollingStrategy.rollingSync.steps[0].maxUpdate, 1, "The canary cap must stay at one");
-assert.ok(!restartController || (mode === "rolling" && rounds === 1),
+assert.ok(!restartController || (mode === "rolling" && nativeRollingSync && rounds === 1),
   "Controller restart is a separate one-round rolling drill");
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 10);
 assert.ok(Number.isInteger(fromCase) && fromCase > 0 && fromCase <= (matrix ? 3 * rounds : timing ? rounds : 1));

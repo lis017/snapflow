@@ -63,3 +63,38 @@ jobs:
       - name: Remove isolated cluster
         if: always()
         run: kind delete cluster --name snapflow-argo-lab --kubeconfig "$RUNNER_TEMP/snapflow-gitops-kubeconfig"
+  compare-sync-driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ARGO_FLEET_ROUNDS: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare the same isolated cluster for both sync drivers
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/snapflow-wave-kubeconfig"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name snapflow-argo-fleet --kubeconfig "$KUBECONFIG" --wait 120s
+          sh deploy/gitops/prepare.sh
+      - name: Verify native RollingSync with exact pins
+        run: |
+          set -o pipefail
+          ARGO_FLEET_SYNC_DRIVER=rolling node scripts/verify-argocd-fleet.mjs timing | tee argocd-driver-rolling.jsonl
+      - name: Verify per-Application sync with unchanged gates and exact Git revert
+        run: |
+          set -o pipefail
+          kubectl -n argocd rollout restart statefulset/argocd-application-controller
+          kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=180s
+          ARGO_FLEET_SYNC_DRIVER=application node scripts/verify-argocd-fleet.mjs timing | tee argocd-driver-application.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: argocd-driver-evidence
+          path: 'argocd-driver-*.jsonl'
+          if-no-files-found: ignore
+      - name: Remove isolated cluster
+        if: always()
+        run: kind delete cluster --name snapflow-argo-fleet --kubeconfig "$RUNNER_TEMP/snapflow-wave-kubeconfig"

@@ -33,8 +33,8 @@ export KUBECONFIG="$(mktemp -d)/kubeconfig"
 kind create cluster --name snapflow-argo-fleet --kubeconfig "$KUBECONFIG" --wait 120s
 sh deploy/gitops/prepare.sh
 node scripts/verify-argocd-fleet.mjs baseline
-node scripts/verify-argocd-fleet.mjs rolling
-ARGO_FLEET_ROUNDS=1 ARGO_FLEET_RESTART_AFTER_FAILURE=1 node scripts/verify-argocd-fleet.mjs rolling
+ARGO_FLEET_SYNC_DRIVER=rolling node scripts/verify-argocd-fleet.mjs rolling
+ARGO_FLEET_SYNC_DRIVER=rolling ARGO_FLEET_ROUNDS=1 ARGO_FLEET_RESTART_AFTER_FAILURE=1 node scripts/verify-argocd-fleet.mjs rolling
 kind delete cluster --name snapflow-argo-fleet --kubeconfig "$KUBECONFIG"
 ```
 
