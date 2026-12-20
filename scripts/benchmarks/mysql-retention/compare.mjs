@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 
 const [phase, name, ...extra] = process.argv.slice(2);
-assert.ok(['setup', 'baseline', 'stop'].includes(phase) &&
+assert.ok(['setup', 'baseline', 'guarded', 'stop'].includes(phase) &&
   /^snapflow-retention-[a-z0-9-]{1,35}$/.test(name ?? '') && extra.length === 0);
 const label = 'snapflow.retention-fixture';
 
@@ -49,6 +49,54 @@ const full = Array.from({ length: 10 },(_, i) => expectedDay(i));
 const surviving = full.slice(1);
 const redo = async () => Number((await sql("SHOW GLOBAL STATUS LIKE 'Innodb_os_log_written';")).split('\t')[1]);
 
+async function waitForReader() {
+  const deadline = Date.now() + 2500;
+  do {
+    const locks = await sql("SELECT COUNT(*) FROM performance_schema.metadata_locks WHERE OBJECT_SCHEMA=DATABASE() "
+      + "AND OBJECT_NAME='archive_event' AND LOCK_TYPE='SHARED_READ' AND LOCK_STATUS='GRANTED';");
+    if (Number(locks) > 0) return;
+    await delay(75);
+  } while (Date.now() < deadline);
+  throw new Error('Fixture reader did not hold its metadata lock');
+}
+
+async function guarded() {
+  const { expirePartition } = await import('./guard.mjs');
+  if (await sql('SELECT COUNT(*) FROM archive_event PARTITION(p00);') === '0') await sql('CALL seed_day(0);');
+  equivalent(await snapshot(),full);
+  await sql(await source('./fence.sql'));
+  await assert.rejects(expirePartition(sql,'p01',2), /not the oldest/);
+  assert.equal(await sql('SELECT min_day FROM archive_retention_policy WHERE id=1;'), '0');
+
+  const reader = sql('START TRANSACTION READ ONLY; SELECT event_no FROM archive_event WHERE event_day=9 AND event_no=0; '
+    + 'DO SLEEP(4); COMMIT;');
+  let blockedMs;
+  await Promise.all([reader,(async () => {
+    await waitForReader();
+    const start = performance.now();
+    await assert.rejects(expirePartition(sql,'p00',1), /ERROR 1205/);
+    blockedMs = Math.round(performance.now()-start);
+  })()]);
+  assert.equal(await sql('SELECT COUNT(*) FROM archive_event PARTITION(p00);'),'10000000');
+  assert.equal(await sql('SELECT COUNT(*) FROM archive_retained WHERE event_day=0;'),'0');
+  await assert.rejects(sql('INSERT INTO archive_event VALUES(0,10000000,1);'), /outside retention/);
+  await sql('START TRANSACTION; INSERT INTO archive_event VALUES(9,10000000,1); ROLLBACK;');
+  console.log(JSON.stringify({mode:'mdl-timeout', timeoutSeconds:1, blockedMs, error:1205,
+    expiredPhysicalRows:10_000_000, expiredVisibleRows:0, lateExpiredWriteBlocked:true, currentWriteAllowed:true}));
+
+  const redoBefore = await redo();
+  const result = await expirePartition(sql,'p00',1);
+  const redoBytes = (await redo())-redoBefore;
+  assert.equal(result.alreadyRemoved,false);
+  equivalent(await snapshot(),surviving);
+  assert.equal(await sql("SELECT COUNT(*) FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=DATABASE() "
+    + "AND TABLE_NAME='archive_event' AND PARTITION_NAME='p00';"), '0');
+  await assert.rejects(sql('INSERT INTO archive_event VALUES(0,10000000,1);'), /outside retention/);
+  assert.deepEqual(await expirePartition(sql,'p00',1),{alreadyRemoved:true});
+  console.log(JSON.stringify({mode:'drop-partition', startRows:100_000_000, removed:10_000_000, retained:90_000_000,
+    mysqlMs:result.mysqlMs, redoBytes, survivorDayChecks:9, replayKeptNextPartition:true}));
+}
+
 if (phase === 'setup') {
   await docker(['run','--rm','--detach','--name',name,'--network','none','--label',label + '=dedicated',
     '--cpus','3','--memory','3g','-e','MYSQL_DATABASE=retention_lab','-e','MYSQL_ROOT_PASSWORD=lab-' + randomUUID(),
@@ -73,6 +121,7 @@ if (phase === 'setup') {
 } else {
   await assertFixture();
   if (phase === 'stop') await docker(['stop','--time','10',name]);
+  else if (phase === 'guarded') await guarded();
   else {
     equivalent(await snapshot(),full);
     const plan = await sql('EXPLAIN FORMAT=JSON DELETE FROM archive_event WHERE event_day<1;');
