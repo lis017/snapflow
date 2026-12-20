@@ -1,0 +1,9 @@
+{"mode":"baseline","round":1,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":480,"retriedItems":240,"clientMs":2985.58}
+{"mode":"baseline","round":2,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":480,"retriedItems":240,"clientMs":2402.25}
+{"mode":"baseline","round":3,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":480,"retriedItems":240,"clientMs":2474.78}
+{"mode":"bulk","round":1,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":12,"retriedItems":6,"clientMs":447.26}
+{"mode":"bulk","round":1,"case":"checkpoint-boundary","replayedImmutableId":true,"persistent429Attempts":3,"persistent429Blocked":true,"malformedBlocked":true,"conflictingSourceBlocked":true}
+{"mode":"bulk","round":2,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":12,"retriedItems":6,"clientMs":321.08}
+{"mode":"bulk","round":2,"case":"checkpoint-boundary","replayedImmutableId":true,"persistent429Attempts":3,"persistent429Blocked":true,"malformedBlocked":true,"conflictingSourceBlocked":true}
+{"mode":"bulk","round":3,"offered":240,"verifiedDocuments":237,"quarantined":3,"requestCount":12,"retriedItems":6,"clientMs":312.19}
+{"mode":"bulk","round":3,"case":"checkpoint-boundary","replayedImmutableId":true,"persistent429Attempts":3,"persistent429Blocked":true,"malformedBlocked":true,"conflictingSourceBlocked":true}

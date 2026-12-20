@@ -63,6 +63,8 @@ jobs:
           node scripts/benchmarks/loki-trace/compare.mjs collector
       - name: Verify OpenSearch versioned cutover and alias rollback
         run: node scripts/benchmarks/opensearch-rollover.mjs guarded
+      - name: Verify Elasticsearch bulk retries and checkpoint boundaries
+        run: node scripts/benchmarks/es-replay/compare.mjs bulk
       - name: Verify cold mobile JS budget and deferred chunk recovery
         run: |
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
