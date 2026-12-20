@@ -75,6 +75,7 @@ jobs:
           node-version: '24'
       - name: Prepare the same isolated cluster for both sync drivers
         run: |
+          docker pull node:24
           export KUBECONFIG="$RUNNER_TEMP/snapflow-wave-kubeconfig"
           printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
           kind create cluster --name snapflow-argo-fleet --kubeconfig "$KUBECONFIG" --wait 120s

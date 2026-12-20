@@ -28,7 +28,8 @@ const settleMs = 12_000;
 const slots = ["canary", "east", "west", "central"];
 const server = "https://kubernetes.default.svc";
 const run = async (exe, ...args) => (await exec(exe, args, {
-  windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
+  windowsHide: true, timeout: exe === "docker" && args[0] === "run" ? 120_000 : 20_000,
+  maxBuffer: 4 * 1024 * 1024,
 })).stdout.trim();
 let retriedReads = 0;
 let retriedApplies = 0;
@@ -458,9 +459,10 @@ const syncWaveDelay = timing ? JSON.parse(await argocd("get", "statefulset", "ar
   .spec.template.spec.containers[0].env?.find(entry => entry.name === "ARGOCD_SYNC_WAVE_DELAY")?.value ?? "default" : undefined;
 const folder = await mkdtemp(join(tmpdir(), "snapflow-argo-fleet-"));
 let daemon;
+let failedRun = false;
 try {
   const owner = process.getuid ? ["--user", process.getuid() + ":" + process.getgid()] : [];
-  daemon = await run("docker", "run", "--rm", "-d", "--network", "kind", "--label", "snapflow.lab=argo-fleet",
+  daemon = await run("docker", "run", "-d", "--network", "kind", "--label", "snapflow.lab=argo-fleet",
     ...owner, "--mount", "type=bind,source=" + folder + ",target=/git,readonly", "node:24",
     "git", "daemon", "--reuseaddr", "--export-all", "--base-path=/git", "--port=9418", "/git");
   const address = await run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.kind.IPAddress}}", daemon);
@@ -477,10 +479,18 @@ try {
     }
   }
 } catch (error) {
+  failedRun = true;
+  if (daemon) console.error(await run("docker", "logs", "--tail", "20", daemon).catch(() => ""));
   console.error(await argocd("get", "applicationsets,applications", "-o", "wide").catch(() => ""));
   throw error;
 } finally {
-  if (daemon) await run("docker", "stop", daemon);
-  assert.equal(dirname(resolve(folder)), resolve(tmpdir()), "Refusing to remove anything outside the temp directory");
-  await rm(folder, { recursive: true, force: true });
+  try {
+    if (daemon) await run("docker", "rm", "-f", daemon);
+  } catch (error) {
+    if (!failedRun) throw error;
+    console.error("Git fixture cleanup also failed:", error.message);
+  } finally {
+    assert.equal(dirname(resolve(folder)), resolve(tmpdir()), "Refusing to remove anything outside the temp directory");
+    await rm(folder, { recursive: true, force: true });
+  }
 }
