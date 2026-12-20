@@ -1,0 +1,31 @@
+{
+  "type": "RollingSync",
+  "rollingSync": {
+    "steps": [
+      {
+        "matchExpressions": [
+          {
+            "key": "release-stage",
+            "operator": "In",
+            "values": [
+              "canary"
+            ]
+          }
+        ],
+        "maxUpdate": 1
+      },
+      {
+        "matchExpressions": [
+          {
+            "key": "release-stage",
+            "operator": "In",
+            "values": [
+              "followers"
+            ]
+          }
+        ],
+        "maxUpdate": 1
+      }
+    ]
+  }
+}

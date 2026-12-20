@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { workload } from "../deploy/gitops/workload.mjs";
+import rollingStrategy from "../deploy/gitops/fleet-strategy.json" with { type: "json" };
 
 const exec = promisify(execFile);
 const [mode = "baseline"] = process.argv.slice(2);
+const staged = mode === "rolling";
 const rounds = Number(process.env.ARGO_FLEET_ROUNDS ?? 3);
+const restartController = process.env.ARGO_FLEET_RESTART_AFTER_FAILURE === "1";
 const settleMs = 12_000;
 const slots = ["canary", "east", "west", "central"];
 const server = "https://kubernetes.default.svc";
@@ -90,12 +93,13 @@ function fixture(name, url, revision) {
       generators: [{ list: { elements: slots.map(slot => ({
         name: name + "-" + slot, stage: slot === "canary" ? "canary" : "followers",
       })) } }],
-      strategy: { type: "AllAtOnce" },
+      strategy: staged ? rollingStrategy : { type: "AllAtOnce" },
       template: {
         metadata: { name: "{{.name}}", labels: { "snapflow-lab": name, "release-stage": "{{.stage}}" } },
         spec: { project: name, source: { repoURL: url, path: ".", targetRevision: revision },
           destination: { server, namespace: "{{.name}}" },
-          syncPolicy: { retry: { limit: 0 }, automated: { prune: false, selfHeal: false } },
+          syncPolicy: staged ? { retry: { limit: 0 } }
+            : { retry: { limit: 0 }, automated: { prune: false, selfHeal: false } },
         },
       },
     } };
@@ -120,6 +124,7 @@ async function applications(name) {
     const status = app.status ?? {};
     const operation = status.operationState ?? {};
     return [app.metadata.name, { revision: operation.syncResult?.revision,
+      comparedRevision: status.sync?.revision, automated: Boolean(app.spec.syncPolicy?.automated),
       requested: operation.operation?.sync?.revision, phase: operation.phase,
       startedAt: operation.startedAt, finishedAt: operation.finishedAt,
       health: status.health?.status, synced: status.sync?.status,
@@ -132,12 +137,25 @@ const ok = (row, sha) => row?.revision === sha && row.phase === "Succeeded"
 const failed = (row, sha) => row?.revision === sha && ["Failed", "Error"].includes(row.phase);
 const touched = (row, sha) => row?.revision === sha || row?.requested === sha;
 
+function peakConcurrent(states) {
+  const events = Object.values(states).flatMap(row => {
+    const start = Date.parse(row.startedAt);
+    const end = Date.parse(row.finishedAt);
+    assert.ok(Number.isFinite(start) && end > start, "expected timestamped sync interval");
+    return [[start, 1], [end, -1]];
+  }).sort(([left, a], [right, b]) => left - right || a - b);
+  let active = 0;
+  let peak = 0;
+  for (const [, delta] of events) peak = Math.max(peak, active += delta);
+  return peak;
+}
+
 async function verifyServing(names, version) {
   await Promise.all(names.map(async ns => assert.deepEqual(await contract(ns), { release: version, schema: 1 })));
 }
 
 async function trial(folder, address, round) {
-  const name = "fleet-" + mode + "-" + round;
+  const name = "fleet-" + (restartController ? "restart" : mode) + "-" + round;
   const names = slots.map(slot => name + "-" + slot);
   await Promise.all(names.map(ns => kubectl("create", "namespace", ns)));
   const git = await makeRepo(folder, address, name);
@@ -155,13 +173,22 @@ async function trial(folder, address, round) {
 
   const bad = await git.release("bad");
   apply(fixture(name, git.url, bad));
-  await until(name + " failures", async () =>
-    Object.values(await applications(name)).filter(row => failed(row, bad)).length === names.length);
+  const expected = staged ? names.slice(0, 1) : names;
+  await until(name + " failures", async () => {
+    const rows = await applications(name);
+    return expected.every(ns => failed(rows[ns], bad));
+  });
+  if (restartController) {
+    await argocd("rollout", "restart", "deployment/argocd-applicationset-controller");
+    await argocd("rollout", "status", "deployment/argocd-applicationset-controller", "--timeout=15s");
+  }
   const badOperations = new Set();
   const observed = performance.now();
   let observations = 0;
   do {
     const rows = await applications(name);
+    assert.equal(Object.keys(rows).length, names.length);
+    if (staged) assert.ok(Object.values(rows).every(row => !row.automated));
     for (const [ns, row] of Object.entries(rows)) if (touched(row, bad)) badOperations.add(ns);
     await verifyServing(names, "blue");
     observations++;
@@ -174,28 +201,48 @@ async function trial(folder, address, round) {
   const previewFailures = Object.fromEntries(await Promise.all(changedPreviews.map(async ns => [ns, await contract(ns, "preview")])));
   for (const row of Object.values(previewFailures)) assert.deepEqual(row, { release: "bad", schema: 0 });
   assert.deepEqual(liveAfterBad, initialLive);
-  assert.equal(badOperations.size, names.length);
-  assert.equal(changedPreviews.length, names.length);
+  assert.deepEqual([...badOperations].sort(), [...expected].sort());
+  assert.deepEqual(changedPreviews, expected);
   const failedStates = await applications(name);
+  assert.ok(names.every(ns => expected.includes(ns)
+    ? failed(failedStates[ns], bad) : !touched(failedStates[ns], bad)));
 
   const undo = await git.revert();
   apply(fixture(name, git.url, undo));
-  const reverted = await successful(undo, "revert");
+  // A follower already serving blue may compare equal after the revert
+  // without needing a new operation. Every mutated preview must sync back.
+  const reverted = await until(name + " revert", async () => {
+    const rows = await applications(name);
+    return names.every(ns => expected.includes(ns) ? ok(rows[ns], undo)
+      : rows[ns]?.comparedRevision === undo && rows[ns].synced === "Synced"
+        && rows[ns].health === "Healthy") && rows;
+  });
   await verifyServing(names, "blue");
+  await Promise.all(names.map(async ns => {
+    assert.deepEqual(await contract(ns, "preview"), { release: "blue", schema: 1 });
+  }));
   const green = await git.release("green");
   const start = performance.now();
   apply(fixture(name, git.url, green));
   const promoted = await successful(green, "green");
   await verifyServing(names, "green");
+  const peakGreenConcurrent = peakConcurrent(promoted);
+  if (staged) {
+    const [canary, ...followers] = names;
+    assert.equal(peakGreenConcurrent, 1);
+    assert.ok(followers.every(ns => Date.parse(promoted[ns].startedAt) >= Date.parse(promoted[canary].finishedAt)));
+  }
   console.log(JSON.stringify({ mode, round, badOperations: [...badOperations], changedPreviews,
     liveChangesDuringBad: 0, badObservations: observations, badObservationMs,
     revisions: { blue, bad, undo, green }, failedStates, previewFailures, reverted, promoted,
-    greenReadyMs: time(start) }));
+    peakGreenConcurrent, greenReadyMs: time(start), restartController }));
 }
 
 assert.ok(process.env.KUBECONFIG, "Set dedicated KUBECONFIG");
-assert.equal(await kubectl("config", "current-context"), "kind-snapflow-argo-fleet");
-assert.equal(mode, "baseline");
+assert.ok(["kind-snapflow-argo-fleet", "kind-snapflow-argo-lab"]
+  .includes(await kubectl("config", "current-context")), "Requires an isolated GitOps lab context");
+assert.ok(["baseline", "rolling"].includes(mode));
+assert.ok(!restartController || (staged && rounds === 1), "Controller restart is a separate one-round rolling drill");
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 10);
 const folder = await mkdtemp(join(tmpdir(), "snapflow-argo-fleet-"));
 let daemon;
@@ -212,5 +259,6 @@ try {
   throw error;
 } finally {
   if (daemon) await run("docker", "stop", daemon);
+  assert.equal(dirname(resolve(folder)), resolve(tmpdir()), "Refusing to remove anything outside the temp directory");
   await rm(folder, { recursive: true, force: true });
 }

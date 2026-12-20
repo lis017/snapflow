@@ -6,11 +6,13 @@ on:
     paths:
       - 'deploy/gitops/**'
       - 'scripts/verify-argocd-gitops.mjs'
+      - 'scripts/verify-argocd-fleet.mjs'
       - '.github/workflows/gitops-validation.yml'
   pull_request:
     paths:
       - 'deploy/gitops/**'
       - 'scripts/verify-argocd-gitops.mjs'
+      - 'scripts/verify-argocd-fleet.mjs'
       - '.github/workflows/gitops-validation.yml'
 
 permissions:
@@ -38,6 +40,13 @@ jobs:
           set -o pipefail
           node scripts/verify-argocd-gitops.mjs baseline | tee argocd-baseline.jsonl
           node scripts/verify-argocd-gitops.mjs guarded | tee argocd-guarded.jsonl
+      - name: Verify multi-application failure containment and sequential recovery
+        env:
+          ARGO_FLEET_ROUNDS: 1
+        run: |
+          set -o pipefail
+          node scripts/verify-argocd-fleet.mjs baseline | tee argocd-fleet-baseline.jsonl
+          node scripts/verify-argocd-fleet.mjs rolling | tee argocd-fleet-rolling.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
