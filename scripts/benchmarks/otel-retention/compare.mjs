@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [mode] = process.argv.slice(2);
-assert.equal(mode,'probabilistic');
+assert.ok(['probabilistic','tail'].includes(mode));
 const name = 'snapflow-otel-' + randomUUID();
 const image = 'otel/opentelemetry-collector-contrib:0.136.0';
 const roundSize = 60;
@@ -68,14 +68,25 @@ try {
     await send(base,spans(rows,now,false));
     await delay(140);
     await send(base,spans(rows,now,true));
-    await delay(1800);
+    await delay(2600);
     const counts=exported();
     const kept=rows.filter(r=>counts.has(r.id));
     assert.ok(kept.length>0);
     assert.ok(kept.every(row=>counts.get(row.id)===2),'Every kept trace must have both spans');
+    if (mode==='tail') assert.deepEqual(kept.map(row=>row.id),rows.filter(row=>row.type!=='healthy').map(row=>row.id));
     console.log(JSON.stringify({mode,round,offered:rows.length,kept:kept.length,
       error:kept.filter(x=>x.type==='error').length,slow:kept.filter(x=>x.type==='slow').length,
       healthy:kept.filter(x=>x.type==='healthy').length,complete:kept.length}));
+  }
+  if (mode==='tail') {
+    const late=[{ id:hex('snapflow-beyond-decision-window',32),type:'error' }];
+    const now=BigInt(Date.now()-1000)*1000000n;
+    await send(base,spans(late,now,false));
+    await delay(2600);
+    await send(base,spans(late,now,true));
+    await delay(2600);
+    assert.equal(exported().has(late[0].id),false);
+    console.log(JSON.stringify({mode,case:'late_error_after_decision',offeredSpans:2,exportedSpans:0,lateDelayMs:2600}));
   }
 } finally {
   if(started)docker('stop','--time','2',name);

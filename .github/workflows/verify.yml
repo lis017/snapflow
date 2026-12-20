@@ -24,6 +24,8 @@ jobs:
       - run: node scripts/verify.mjs
       - name: Verify Jira and Confluence incident recovery against the REST fixture
         run: node scripts/ops-incident/exercise.mjs guarded
+      - name: Verify OpenTelemetry tail retention and late span boundary
+        run: node scripts/benchmarks/otel-retention/compare.mjs tail
       - name: Verify shared reminder wire fixtures against the search consumer
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=ReminderOutcomeContractTest test
       - name: Verify Kafka and RabbitMQ recovery in parallel

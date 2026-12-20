@@ -1,0 +1,7 @@
+{"mode":"probabilistic","round":1,"offered":60,"kept":17,"error":2,"slow":4,"healthy":11,"complete":17}
+{"mode":"probabilistic","round":2,"offered":60,"kept":19,"error":5,"slow":3,"healthy":11,"complete":19}
+{"mode":"probabilistic","round":3,"offered":60,"kept":25,"error":6,"slow":5,"healthy":14,"complete":25}
+{"mode":"tail","round":1,"offered":60,"kept":24,"error":12,"slow":12,"healthy":0,"complete":24}
+{"mode":"tail","round":2,"offered":60,"kept":24,"error":12,"slow":12,"healthy":0,"complete":24}
+{"mode":"tail","round":3,"offered":60,"kept":24,"error":12,"slow":12,"healthy":0,"complete":24}
+{"mode":"tail","case":"late_error_after_decision","offeredSpans":2,"exportedSpans":0,"lateDelayMs":2600}

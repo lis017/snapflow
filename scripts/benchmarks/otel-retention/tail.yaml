@@ -1,0 +1,31 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: "0.0.0.0:4318"
+processors:
+  tail_sampling:
+    decision_wait: 1s
+    num_traces: 256
+    expected_new_traces_per_sec: 80
+    decision_cache:
+      sampled_cache_size: 512
+      non_sampled_cache_size: 512
+    policies:
+      - name: error
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 500
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling]
+      exporters: [debug]
