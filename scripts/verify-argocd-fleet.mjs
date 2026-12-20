@@ -6,12 +6,17 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { workload } from "../deploy/gitops/workload.mjs";
+import { promoteFleet } from "../deploy/gitops/promote-fleet.mjs";
 import rollingStrategy from "../deploy/gitops/fleet-strategy.json" with { type: "json" };
 
 const exec = promisify(execFile);
-const [mode = "baseline"] = process.argv.slice(2);
-const staged = mode === "rolling";
+const [mode = "baseline", capArgument] = process.argv.slice(2);
+const matrix = mode === "matrix";
+const staged = mode === "rolling" || matrix;
+const configuredCap = rollingStrategy.rollingSync.steps[1].maxUpdate;
+const requestedCap = Number(capArgument ?? configuredCap);
 const rounds = Number(process.env.ARGO_FLEET_ROUNDS ?? 3);
+const fromCase = Number(process.env.ARGO_FLEET_FROM_CASE ?? 1);
 const restartController = process.env.ARGO_FLEET_RESTART_AFTER_FAILURE === "1";
 const settleMs = 12_000;
 const slots = ["canary", "east", "west", "central"];
@@ -19,16 +24,38 @@ const server = "https://kubernetes.default.svc";
 const run = async (exe, ...args) => (await exec(exe, args, {
   windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024,
 })).stdout.trim();
-const kubectl = (...args) => run("kubectl", ...args);
+let retriedReads = 0;
+let retriedApplies = 0;
+const isTransient = output =>
+  /invalid pointer address|connection reset by peer|unexpected EOF/i.test(output ?? "");
+async function kubectl(...args) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run("kubectl", ...args);
+    } catch (error) {
+      if (attempt === 2 || !args.includes("get") || !isTransient(error.stderr)) throw error;
+      retriedReads++;
+      await delay(250 * (attempt + 1));
+    }
+  }
+}
 const argocd = (...args) => kubectl("-n", "argocd", ...args);
 const time = start => Math.round(performance.now() - start);
 
-function apply(...items) {
-  const result = spawnSync("kubectl", ["-n", "argocd", "apply", "-f", "-"], {
-    input: JSON.stringify({ apiVersion: "v1", kind: "List", items }),
-    encoding: "utf8", windowsHide: true, timeout: 20_000,
-  });
-  assert.equal(result.status, 0, result.stderr || String(result.error));
+async function apply(...items) {
+  const input = JSON.stringify({ apiVersion: "v1", kind: "List", items });
+  for (let attempt = 0; ; attempt++) {
+    const result = spawnSync("kubectl", ["-n", "argocd", "apply", "-f", "-"], {
+      input, encoding: "utf8", windowsHide: true, timeout: 20_000,
+    });
+    if (result.status === 0) return;
+    // Retry exactly the same declarative state when discovery fails before a write.
+    if (attempt === 2 || !result.stderr?.includes("error validating data: Get") || !isTransient(result.stderr)) {
+      throw new Error(result.stderr || String(result.error));
+    }
+    retriedApplies++;
+    await delay(250 * (attempt + 1));
+  }
 }
 
 async function until(label, check, timeout = 150_000) {
@@ -52,16 +79,21 @@ async function makeRepo(folder, address, name) {
   await git("config", "user.email", "fleet@example.invalid");
   await git("config", "commit.gpgsign", "false");
   await git("remote", "add", "origin", bare);
+  const paths = matrix ? ["canary", "followers"] : ["."];
+  await Promise.all(paths.map(path => mkdir(join(work, path), { recursive: true })));
   const publish = async () => {
     await git("push", "-q", "origin", "HEAD:refs/heads/main");
     return git("rev-parse", "HEAD");
   };
   return {
     url: "git://" + address + ":9418/" + name + ".git",
-    async release(version) {
-      for (const resource of workload(version, true)) {
-        await writeFile(join(work, resource.kind + "-" + resource.metadata.name + ".json"),
-          JSON.stringify(resource));
+    async release(version, followerVersion = version) {
+      for (const path of paths) {
+        const release = path === "followers" ? followerVersion : version;
+        for (const resource of workload(release, true)) {
+          await writeFile(join(work, path, resource.kind + "-" + resource.metadata.name + ".json"),
+            JSON.stringify(resource));
+        }
       }
       await git("add", ".");
       await git("commit", "-qm", "Release " + version);
@@ -84,7 +116,9 @@ function project(name, url, namespaces) {
       ] } };
 }
 
-function fixture(name, url, revision) {
+function fixture(name, url, pins, cap) {
+  const strategy = staged ? structuredClone(rollingStrategy) : { type: "AllAtOnce" };
+  if (staged) strategy.rollingSync.steps[1].maxUpdate = cap;
   return { apiVersion: "argoproj.io/v1alpha1", kind: "ApplicationSet",
     metadata: { name },
     spec: {
@@ -92,11 +126,13 @@ function fixture(name, url, revision) {
       goTemplateOptions: ["missingkey=error"],
       generators: [{ list: { elements: slots.map(slot => ({
         name: name + "-" + slot, stage: slot === "canary" ? "canary" : "followers",
+        revision: pins[name + "-" + slot],
       })) } }],
-      strategy: staged ? rollingStrategy : { type: "AllAtOnce" },
+      strategy,
+      ...(matrix ? { syncPolicy: { preserveResourcesOnDeletion: true } } : {}),
       template: {
         metadata: { name: "{{.name}}", labels: { "snapflow-lab": name, "release-stage": "{{.stage}}" } },
-        spec: { project: name, source: { repoURL: url, path: ".", targetRevision: revision },
+        spec: { project: name, source: { repoURL: url, path: matrix ? "{{.stage}}" : ".", targetRevision: "{{.revision}}" },
           destination: { server, namespace: "{{.name}}" },
           syncPolicy: staged ? { retry: { limit: 0 } }
             : { retry: { limit: 0 }, automated: { prune: false, selfHeal: false } },
@@ -124,7 +160,8 @@ async function applications(name) {
     const status = app.status ?? {};
     const operation = status.operationState ?? {};
     return [app.metadata.name, { revision: operation.syncResult?.revision,
-      comparedRevision: status.sync?.revision, automated: Boolean(app.spec.syncPolicy?.automated),
+      desired: app.spec.source.targetRevision, comparedRevision: status.sync?.revision,
+      automated: Boolean(app.spec.syncPolicy?.automated),
       requested: operation.operation?.sync?.revision, phase: operation.phase,
       startedAt: operation.startedAt, finishedAt: operation.finishedAt,
       health: status.health?.status, synced: status.sync?.status,
@@ -132,7 +169,7 @@ async function applications(name) {
   }));
 }
 
-const ok = (row, sha) => row?.revision === sha && row.phase === "Succeeded"
+const ok = (row, sha) => row?.revision === sha && row.comparedRevision === sha && row.phase === "Succeeded"
   && row.health === "Healthy" && row.synced === "Synced";
 const failed = (row, sha) => row?.revision === sha && ["Failed", "Error"].includes(row.phase);
 const touched = (row, sha) => row?.revision === sha || row?.requested === sha;
@@ -154,13 +191,117 @@ async function verifyServing(names, version) {
   await Promise.all(names.map(async ns => assert.deepEqual(await contract(ns), { release: version, schema: 1 })));
 }
 
-async function trial(folder, address, round) {
-  const name = "fleet-" + (restartController ? "restart" : mode) + "-" + round;
+async function followerFailure({ name, names, cap, git, advance, capture, green }) {
+  const [canary, ...followers] = names;
+  const before = await capture("live");
+  const previewBefore = await capture("preview");
+  const mixed = await git.release("amber", "bad");
+  const mixedResult = await advance(mixed, ns => ns === canary ? "amber" : "bad");
+  assert.deepEqual(mixedResult.failed, followers.slice(0, cap));
+
+  const affected = new Set();
+  const observed = performance.now();
+  let observations = 0;
+  let states;
+  do {
+    states = await applications(name);
+    assert.ok(ok(states[canary], mixed), "follower-fault candidate must pass the canary");
+    assert.ok(Object.values(states).every(row => !row.automated));
+    for (const ns of followers) {
+      if (touched(states[ns], mixed)) affected.add(ns);
+      const attempted = mixedResult.failed.includes(ns);
+      assert.equal(states[ns].desired, attempted ? mixed : green);
+    }
+    await Promise.all([verifyServing([canary], "amber"), verifyServing(followers, "green")]);
+    observations++;
+    if (time(observed) < settleMs) await delay(650);
+  } while (time(observed) < settleMs);
+  const observationMs = time(observed);
+  const previewAfter = await capture("preview");
+  const after = await capture("live");
+  const changedPreviews = followers.filter(ns => previewAfter[ns].generation !== previewBefore[ns].generation);
+  assert.equal(affected.size, cap);
+  assert.deepEqual(changedPreviews, followers.filter(ns => affected.has(ns)));
+  assert.ok(changedPreviews.every(ns => failed(states[ns], mixed)));
+  assert.ok(Date.parse(states[canary].finishedAt) <= Math.min(...changedPreviews
+    .map(ns => Date.parse(states[ns].startedAt))));
+  const previewContracts = Object.fromEntries(await Promise.all(followers.map(async ns =>
+    [ns, await contract(ns, "preview")])));
+  for (const [ns, row] of Object.entries(previewContracts)) {
+    assert.deepEqual(row, affected.has(ns) ? { release: "bad", schema: 0 } : { release: "green", schema: 1 });
+    assert.deepEqual(after[ns], before[ns], "failed follower must retain the live Deployment");
+  }
+  assert.equal(after[canary].version, "amber");
+
+  const revertStarted = performance.now();
+  const undo = await git.revert();
+  const untouched = followers.filter(ns => !affected.has(ns));
+  assert.deepEqual((await advance(undo, () => "green", untouched)).failed, []);
+  const recovered = await until(name + " follower fault revert", async () => {
+    const rows = await applications(name);
+    return names.every(ns => rows[ns]?.comparedRevision === undo && rows[ns].synced === "Synced"
+      && rows[ns].health === "Healthy"
+      && ((ns !== canary && !affected.has(ns)) || ok(rows[ns], undo))) && rows;
+  });
+  await verifyServing(names, "green");
+  await Promise.all(names.map(async ns =>
+    assert.deepEqual(await contract(ns, "preview"), { release: "green", schema: 1 })));
+  return { sha: mixed, undo, operations: [...affected], changedPreviews, previewContracts, states,
+    before, after, observations, observationMs, recovered, recoveryMs: time(revertStarted) };
+}
+
+async function removeTrial(name, names) {
+  await argocd("delete", "applicationset", name, "--cascade=foreground", "--wait=false");
+  await until(name + " apps removed", async () => Object.keys(await applications(name)).length === 0);
+  await argocd("delete", "appproject", name, "--wait=false");
+  await kubectl("delete", "namespaces", ...names, "--wait=false");
+  await until(name + " namespaces removed", async () => {
+    const remaining = await kubectl("get", "namespaces", ...names, "--ignore-not-found", "-o", "name");
+    return !remaining;
+  });
+}
+
+async function trial(folder, address, round, cap, position = null) {
+  const readsBefore = retriedReads;
+  const appliesBefore = retriedApplies;
+  const cohort = matrix ? "width-" + cap : restartController ? "restart" : mode;
+  const name = "fleet-" + cohort + "-" + round;
   const names = slots.map(slot => name + "-" + slot);
+  const [canary, ...followers] = names;
   await Promise.all(names.map(ns => kubectl("create", "namespace", ns)));
   const git = await makeRepo(folder, address, name);
   const blue = await git.release("blue");
-  apply(project(name, git.url, names), fixture(name, git.url, blue));
+  const all = sha => Object.fromEntries(names.map(ns => [ns, sha]));
+  let pins = all(blue);
+  const publish = next => apply(fixture(name, git.url, next, cap));
+  const advance = async (sha, versionFor, noOp = []) => {
+    if (!staged) {
+      await publish(all(sha));
+      return { failed: [] }; // AllAtOnce retains the control arm's independent observations.
+    }
+    const result = await promoteFleet({
+      canary, followers, cap, current: pins, revision: sha, publish,
+      async verify(batch, revision) {
+        const states = await until(name + " cohort " + batch.join(","), async () => {
+          const rows = await applications(name);
+          return batch.every(ns => {
+            const row = rows[ns];
+            return failed(row, revision) || ok(row, revision)
+              || (noOp.includes(ns) && row?.comparedRevision === revision
+                && row.synced === "Synced" && row.health === "Healthy");
+          }) && rows;
+        });
+        const failures = batch.filter(ns => failed(states[ns], revision));
+        // Never issue the next pins on a failure or a stale/unhealthy HTTP contract.
+        await Promise.all(batch.filter(ns => !failures.includes(ns))
+          .map(ns => verifyServing([ns], versionFor(ns))));
+        return failures;
+      },
+    });
+    pins = result.pins;
+    return result;
+  };
+  await apply(project(name, git.url, names), fixture(name, git.url, pins, cap));
   const successful = async (sha, label) => until(name + " " + label, async () => {
     const states = await applications(name);
     return names.every(ns => ok(states[ns], sha)) && states;
@@ -172,8 +313,9 @@ async function trial(folder, address, round) {
   const initialLive = await capture("live");
 
   const bad = await git.release("bad");
-  apply(fixture(name, git.url, bad));
   const expected = staged ? names.slice(0, 1) : names;
+  const badResult = await advance(bad, () => "bad");
+  if (staged) assert.deepEqual(badResult.failed, expected);
   await until(name + " failures", async () => {
     const rows = await applications(name);
     return expected.every(ns => failed(rows[ns], bad));
@@ -188,7 +330,10 @@ async function trial(folder, address, round) {
   do {
     const rows = await applications(name);
     assert.equal(Object.keys(rows).length, names.length);
-    if (staged) assert.ok(Object.values(rows).every(row => !row.automated));
+    if (staged) {
+      assert.ok(Object.values(rows).every(row => !row.automated));
+      assert.ok(followers.every(ns => rows[ns]?.desired === blue));
+    }
     for (const [ns, row] of Object.entries(rows)) if (touched(row, bad)) badOperations.add(ns);
     await verifyServing(names, "blue");
     observations++;
@@ -208,7 +353,7 @@ async function trial(folder, address, round) {
     ? failed(failedStates[ns], bad) : !touched(failedStates[ns], bad)));
 
   const undo = await git.revert();
-  apply(fixture(name, git.url, undo));
+  assert.deepEqual((await advance(undo, () => "blue", staged ? followers : [])).failed, []);
   // A follower already serving blue may compare equal after the revert
   // without needing a new operation. Every mutated preview must sync back.
   const reverted = await until(name + " revert", async () => {
@@ -223,27 +368,39 @@ async function trial(folder, address, round) {
   }));
   const green = await git.release("green");
   const start = performance.now();
-  apply(fixture(name, git.url, green));
+  const readsAtGreenStart = retriedReads;
+  const appliesAtGreenStart = retriedApplies;
+  assert.deepEqual((await advance(green, () => "green")).failed, []);
   const promoted = await successful(green, "green");
   await verifyServing(names, "green");
+  const greenReadyMs = time(start);
+  const retriedGreenReads = retriedReads - readsAtGreenStart;
+  const retriedGreenApplies = retriedApplies - appliesAtGreenStart;
   const peakGreenConcurrent = peakConcurrent(promoted);
   if (staged) {
-    const [canary, ...followers] = names;
-    assert.equal(peakGreenConcurrent, 1);
+    assert.ok(peakGreenConcurrent <= cap, "normal rollout exceeded its configured width");
     assert.ok(followers.every(ns => Date.parse(promoted[ns].startedAt) >= Date.parse(promoted[canary].finishedAt)));
   }
-  console.log(JSON.stringify({ mode, round, badOperations: [...badOperations], changedPreviews,
+  const followup = matrix ? await followerFailure({ name, names, cap, git, advance, capture, green }) : undefined;
+  if (matrix) await removeTrial(name, names);
+  console.log(JSON.stringify({ mode, round, cap, position, badOperations: [...badOperations], changedPreviews,
     liveChangesDuringBad: 0, badObservations: observations, badObservationMs,
     revisions: { blue, bad, undo, green }, failedStates, previewFailures, reverted, promoted,
-    peakGreenConcurrent, greenReadyMs: time(start), restartController }));
+    peakGreenConcurrent, greenReadyMs, retriedGreenReads, retriedReads: retriedReads - readsBefore,
+    retriedGreenApplies, retriedApplies: retriedApplies - appliesBefore,
+    restartController, followup }));
 }
 
 assert.ok(process.env.KUBECONFIG, "Set dedicated KUBECONFIG");
 assert.ok(["kind-snapflow-argo-fleet", "kind-snapflow-argo-lab"]
   .includes(await kubectl("config", "current-context")), "Requires an isolated GitOps lab context");
-assert.ok(["baseline", "rolling"].includes(mode));
-assert.ok(!restartController || (staged && rounds === 1), "Controller restart is a separate one-round rolling drill");
+assert.ok(["baseline", "rolling", "matrix"].includes(mode));
+assert.ok([1, 2, 3].includes(requestedCap));
+assert.equal(rollingStrategy.rollingSync.steps[0].maxUpdate, 1, "The canary cap must stay at one");
+assert.ok(!restartController || (mode === "rolling" && rounds === 1),
+  "Controller restart is a separate one-round rolling drill");
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 10);
+assert.ok(Number.isInteger(fromCase) && fromCase > 0 && fromCase <= (matrix ? 3 * rounds : 1));
 const folder = await mkdtemp(join(tmpdir(), "snapflow-argo-fleet-"));
 let daemon;
 try {
@@ -253,7 +410,17 @@ try {
     "git", "daemon", "--reuseaddr", "--export-all", "--base-path=/git", "--port=9418", "/git");
   const address = await run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.kind.IPAddress}}", daemon);
   assert.match(address, /^\d+\.\d+\.\d+\.\d+$/);
-  for (let round = 1; round <= rounds; round++) await trial(folder, address, round);
+  for (let round = 1; round <= rounds; round++) {
+    if (matrix) {
+      for (let offset = 0; offset < 3; offset++) {
+        if (3 * (round - 1) + offset + 1 < fromCase) continue;
+        const cap = ((round - 1 + offset) % 3) + 1;
+        await trial(folder, address, round, cap, offset + 1);
+      }
+    } else {
+      await trial(folder, address, round, requestedCap);
+    }
+  }
 } catch (error) {
   console.error(await argocd("get", "applicationsets,applications", "-o", "wide").catch(() => ""));
   throw error;
