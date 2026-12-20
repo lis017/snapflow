@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -19,12 +20,16 @@ import java.util.Locale;
 class AccountConfig {
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc, @Value("${management.server.port:-1}") int operationsPort) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc,
+                                 @Value("${management.server.port:-1}") int operationsPort,
+                                 @Value("${account.registration.enabled:true}") boolean registrationEnabled) throws Exception {
         return http
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(request -> request.getLocalPort() == operationsPort
                                 && request.getRequestURI().equals("/actuator/prometheus")).permitAll()
-                        .requestMatchers("/api/auth/csrf", "/api/auth/register", "/api/auth/login", "/error").permitAll()
+                        .requestMatchers("/api/auth/register").access(
+                                (authentication, context) -> new AuthorizationDecision(registrationEnabled))
+                        .requestMatchers("/api/auth/csrf", "/api/auth/login", "/error").permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()
                         .anyRequest().authenticated())
