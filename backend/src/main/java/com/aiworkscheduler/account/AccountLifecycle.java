@@ -28,6 +28,8 @@ class AccountLifecycle {
                 UPDATE app_user SET password_hash = :hash, credential_version = credential_version + 1
                 WHERE id = :id
                 """).param("hash", passwords.encode(next)).param("id", account.id()).update();
+        jdbc.sql("DELETE FROM account_remembered_device WHERE account_id = :id")
+                .param("id", account.id()).update();
     }
 
     @Transactional
