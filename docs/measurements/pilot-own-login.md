@@ -29,3 +29,7 @@ node scripts/verify.mjs
 ```
 
 Docker의 격리 네트워크에서 같은 MySQL 8.4.13, Playwright 1.66.0 Chromium, 같은 합성 일정과 브라우저 화면 크기를 사용했다. 전후 테스트 로그는 [실측 JSONL](evidence/pilot-own-login.jsonl)에 있다. 사용자에게 새 링크를 전달한 후 자기 폰에서 처음 설정과 다음 접속이 쉬워졌는지는 [Issue #3](https://github.com/lis017/snapflow/issues/3)에 확인 결과를 남긴다.
+
+## 공개 배포 검증
+
+MySQL 비공개 백업을 생성한 뒤 같은 Northflank Sandbox 서비스에 배포했다. 공개 HTTPS에서 지급 계정 로그인 204, 세션 쿠키를 비운 뒤 기기 쿠키로 일정 조회 200, 로그아웃 뒤 그 쿠키로 재접속 401, 잘못된 초대 404를 실제로 확인했다. 일반 가입은 비활성 상태를 유지한다. 실사용자용 초대는 소진하지 않았고 사용자 재확인은 대기 중이다.
