@@ -1,24 +1,19 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
-const [mode, image] = process.argv.slice(2);
-assert.ok(['baseline', 'candidate'].includes(mode) && image, 'Usage: node frontend/scripts/pilot-onboarding-acceptance.mjs baseline|candidate APP_IMAGE');
-const name = 'snapflow-pilot-test-' + randomUUID().slice(0, 8);
-const db = name + '-db';
-const app = name + '-app';
+const [mode] = process.argv.slice(2);
+const base = process.env.PILOT_TEST_BASE ?? '';
+assert.ok(['baseline', 'candidate'].includes(mode));
+assert.match(base, /^http:\/\/snapflow-pilot-test-[a-f0-9]{8}-app:8080$/);
 const oldEmail = 'fixture-pilot@example.test';
 const newEmail = 'fixture-owner@example.test';
 const oldPassword = 'synthetic-old-password';
 const newPassword = 'synthetic-new-password';
 const code = 'F'.repeat(43);
 const cookie = 'snapflow-remember';
-const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
 const contexts = [];
 let browser;
-let networkCreated = false;
 
 async function waitUntil(check) {
   for (let n = 0; n < 60; n++) {
@@ -49,17 +44,6 @@ async function checkDashboard(page) {
 }
 
 try {
-  docker('network', 'create', name);
-  networkCreated = true;
-  docker('run', '--rm', '-d', '--name', db, '--network', name, '-e', 'MYSQL_ROOT_PASSWORD=synthetic-root',
-    '-e', 'MYSQL_DATABASE=scheduler', '-e', 'MYSQL_USER=fixture', '-e', 'MYSQL_PASSWORD=synthetic-db', 'mysql:8.4.13');
-  await waitUntil(() => docker('exec', db, 'mysqladmin', 'ping', '-h', '127.0.0.1', '-ufixture', '-psynthetic-db').includes('alive'));
-  docker('run', '--rm', '-d', '--name', app, '--network', name, '-p', '127.0.0.1::8080',
-    '-e', 'DB_URL=jdbc:mysql://' + db + ':3306/scheduler', '-e', 'DB_USERNAME=fixture', '-e', 'DB_PASSWORD=synthetic-db',
-    '-e', 'SESSION_COOKIE_SECURE=false', '-e', 'REMINDER_SCHEDULER_ENABLED=false',
-    '-e', 'PILOT_CLAIM_ACCOUNT_ID=1', '-e', 'PILOT_CLAIM_EXPIRES_AT=2099-01-01T00:00:00Z',
-    '-e', 'PILOT_CLAIM_SHA256=' + createHash('sha256').update(code).digest('hex'), image);
-  const base = 'http://127.0.0.1:' + docker('port', app, '8080/tcp').split(':').at(-1);
   await waitUntil(async () => (await fetch(base, { signal: AbortSignal.timeout(2000) })).ok);
   browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE, headless: true });
 
@@ -117,8 +101,4 @@ try {
 } finally {
   for (const context of contexts) await context.close().catch(() => {});
   if (browser) await browser.close();
-  for (const container of [app, db]) {
-    try { docker('stop', container); } catch {}
-  }
-  if (networkCreated) docker('network', 'rm', name);
 }
