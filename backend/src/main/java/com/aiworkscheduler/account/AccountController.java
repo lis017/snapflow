@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,11 +33,19 @@ class AccountController {
     private final JdbcClient jdbc;
     private final PasswordEncoder passwords;
     private final AccountLifecycle lifecycle;
+    private final AccountInvitation invitation;
+    private final RememberedDevices rememberedDevices;
+    private final boolean registrationEnabled;
 
-    AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle) {
+    AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle,
+                      AccountInvitation invitation, RememberedDevices rememberedDevices,
+                      @Value("${account.registration.enabled:true}") boolean registrationEnabled) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.lifecycle = lifecycle;
+        this.invitation = invitation;
+        this.rememberedDevices = rememberedDevices;
+        this.registrationEnabled = registrationEnabled;
     }
 
     @GetMapping("/csrf")
@@ -57,6 +66,17 @@ class AccountController {
         } catch (DuplicateKeyException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
+    }
+
+    @GetMapping("/options")
+    LoginOptions options() {
+        return new LoginOptions(registrationEnabled);
+    }
+
+    @PostMapping("/claim")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void claim(@Valid @RequestBody ClaimAccount input) {
+        invitation.claim(input.code(), input.email(), input.password());
     }
 
     @GetMapping("/me")
@@ -81,7 +101,9 @@ class AccountController {
     }
 
     private void logout(HttpServletRequest request, HttpServletResponse response) {
-        new SecurityContextLogoutHandler().logout(request, response, SecurityContextHolder.getContext().getAuthentication());
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        rememberedDevices.logout(request, response, authentication);
+        new SecurityContextLogoutHandler().logout(request, response, authentication);
     }
 
     record Registration(
@@ -89,6 +111,11 @@ class AccountController {
             @NotBlank @Size(min = 12, max = 72) String password
     ) {}
 
+    record ClaimAccount(@NotBlank @Size(min = 43, max = 43) String code,
+                        @NotBlank @Email @Size(max = 254) String email,
+                        @NotBlank @Size(min = 12, max = 72) String password) {}
+
+    record LoginOptions(boolean registrationEnabled) {}
     record SessionUser(String email) {}
 
     record PasswordChange(@NotBlank @Size(max = 72) String currentPassword,
