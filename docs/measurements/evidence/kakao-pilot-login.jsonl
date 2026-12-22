@@ -1,3 +1,5 @@
 {"phase":"baseline","environment":"public-https","kakaoAvailable":false,"kakaoStartStatus":401}
 {"mode":"baseline","viewport":390,"kakaoEntry":0,"existingSnapFlowInputs":2}
 {"mode":"candidate","viewport":390,"kakaoEntry":1,"existingSnapFlowInputs":0,"rememberedFlag":true,"inviteNotInAuthorizationUrl":true,"hiddenWhenNotConfigured":true}
+{"environment":"public-https","kakaoEnabled":true,"publicRegistration":false,"wrongInviteStatus":404,"validInviteStartStatus":204,"authorizationRedirect":302,"providerStatus":302,"reachedLogin":true,"inviteLeakedInProviderUrl":false,"cancelCallbackStatus":302,"sessionAfterCancel":401,"actualCustomerConnectionVerified":false}
+{"environment":"public-https-existing-login","existingAccountLogin":204,"scheduleWithoutSessionCookie":200,"secureCookie":true,"persistentDays":30,"afterLogout":401}

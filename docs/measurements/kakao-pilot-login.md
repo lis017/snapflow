@@ -33,3 +33,7 @@ SMOKE_BASE_URL=http://127.0.0.1:4561/ node frontend/scripts/kakao-login-smoke.mj
 4. 실제 카카오 동의와 콜백을 검증하고 기존 일정·자동 로그인·로그아웃을 확인한다. 본인 계정 연결은 사용자만 직접 완료할 수 있다.
 
 [카카오 로그인 설정](https://developers.kakao.com/docs/ko/kakaologin/prerequisite) · [공식 로그인 버튼 리소스](https://developers.kakao.com/tool/resource/login) · [전후 로그](evidence/kakao-pilot-login.jsonl)
+
+## 운영 검증
+
+기존 Northflank 무료 서비스에 배포하고 MySQL V11 적용을 확인했다. 공개 HTTPS에서 유효한 초대 시작 204, 잘못된 초대 404, 카카오 인가 및 실제 카카오계정 로그인 화면으로 이동 302를 확인했다. 운영 URL에서 취소 콜백을 입력한 경우 SnapFlow 세션이 생성되지 않았고 계정 조회는 401이었다. 기존 계정 로그인과 기기 쿠키만 이용한 일정 조회는 각각 204·200, 로그아웃 뒤 접근은 401로 확인했다. 사용자 본인 카카오 연동은 일회용 연결 링크를 전달한 뒤 직접 확인한다.
