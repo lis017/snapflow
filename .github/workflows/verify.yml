@@ -28,7 +28,16 @@ jobs:
       - name: Select independent checks
         id: impact
         run: node scripts/ci/verification-impact.mjs
-      - run: node scripts/verify.mjs
+      - name: Verify build and review registration acceptance
+        env:
+          REGISTRATION_REVIEW: ${{ steps.impact.outputs.registration }}
+        run: |
+          if [ "$REGISTRATION_REVIEW" = "false" ]; then
+            node scripts/verify.mjs
+          else
+            export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+            node scripts/verify.mjs --registration-review
+          fi
       - name: Verify Jira and Confluence incident recovery against the REST fixture
         if: steps.impact.outputs.incident == 'true'
         run: node scripts/ops-incident/exercise.mjs guarded

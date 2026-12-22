@@ -160,7 +160,15 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log(`Stats acceptance: ${fixture.cases.length}/${fixture.cases.length} (${fixture.cases.join(', ')})`);
   if (process.argv.includes('--mvp')) await verifyAccountAndPwa(page, credentials);
-  if (process.argv.includes('--registration')) await verifyRegistration(page, selectedMonth);
+  if (process.argv.includes('--registration')) {
+    try {
+      await verifyRegistration(page, selectedMonth);
+    } catch (error) {
+      if (error instanceof assert.AssertionError) console.log('REGISTRATION_FAILURE assertion');
+      else if (error?.name === 'TimeoutError') console.log('REGISTRATION_FAILURE timeout');
+      throw error;
+    }
+  }
 } finally {
   await other?.dispose();
   await browser?.close();

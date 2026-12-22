@@ -35,11 +35,12 @@ test('only registered paths are narrowed, all required labs are selected', () =>
   let selectedAfter = 0;
   let omittedRequired = 0;
   for (const [name, paths, expected] of scenarios) {
-    const result = select(paths).suites;
+    const { suites: result, registration } = select(paths);
     selectedBefore += order.length;
     selectedAfter += result.length;
     omittedRequired += expected.filter(suite => !result.includes(suite)).length;
     assert.deepEqual(result, expected, name);
+    assert.equal(registration, expected.length === order.length, name);
   }
   console.log(JSON.stringify({ case: 'path-matrix', cases: scenarios.length, selectedBefore,
     selectedAfter, omittedRequired }));
@@ -91,7 +92,7 @@ test('actual Git rename and deletion ranges and unavailable CI bases', () => {
       env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: eventPath,
         GITHUB_OUTPUT: output } });
     assert.equal(readFileSync(output, 'utf8'),
-      'incident=false\notel=true\nopensearch=false\nelastic=false\n');
+      'incident=false\notel=true\nopensearch=false\nelastic=false\nregistration=false\n');
     console.log(JSON.stringify({ case: 'git-events-and-outputs', assertionsPassed: 7 }));
   } finally {
     rmSync(repo, { recursive: true, force: true });

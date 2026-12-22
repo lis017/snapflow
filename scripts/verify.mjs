@@ -1,13 +1,22 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const [scope = 'all', ...extraArgs] = process.argv.slice(2);
+const [requested = 'all', ...extraArgs] = process.argv.slice(2);
+const registrationReview = requested === '--registration-review';
+const scope = registrationReview ? 'all' : requested;
 if (extraArgs.length || !['all', 'backend', 'frontend'].includes(scope)) {
-  console.error('Usage: node scripts/verify.mjs [backend|frontend]');
+  console.error('Usage: node scripts/verify.mjs [backend|frontend|--registration-review]');
   process.exit(2);
 }
 
 const windows = process.platform === 'win32';
+const root = fileURLToPath(new URL('../', import.meta.url));
+let candidate;
+if (registrationReview) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  if (git('status', '--porcelain')) throw new Error('Registration review needs a clean checkout before building');
+  candidate = git('rev-parse', 'HEAD');
+}
 
 function run(directory, command, args) {
   console.log(`\n[${directory}] ${command} ${args.join(' ')}`);
@@ -48,4 +57,11 @@ if (scope !== 'backend') {
   if (scope === 'all') run('frontend', 'npm', ['ci', '--no-audit', '--no-fund']);
   run('frontend', 'npm', ['run', 'typecheck']);
   run('frontend', 'npm', ['run', 'build']);
+}
+
+if (registrationReview) {
+  const script = fileURLToPath(new URL('./review-registration-ci.mjs', import.meta.url));
+  const review = spawnSync(process.execPath, [script, candidate], { cwd: root, stdio: 'inherit' });
+  if (review.error) throw review.error;
+  process.exitCode = review.status ?? 1;
 }

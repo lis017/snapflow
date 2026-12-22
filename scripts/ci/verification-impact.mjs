@@ -15,7 +15,7 @@ const owns = {
 const docsOnly = /^docs\/measurements\/(?:[^/]+\/)*[^/]+\.(md|jsonl)$/u;
 const commitId = /^(?!0{40}$)[0-9a-f]{40}$/;
 
-const full = reason => ({ suites: [...labSuites], reason });
+const full = reason => ({ suites: [...labSuites], registration: true, reason });
 
 export function select(paths) {
   if (!paths?.length) return full('No reliable nonempty change set');
@@ -26,7 +26,7 @@ export function select(paths) {
     if (owner) affected.add(owner);
     else if (!docsOnly.test(path)) return full('Unmapped or shared change');
   }
-  return { suites: labSuites.filter(suite => affected.has(suite)), reason: 'Mapped Git paths' };
+  return { suites: labSuites.filter(suite => affected.has(suite)), registration: false, reason: 'Mapped Git paths' };
 }
 
 export function fromEvent(eventName, event, cwd = process.cwd()) {
@@ -61,6 +61,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const result = fromEvent(process.env.GITHUB_EVENT_NAME, event);
   console.log(JSON.stringify(result));
-  appendFileSync(process.env.GITHUB_OUTPUT, labSuites
-    .map(suite => suite + '=' + result.suites.includes(suite) + '\n').join(''));
+  appendFileSync(process.env.GITHUB_OUTPUT, [...labSuites
+    .map(suite => suite + '=' + result.suites.includes(suite)), 'registration=' + result.registration].join('\n') + '\n');
 }
