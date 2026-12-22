@@ -40,16 +40,17 @@ class AccountInvitation {
         }
     }
 
-    @Transactional
-    public void claim(String invite, String email, String password) {
+    void validate(String invite) {
         if (invite == null || !invite.matches("[A-Za-z0-9_-]{43}")
                 || !Instant.now().isBefore(expiresAt)
                 || !MessageDigest.isEqual(digest.getBytes(StandardCharsets.US_ASCII),
                     HexFormat.of().formatHex(TokenDigest.sha256(invite)).getBytes(StandardCharsets.US_ASCII))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
-        AccountLifecycle.validatePasswordBytes(password);
-        String hash = passwords.encode(password);
+    }
+
+    long redeem(String invite) {
+        validate(invite);
         jdbc.sql("SELECT id FROM app_user WHERE id = :id FOR UPDATE")
                 .param("id", accountId).query(Long.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -60,6 +61,15 @@ class AccountInvitation {
         } catch (DuplicateKeyException used) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        return accountId;
+    }
+
+    @Transactional
+    public void claim(String invite, String email, String password) {
+        validate(invite);
+        AccountLifecycle.validatePasswordBytes(password);
+        String hash = passwords.encode(password);
+        redeem(invite);
         try {
             jdbc.sql("""
                     UPDATE app_user SET email = :email, password_hash = :hash,

@@ -133,3 +133,7 @@ input, select, textarea {
 
 .remember-device { display: flex; align-items: center; gap: .5rem; }
 .remember-device input { width: 1.1rem; min-height: 1.1rem; accent-color: var(--green); }
+
+.kakao-controls { display: grid; gap: .55rem; justify-items: start; margin-block: .8rem; }
+button.kakao-login { padding: 0; border: 0; background: transparent; }
+.kakao-login img { display: block; width: auto; max-width: 100%; }

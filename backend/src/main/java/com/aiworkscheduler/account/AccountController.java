@@ -36,9 +36,10 @@ class AccountController {
     private final AccountInvitation invitation;
     private final RememberedDevices rememberedDevices;
     private final boolean registrationEnabled;
+    private final KakaoLoginSettings kakao;
 
     AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle,
-                      AccountInvitation invitation, RememberedDevices rememberedDevices,
+                      AccountInvitation invitation, RememberedDevices rememberedDevices, KakaoLoginSettings kakao,
                       @Value("${account.registration.enabled:true}") boolean registrationEnabled) {
         this.jdbc = jdbc;
         this.passwords = passwords;
@@ -46,6 +47,7 @@ class AccountController {
         this.invitation = invitation;
         this.rememberedDevices = rememberedDevices;
         this.registrationEnabled = registrationEnabled;
+        this.kakao = kakao;
     }
 
     @GetMapping("/csrf")
@@ -70,7 +72,15 @@ class AccountController {
 
     @GetMapping("/options")
     LoginOptions options() {
-        return new LoginOptions(registrationEnabled);
+        return new LoginOptions(registrationEnabled, kakao.enabled());
+    }
+
+    @PostMapping("/kakao/start")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void startKakao(@Valid @RequestBody KakaoStart input, HttpServletRequest request) {
+        if (!kakao.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (input.linkCode() != null) invitation.validate(input.linkCode());
+        KakaoAuthorizationFlow.begin(request, input.remember(), input.linkCode());
     }
 
     @PostMapping("/claim")
@@ -115,7 +125,8 @@ class AccountController {
                         @NotBlank @Email @Size(max = 254) String email,
                         @NotBlank @Size(min = 12, max = 72) String password) {}
 
-    record LoginOptions(boolean registrationEnabled) {}
+    record KakaoStart(boolean remember, @Size(max = 43) String linkCode) {}
+    record LoginOptions(boolean registrationEnabled, boolean kakaoEnabled) {}
     record SessionUser(String email) {}
 
     record PasswordChange(@NotBlank @Size(max = 72) String currentPassword,

@@ -9,17 +9,26 @@ const Dashboard = lazy(() => import('./Dashboard').then(({ Dashboard }) => ({ de
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [claimCode, setClaimCode] = useState(landingClaim);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [kakaoEnabled, setKakaoEnabled] = useState(false);
+  const [optionsPending, setOptionsPending] = useState(true);
+  const [rememberDevice, setRememberDevice] = useState(false);
+  const [kakaoLink, setKakaoLink] = useState(landingKakao);
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => location.hash === '#kakao-error'
+    ? '카카오 로그인 또는 연결을 완료하지 못했어요. 처음 연결한다면 받은 링크에서 다시 시작해 주세요.' : '');
   const claiming = claimCode !== null;
   const creating = claiming || register;
 
   useEffect(() => {
     const request = new AbortController();
-    api<{ registrationEnabled: boolean }>('/auth/options', { signal: request.signal })
-      .then((options) => setRegistrationEnabled(options.registrationEnabled))
-      .catch(() => {});
+    api<{ registrationEnabled: boolean; kakaoEnabled: boolean }>('/auth/options', { signal: request.signal })
+      .then((options) => {
+        setRegistrationEnabled(options.registrationEnabled);
+        setKakaoEnabled(options.kakaoEnabled);
+      })
+      .catch(() => {})
+      .finally(() => { if (!request.signal.aborted) setOptionsPending(false); });
     return () => request.abort();
   }, []);
 
@@ -28,7 +37,7 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     const fields = new FormData(event.currentTarget);
     const email = String(fields.get('email')).trim();
     const password = String(fields.get('password'));
-    const remember = fields.has('remember-device');
+    const remember = rememberDevice;
     if (creating && new TextEncoder().encode(password).length > 72) {
       setError('비밀번호는 UTF-8 기준 72바이트 이하로 입력해 주세요.');
       return;
@@ -66,6 +75,54 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     }
   }
 
+  async function startKakao() {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/auth/kakao/start', {
+        method: 'POST', body: JSON.stringify({ remember: rememberDevice, linkCode: kakaoLink }),
+      });
+      discardClaim();
+      location.assign('/oauth2/authorization/kakao');
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 404
+        ? '연결 링크가 만료됐거나 카카오 로그인 설정을 사용할 수 없어요.' : errorMessage(cause));
+      setBusy(false);
+    }
+  }
+
+  const rememberOption = (
+    <label className="remember-device">
+      <input type="checkbox" name="remember-device" checked={rememberDevice}
+        onChange={(event) => setRememberDevice(event.currentTarget.checked)} /> 이 기기에서 30일 로그인 유지
+    </label>
+  );
+
+  if (kakaoLink) {
+    return (
+      <main className="auth-page">
+        <section className="panel auth-panel">
+          <span className="brand">체험단 일정</span>
+          <h1>카카오 계정 연결</h1>
+          <p className="muted">본인 카카오 계정을 연결하면 기존 일정을 그대로 볼 수 있어요.</p>
+          {optionsPending ? <p role="status">로그인 설정 확인 중…</p> : !kakaoEnabled
+            ? <p className="error" role="alert">현재 카카오 로그인 연결을 사용할 수 없어요.</p> : (
+              <div className="kakao-controls">
+                {rememberOption}
+                <KakaoButton disabled={busy} onClick={startKakao} />
+              </div>
+            )}
+          {error && <p role="alert" className="error">{error}</p>}
+          <button className="text-button" type="button" disabled={busy} onClick={() => {
+            discardClaim();
+            setKakaoLink(null);
+            setError('');
+          }}>일반 로그인으로 돌아가기</button>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="auth-page">
       <section className="panel auth-panel">
@@ -82,12 +139,15 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
           {creating && <p className="muted" id="password-hint">12자 이상 입력해 주세요.</p>}
           {claiming && <label>비밀번호 확인<input name="confirm-password" type="password" autoComplete="new-password"
             minLength={12} maxLength={72} required /></label>}
-          <label className="remember-device"><input type="checkbox" name="remember-device" /> 이 기기에서 30일 로그인 유지</label>
+          {rememberOption}
           {error && <p role="alert" className="error">{error}</p>}
           <button className="primary" disabled={busy}>
             {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : register ? '가입하고 시작하기' : '로그인'}
           </button>
         </form>
+        {!creating && kakaoEnabled && <div className="kakao-controls">
+          <KakaoButton disabled={busy} onClick={startKakao} />
+        </div>}
         {claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
           discardClaim();
           setClaimCode(null);
@@ -101,6 +161,19 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
       </section>
     </main>
   );
+}
+
+function KakaoButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <button className="kakao-login" type="button" disabled={disabled} onClick={onClick}>
+      <img src="/icons/kakao-login-ko.svg" alt="카카오 로그인" width="224" height="46" />
+    </button>
+  );
+}
+
+function landingKakao() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('kakao-link');
+  return code && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : null;
 }
 
 function landingClaim() {
@@ -121,7 +194,7 @@ function App() {
 
   useEffect(() => {
     const request = new AbortController();
-    if (landingClaim()) {
+    if (landingClaim() || landingKakao()) {
       setLoading(false);
       return;
     }
