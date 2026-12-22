@@ -35,10 +35,10 @@ export function teamReview(cwd, baseRef, headRef) {
       const output = execFileSync(java, [scanner, ...sources], { encoding: 'utf8', windowsHide: true });
       const ranges = files.map(path => changedRanges(cwd, base, head, path));
       for (const line of output.trim().split(/\r?\n/).filter(Boolean)) {
-        const [file, p, start, end, annotationStart, annotationEnd, receiver, operation] = line.split('\t');
+        const [file, p, start, end, annotationStart, annotationEnd, declarationStart, declarationEnd, receiver, operation] = line.split('\t');
         const index = Number(file.replace(/\.java$/, ''));
         const intersects = (from, to) => ranges[index].some(([line, count]) => line <= Number(to) && line + count - 1 >= Number(from));
-        if (intersects(start, end) || intersects(annotationStart, annotationEnd)) {
+        if (intersects(start, end) || intersects(annotationStart, annotationEnd) || intersects(declarationStart, declarationEnd)) {
           findings.push({ severity: Number(p), path: files[index], line: Number(start), receiver, operation });
         }
       }
@@ -53,18 +53,32 @@ export function reviewPacket({ head, body }, team) {
   const missing = [];
   if (!shaPattern.test(head) || team.head !== head) missing.push('팀 검수와 PR의 후보 SHA가 다름');
   if (team.blocked) missing.push('팀 검수 P0/P1 미해결');
-  const sections = [
-    ['핵심 판단과 근거', /(?:근거|대안|이유|선택)/],
-    ['변경 사항과 전후 비교', /(?:통과|실패|측정|확인|재현|Before|After)/i],
-    ['검증과 사용자 재확인', /(?:통과|실패|대기|미해당|재현|확인|https:\/\/)/],
-  ];
-  for (const [title, signal] of sections) {
-    const block = (body ?? '').replace(/<!--[\s\S]*?-->/g, '').split(/^## /m)
-      .find(section => section.split(/\r?\n/, 1)[0].includes(title));
-    const content = block?.split(/\r?\n/).slice(1).join('\n') ?? '';
-    const statements = content.split(/\r?\n/).filter(line => /^\s*-\s+\S/.test(line)
-      && !/^\s*-\s+(선택한 방식과 판단 근거|검토한 대안과 포기한 이유|이번 범위에서 미룬 내용이나 감수한 비용|변경한 동작|핵심 수용 기준과 검증 결과|재현 명령 또는 CI 결과|배포 확인과 롤백 조건 \(필요한 경우\)|사용자 재확인 \(확인 내용 또는 대기\))\s*$/.test(line));
-    if (!statements.some(line => signal.test(line))) missing.push(title + '의 실제 기록 누락');
+  const sections = (body ?? '').replace(/<!--[\s\S]*?-->/g, '').split(/^## /m)
+    .map(section => section.split(/\r?\n/));
+  const lines = title => sections.find(([heading]) => heading.includes(title))?.slice(1) ?? [];
+  const decisions = lines('핵심 판단과 근거');
+  if (!decisions.some(line => /^\s*-\s+/.test(line) && /(?:근거|대안|이유|선택)/.test(line)
+    && !/^\s*-\s+(선택한 방식과 판단 근거|검토한 대안과 포기한 이유)\s*$/.test(line))) {
+    missing.push('핵심 판단과 근거의 실제 기록 누락');
+  }
+  const comparison = lines('변경 사항과 전후 비교');
+  const dataRow = line => {
+    if (!/^\s*\|/.test(line)) return false;
+    const [check, before, after] = line.trim().split('|').slice(1).map(cell => cell.trim());
+    return [check, before, after].every(cell => cell && !/^[:\s-]+$/.test(cell))
+      && !(before.toLowerCase() === 'before' && after.toLowerCase() === 'after');
+  };
+  if (!comparison.some(line => dataRow(line) || (/^\s*-\s+/.test(line) && /(?:측정|비교|재현|Before|After)/i.test(line)))) {
+    missing.push('전후 비교 또는 미측정 사유 누락');
+  }
+  const verification = lines('검증과 사용자 재확인');
+  const states = verification.flatMap(line => {
+    const state = /^\s*-\s+수용 검증:\s*(통과|실패|대기)\s*$/.exec(line)?.[1];
+    return state ? [state] : [];
+  });
+  if (states.length !== 1 || states[0] !== '통과') missing.push('현재 후보의 수용 검증 통과 기록 누락');
+  if (!verification.some(line => /^\s*-\s+재현:\s+\S/.test(line) && !line.includes('실행한 명령 또는 현재 후보의 CI 결과 위치'))) {
+    missing.push('재현 명령 또는 검증 결과 위치 누락');
   }
   return { head, readyForHuman: missing.length === 0, missing };
 }

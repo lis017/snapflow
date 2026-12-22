@@ -7,6 +7,7 @@ import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
 import javax.tools.ToolProvider;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,10 +24,12 @@ class TransactionPolicy {
             "StringRedisTemplate", "org.springframework.data.redis.core.StringRedisTemplate");
     private static final Set<String> SEND = Set.of("send", "convertAndSend", "sendDefault", "sendAndReceive");
     private static final Set<String> HTTP = Set.of("exchange", "body", "toEntity", "toBodilessEntity",
-            "getForObject", "getForEntity", "postForEntity", "postForObject", "postForLocation", "execute", "delete", "put");
+            "getForObject", "getForEntity", "postForEntity", "postForObject", "postForLocation", "patchForObject",
+            "execute", "delete", "put");
     private static final Set<String> CACHE = Set.of("get", "set", "setIfAbsent", "setIfPresent",
             "delete", "expire", "increment", "decrement", "multiGet", "multiSet");
     private static final Set<String> POSSIBLE = Set.of("send", "convertAndSend", "postForEntity", "putForEntity");
+    private record Declared(String type, VariableTree source) {}
 
     public static void main(String[] args) throws Exception {
         var compiler = ToolProvider.getSystemJavaCompiler();
@@ -39,7 +42,7 @@ class TransactionPolicy {
             for (var unit : units) {
                 var imports = unit.getImports().stream().map(item -> item.getQualifiedIdentifier().toString()).toList();
                 new TreeScanner<Void, AnnotationTree>() {
-                    private Map<String, String> fields = Map.of();
+                    private Map<String, Declared> fields = Map.of();
 
                     @Override
                     public Void visitClass(ClassTree tree, AnnotationTree unused) {
@@ -47,7 +50,7 @@ class TransactionPolicy {
                         fields = new HashMap<>();
                         for (var member : tree.getMembers()) {
                             if (member instanceof VariableTree field) {
-                                fields.put(field.getName().toString(), type(field, imports));
+                                fields.put(field.getName().toString(), new Declared(type(field, imports), field));
                             }
                         }
                         super.visitClass(tree, annotation(tree.getModifiers(), imports));
@@ -60,33 +63,88 @@ class TransactionPolicy {
                         var methodAnnotation = annotation(method.getModifiers(), imports);
                         var effective = methodAnnotation == null ? classAnnotation : methodAnnotation;
                         if (effective == null || method.getBody() == null) return null;
-                        var receivers = new HashMap<>(fields);
-                        for (var param : method.getParameters()) receivers.put(param.getName().toString(), type(param, imports));
-                        var shadowed = new java.util.HashSet<String>();
+                        String propagation = propagation(effective);
+                        if (propagation.equals("NOT_SUPPORTED") || propagation.equals("NEVER")) return null;
+                        var scopes = new ArrayDeque<Map<String, Declared>>();
+                        var parameters = new HashMap<String, Declared>();
+                        for (var param : method.getParameters()) {
+                            parameters.put(param.getName().toString(), new Declared(type(param, imports), param));
+                        }
+                        scopes.push(parameters);
                         new DirectCalls() {
-                            @Override public Void visitVariable(VariableTree tree, Void unused) {
-                                shadowed.add(tree.getName().toString());
-                                return super.visitVariable(tree, unused);
+                            private Void scoped(java.util.function.Supplier<Void> visit) {
+                                scopes.push(new HashMap<>());
+                                try {
+                                    return visit.get();
+                                } finally {
+                                    scopes.pop();
+                                }
                             }
-                        }.scan(method.getBody(), null);
-                        new DirectCalls() {
+
+                            @Override public Void visitBlock(BlockTree tree, Void unused) {
+                                return scoped(() -> super.visitBlock(tree, unused));
+                            }
+                            @Override public Void visitForLoop(ForLoopTree tree, Void unused) {
+                                return scoped(() -> super.visitForLoop(tree, unused));
+                            }
+                            @Override public Void visitEnhancedForLoop(EnhancedForLoopTree tree, Void unused) {
+                                scan(tree.getExpression(), unused);
+                                return scoped(() -> {
+                                    scan(tree.getVariable(), unused);
+                                    return scan(tree.getStatement(), unused);
+                                });
+                            }
+                            @Override public Void visitTry(TryTree tree, Void unused) {
+                                scoped(() -> {
+                                    scan(tree.getResources(), unused);
+                                    return scan(tree.getBlock(), unused);
+                                });
+                                scan(tree.getCatches(), unused);
+                                return scan(tree.getFinallyBlock(), unused);
+                            }
+                            @Override public Void visitCatch(CatchTree tree, Void unused) {
+                                return scoped(() -> super.visitCatch(tree, unused));
+                            }
+                            @Override public Void visitSwitch(SwitchTree tree, Void unused) {
+                                return scoped(() -> super.visitSwitch(tree, unused));
+                            }
+                            @Override public Void visitVariable(VariableTree tree, Void unused) {
+                                super.visitVariable(tree, unused);
+                                scopes.peek().put(tree.getName().toString(), new Declared(type(tree, imports), tree));
+                                return null;
+                            }
+
+                            private Declared lookup(String root, boolean thisQualified) {
+                                if (!thisQualified) {
+                                    for (var scope : scopes) {
+                                        if (scope.containsKey(root)) return scope.get(root);
+                                    }
+                                }
+                                return fields.get(root);
+                            }
+
                             @Override
                             public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
                                 if (call.getMethodSelect() instanceof MemberSelectTree select) {
                                     String root = receiver(select.getExpression());
-                                    String declared = select.getExpression().toString().startsWith("this.")
-                                            ? fields.getOrDefault(root, "")
-                                            : (shadowed.contains(root) ? "" : receivers.getOrDefault(root, ""));
+                                    var declaration = lookup(root, select.getExpression().toString().startsWith("this."));
+                                    String declared = declaration == null ? "" : declaration.type();
                                     String methodName = select.getIdentifier().toString();
                                     int level = severity(declared, methodName, select.getExpression());
                                     if (level >= 0) {
+                                        if (propagation.equals("SUPPORTS")) level = 2;
                                         long from = unit.getLineMap().getLineNumber(positions.getStartPosition(unit, call));
                                         long to = unit.getLineMap().getLineNumber(positions.getEndPosition(unit, call) - 1);
                                         long annotationFrom = unit.getLineMap().getLineNumber(positions.getStartPosition(unit, effective));
                                         long annotationTo = unit.getLineMap().getLineNumber(positions.getEndPosition(unit, effective) - 1);
+                                        long declarationFrom = declaration == null ? 0 : unit.getLineMap()
+                                                .getLineNumber(positions.getStartPosition(unit, declaration.source()));
+                                        long declarationTo = declaration == null ? 0 : unit.getLineMap()
+                                                .getLineNumber(positions.getEndPosition(unit, declaration.source()) - 1);
                                         String file = java.nio.file.Path.of(unit.getSourceFile().toUri()).getFileName().toString();
-                                        System.out.printf("%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s%n", file, level, from, to,
-                                                annotationFrom, annotationTo, declared.isEmpty() ? "unresolved" : declared, methodName);
+                                        System.out.printf("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s%n", file, level, from, to,
+                                                annotationFrom, annotationTo, declarationFrom, declarationTo,
+                                                declared.isEmpty() ? "unresolved" : declared, methodName);
                                     }
                                 }
                                 return super.visitMethodInvocation(call, unused);
@@ -119,7 +177,18 @@ class TransactionPolicy {
         return imports.contains(type) || imports.contains(type.substring(0, type.lastIndexOf('.') + 1) + "*");
     }
 
+    private static String propagation(AnnotationTree annotation) {
+        for (var argument : annotation.getArguments()) {
+            if (argument instanceof AssignmentTree assignment && assignment.getVariable().toString().equals("propagation")) {
+                String value = assignment.getExpression().toString();
+                return value.substring(value.lastIndexOf('.') + 1);
+            }
+        }
+        return "REQUIRED";
+    }
+
     private static String type(VariableTree field, List<String> imports) {
+        if (field.getType() == null) return "";
         String declared = field.getType() instanceof ParameterizedTypeTree generic ? generic.getType().toString() : field.getType().toString();
         for (var entry : TYPES.entrySet()) {
             if (declared.equals(entry.getValue()) || (declared.equals(entry.getKey()) && imported(imports, entry.getValue()))) {

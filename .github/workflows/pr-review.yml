@@ -32,6 +32,9 @@ jobs:
         run: |
           merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
           node scripts/team-review.mjs team "$merge_base" "$HEAD_SHA"
+          if ! git diff --quiet "$merge_base" "$HEAD_SHA" -- scripts/TransactionPolicy.java scripts/team-review.mjs scripts/benchmarks/team-review-replay.mjs .github/workflows/pr-review.yml; then
+            node scripts/benchmarks/team-review-replay.mjs guarded
+          fi
       - name: Review the PR evidence packet
         if: always() && steps.team.outcome != 'skipped' && steps.team.outcome != 'cancelled'
         env:

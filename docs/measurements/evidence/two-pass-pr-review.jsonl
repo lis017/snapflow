@@ -6,6 +6,13 @@
 {"mode":"baseline","case":"comment-and-string","expectedBlock":false,"actualBlock":false,"levels":[]}
 {"mode":"baseline","case":"after-commit","expectedBlock":false,"actualBlock":false,"levels":[]}
 {"mode":"baseline","case":"separate-boundary","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"suspended","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"never","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"supports","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"local-shadow","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"local-http","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"local-cache","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"patch","expectedBlock":true,"actualBlock":false,"levels":[]}
 {"mode":"guarded","case":"http","expectedBlock":true,"actualBlock":true,"levels":[1]}
 {"mode":"guarded","case":"broker","expectedBlock":true,"actualBlock":true,"levels":[0]}
 {"mode":"guarded","case":"cache","expectedBlock":true,"actualBlock":true,"levels":[1]}
@@ -14,4 +21,11 @@
 {"mode":"guarded","case":"comment-and-string","expectedBlock":false,"actualBlock":false,"levels":[]}
 {"mode":"guarded","case":"after-commit","expectedBlock":false,"actualBlock":false,"levels":[]}
 {"mode":"guarded","case":"separate-boundary","expectedBlock":false,"actualBlock":false,"levels":[]}
-{"mode":"guarded","annotationChangeBlocked":true,"unrelatedPreexistingIgnored":true,"packetCases":4}
+{"mode":"guarded","case":"suspended","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"never","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"supports","expectedBlock":false,"actualBlock":false,"levels":[2]}
+{"mode":"guarded","case":"local-shadow","expectedBlock":true,"actualBlock":true,"levels":[0]}
+{"mode":"guarded","case":"local-http","expectedBlock":true,"actualBlock":true,"levels":[1]}
+{"mode":"guarded","case":"local-cache","expectedBlock":true,"actualBlock":true,"levels":[1]}
+{"mode":"guarded","case":"patch","expectedBlock":true,"actualBlock":true,"levels":[1]}
+{"mode":"guarded","annotationChangeBlocked":true,"unrelatedPreexistingIgnored":true,"declarationChangeBlocked":true,"packetCases":8}

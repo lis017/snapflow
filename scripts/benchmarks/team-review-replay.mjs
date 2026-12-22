@@ -19,10 +19,12 @@ const commit = () => {
 const sourceWith = (body, annotation = '@Transactional') => `
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.data.redis.core.RedisTemplate;
 class Sample {
     RestClient client;
+    RestTemplate rest;
     KafkaTemplate<String, String> broker;
     RedisTemplate<String, String> cache;
     Mailer mailer;
@@ -38,6 +40,13 @@ const cases = [
   ['comment-and-string', 'String text = "broker.send()"; /* client.get().retrieve().body(String.class) */', null],
   ['after-commit', 'org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() { public void afterCommit() { broker.send("topic", "event"); } });', null],
   ['separate-boundary', 'broker.send("topic", "event");', null, ''],
+  ['suspended', 'broker.send("topic", "event");', null, '@Transactional(propagation = Propagation.NOT_SUPPORTED)'],
+  ['never', 'broker.send("topic", "event");', null, '@Transactional(propagation = Propagation.NEVER)'],
+  ['supports', 'broker.send("topic", "event");', 2, '@Transactional(propagation = Propagation.SUPPORTS)'],
+  ['local-shadow', 'broker.send("topic", "event"); if (debug) { String broker = "local"; }', 0],
+  ['local-http', 'RestClient local = createClient(); local.get().retrieve().body(String.class);', 1],
+  ['local-cache', 'RedisTemplate local = createCache(); local.opsForValue().set("id", "v");', 1],
+  ['patch', 'rest.patchForObject("/remote", "value", String.class);', 1],
 ];
 
 try {
@@ -75,17 +84,27 @@ try {
     put(sourceWith('broker.send("topic", "event");') + '\n// unrelated change');
     const unrelated = commit();
     assert.equal(teamReview(repo, afterAnnotation, unrelated).blocked, false);
+    put(sourceWith('broker.send("topic", "event");').replace('KafkaTemplate<String, String> broker;', 'Buffer broker;'));
+    const beforeDeclaration = commit();
+    put(sourceWith('broker.send("topic", "event");'));
+    const afterDeclaration = commit();
+    assert.equal(teamReview(repo, beforeDeclaration, afterDeclaration).findings[0].severity, 0);
 
     const body = '## 2. 핵심 판단과 근거\n- 큐를 고른 이유는 DB 커밋 후 실행하기 위해서다.\n'
-      + '## 4. 변경 사항과 전후 비교\n- 실패 사례 3건을 재현했다.\n'
-      + '## 5. 검증과 사용자 재확인\n- 통합 테스트 통과. 사용자 확인 대기.';
+      + '## 4. 변경 사항과 전후 비교\n| 확인 항목 | Before | After |\n| --- | --- | --- |\n| 부작용 검출 | 0/3 | 3/3 |\n'
+      + '## 5. 검증과 사용자 재확인\n- 수용 검증: 통과\n- 재현: node scripts/benchmarks/team-review-replay.mjs guarded\n- 사용자 확인 대기.';
     const clean = { head: unrelated, blocked: false };
     assert.equal(reviewPacket({ head: unrelated, body }, clean).readyForHuman, true);
     assert.equal(reviewPacket({ head: unrelated, body: '' }, clean).readyForHuman, false);
     assert.equal(reviewPacket({ head: afterAnnotation, body }, clean).readyForHuman, false);
     assert.equal(reviewPacket({ head: unrelated, body }, { ...clean, blocked: true }).readyForHuman, false);
+    assert.equal(reviewPacket({ head: unrelated, body: body.replace('수용 검증: 통과', '수용 검증: 실패') }, clean).readyForHuman, false);
+    assert.equal(reviewPacket({ head: unrelated, body: body.replace('수용 검증: 통과', '수용 검증: 대기') }, clean).readyForHuman, false);
+    assert.equal(reviewPacket({ head: unrelated, body: body.replace('node scripts/benchmarks/team-review-replay.mjs guarded',
+      '실행한 명령 또는 현재 후보의 CI 결과 위치') }, clean).readyForHuman, false);
+    assert.equal(reviewPacket({ head: unrelated, body: body.replace('- 수용 검증: 통과', '- 통합 테스트 실패') }, clean).readyForHuman, false);
     console.log(JSON.stringify({ mode, annotationChangeBlocked: true, unrelatedPreexistingIgnored: true,
-      packetCases: 4 }));
+      declarationChangeBlocked: true, packetCases: 8 }));
   }
 } finally {
   rmSync(repo, { recursive: true, force: true });
