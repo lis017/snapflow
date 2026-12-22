@@ -30,7 +30,7 @@ class AccountConfig {
                                 && request.getRequestURI().equals("/actuator/prometheus")).permitAll()
                         .requestMatchers("/api/auth/register").access(
                                 (authentication, context) -> new AuthorizationDecision(registrationEnabled))
-                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/error")
+                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/api/auth/kakao/start", "/error")
                         .permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()
