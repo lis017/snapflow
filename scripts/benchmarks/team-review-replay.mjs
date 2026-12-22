@@ -47,6 +47,8 @@ const cases = [
   ['local-http', 'RestClient local = createClient(); local.get().retrieve().body(String.class);', 1],
   ['local-cache', 'RedisTemplate local = createCache(); local.opsForValue().set("id", "v");', 1],
   ['patch', 'rest.patchForObject("/remote", "value", String.class);', 1],
+  ['http-head', 'rest.headForHeaders("/remote");', 1],
+  ['cache-lookup', 'cache.hasKey("id");', 1],
 ];
 
 try {
@@ -90,6 +92,20 @@ try {
     const afterDeclaration = commit();
     assert.equal(teamReview(repo, beforeDeclaration, afterDeclaration).findings[0].severity, 0);
 
+    const classTransaction = sourceWith('broker.send("topic", "event");', '')
+      .replace('class Sample {', '@Transactional\nclass Sample {');
+    put(classTransaction.replace('     void save()', '    @Transactional(propagation = Propagation.NOT_SUPPORTED)\n     void save()'));
+    const suspended = commit();
+    put(classTransaction);
+    const active = commit();
+    assert.match(git('diff', '--unified=0', suspended, active, '--', source), /\+\d+,0/);
+    assert.equal(teamReview(repo, suspended, active).findings[0].severity, 0);
+    put(classTransaction + '\n// unrelated');
+    const withComment = commit();
+    put(classTransaction);
+    const commentRemoved = commit();
+    assert.equal(teamReview(repo, withComment, commentRemoved).blocked, false);
+
     const body = '## 2. 핵심 판단과 근거\n- 큐를 고른 이유는 DB 커밋 후 실행하기 위해서다.\n'
       + '## 4. 변경 사항과 전후 비교\n| 확인 항목 | Before | After |\n| --- | --- | --- |\n| 부작용 검출 | 0/3 | 3/3 |\n'
       + '## 5. 검증과 사용자 재확인\n- 수용 검증: 통과\n- 재현: node scripts/benchmarks/team-review-replay.mjs guarded\n- 사용자 확인 대기.';
@@ -104,7 +120,7 @@ try {
       '실행한 명령 또는 현재 후보의 CI 결과 위치') }, clean).readyForHuman, false);
     assert.equal(reviewPacket({ head: unrelated, body: body.replace('- 수용 검증: 통과', '- 통합 테스트 실패') }, clean).readyForHuman, false);
     console.log(JSON.stringify({ mode, annotationChangeBlocked: true, unrelatedPreexistingIgnored: true,
-      declarationChangeBlocked: true, packetCases: 8 }));
+      declarationChangeBlocked: true, removalRegressionCases: 2, packetCases: 8 }));
   }
 } finally {
   rmSync(repo, { recursive: true, force: true });

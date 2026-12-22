@@ -24,10 +24,12 @@ class TransactionPolicy {
             "StringRedisTemplate", "org.springframework.data.redis.core.StringRedisTemplate");
     private static final Set<String> SEND = Set.of("send", "convertAndSend", "sendDefault", "sendAndReceive");
     private static final Set<String> HTTP = Set.of("exchange", "body", "toEntity", "toBodilessEntity",
-            "getForObject", "getForEntity", "postForEntity", "postForObject", "postForLocation", "patchForObject",
+            "getForObject", "getForEntity", "headForHeaders", "optionsForAllow", "postForEntity",
+            "postForObject", "postForLocation", "patchForObject",
             "execute", "delete", "put");
     private static final Set<String> CACHE = Set.of("get", "set", "setIfAbsent", "setIfPresent",
-            "delete", "expire", "increment", "decrement", "multiGet", "multiSet");
+            "delete", "expire", "increment", "decrement", "multiGet", "multiSet", "hasKey", "getExpire",
+            "type", "unlink", "persist", "put", "putAll");
     private static final Set<String> POSSIBLE = Set.of("send", "convertAndSend", "postForEntity", "putForEntity");
     private record Declared(String type, VariableTree source) {}
 
@@ -43,10 +45,13 @@ class TransactionPolicy {
                 var imports = unit.getImports().stream().map(item -> item.getQualifiedIdentifier().toString()).toList();
                 new TreeScanner<Void, AnnotationTree>() {
                     private Map<String, Declared> fields = Map.of();
+                    private String owner = "";
 
                     @Override
                     public Void visitClass(ClassTree tree, AnnotationTree unused) {
                         var previous = fields;
+                        var previousOwner = owner;
+                        owner = owner + "." + tree.getSimpleName();
                         fields = new HashMap<>();
                         for (var member : tree.getMembers()) {
                             if (member instanceof VariableTree field) {
@@ -55,6 +60,7 @@ class TransactionPolicy {
                         }
                         super.visitClass(tree, annotation(tree.getModifiers(), imports));
                         fields = previous;
+                        owner = previousOwner;
                         return null;
                     }
 
@@ -65,6 +71,8 @@ class TransactionPolicy {
                         if (effective == null || method.getBody() == null) return null;
                         String propagation = propagation(effective);
                         if (propagation.equals("NOT_SUPPORTED") || propagation.equals("NEVER")) return null;
+                        String context = owner + "#" + method.getName() + method.getParameters().stream()
+                                .map(param -> param.getType().toString().replaceAll("\\s+", "")).toList();
                         var scopes = new ArrayDeque<Map<String, Declared>>();
                         var parameters = new HashMap<String, Declared>();
                         for (var param : method.getParameters()) {
@@ -142,9 +150,9 @@ class TransactionPolicy {
                                         long declarationTo = declaration == null ? 0 : unit.getLineMap()
                                                 .getLineNumber(positions.getEndPosition(unit, declaration.source()) - 1);
                                         String file = java.nio.file.Path.of(unit.getSourceFile().toUri()).getFileName().toString();
-                                        System.out.printf("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s%n", file, level, from, to,
+                                        System.out.printf("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s%n", file, level, from, to,
                                                 annotationFrom, annotationTo, declarationFrom, declarationTo,
-                                                declared.isEmpty() ? "unresolved" : declared, methodName);
+                                                declared.isEmpty() ? "unresolved" : declared, methodName, context, root);
                                     }
                                 }
                                 return super.visitMethodInvocation(call, unused);

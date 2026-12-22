@@ -12,8 +12,7 @@ const shaPattern = /^[0-9a-f]{40}$/;
 function changedRanges(cwd, base, head, path) {
   return [...git(cwd, 'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', path)
     .matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
-    .map(([, line, count]) => [Number(line), Number(count ?? 1)])
-    .filter(([, count]) => count > 0);
+    .map(([, line, count]) => [Number(line), Number(count ?? 1)]);
 }
 
 export function teamReview(cwd, baseRef, headRef) {
@@ -25,20 +24,40 @@ export function teamReview(cwd, baseRef, headRef) {
   if (files.length) {
     const scratch = mkdtempSync(join(tmpdir(), 'snapflow-team-policy-'));
     try {
-      const sources = files.map((path, index) => {
-        const destination = join(scratch, index + '.java');
-        writeFileSync(destination, git(cwd, 'show', head + ':' + path));
+      const ranges = files.map(path => changedRanges(cwd, base, head, path));
+      const writeCandidate = (index, kind, commit) => {
+        const destination = join(scratch, kind + index + '.java');
+        writeFileSync(destination, git(cwd, 'show', commit + ':' + files[index]));
         return destination;
-      });
+      };
+      const sources = files.flatMap((_, index) => [
+        writeCandidate(index, 'candidate-', head),
+        ...(ranges[index].some(([, count]) => count === 0) ? [writeCandidate(index, 'base-', base)] : []),
+      ]);
       const java = process.env.JAVA_HOME
         ? join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
       const output = execFileSync(java, [scanner, ...sources], { encoding: 'utf8', windowsHide: true });
-      const ranges = files.map(path => changedRanges(cwd, base, head, path));
+      const existing = new Map();
+      const candidateRows = [];
       for (const line of output.trim().split(/\r?\n/).filter(Boolean)) {
-        const [file, p, start, end, annotationStart, annotationEnd, declarationStart, declarationEnd, receiver, operation] = line.split('\t');
-        const index = Number(file.replace(/\.java$/, ''));
-        const intersects = (from, to) => ranges[index].some(([line, count]) => line <= Number(to) && line + count - 1 >= Number(from));
-        if (intersects(start, end) || intersects(annotationStart, annotationEnd) || intersects(declarationStart, declarationEnd)) {
+        const [file, p, start, end, annotationStart, annotationEnd, declarationStart, declarationEnd,
+          receiver, operation, context, root] = line.split('\t');
+        const [, kind, number] = /^(base|candidate)-(\d+)\.java$/.exec(file);
+        const index = Number(number);
+        const key = [index, context, root, p, receiver, operation].join('\0');
+        if (kind === 'base') existing.set(key, (existing.get(key) ?? 0) + 1);
+        else candidateRows.push({ index, key, p, start, end, annotationStart, annotationEnd, declarationStart,
+          declarationEnd, receiver, operation });
+      }
+      for (const row of candidateRows) {
+        const { index, key, p, start, end, annotationStart, annotationEnd, declarationStart, declarationEnd, receiver, operation } = row;
+        const oldCount = existing.get(key) ?? 0;
+        if (oldCount > 0) existing.set(key, oldCount - 1);
+        const intersects = (from, to) => ranges[index].some(([line, count]) =>
+          count > 0 && line <= Number(to) && line + count - 1 >= Number(from));
+        const introducedByDeletion = oldCount === 0 && ranges[index].some(([, count]) => count === 0);
+        if (introducedByDeletion || intersects(start, end) || intersects(annotationStart, annotationEnd)
+          || intersects(declarationStart, declarationEnd)) {
           findings.push({ severity: Number(p), path: files[index], line: Number(start), receiver, operation });
         }
       }
