@@ -1,0 +1,6 @@
+{"mode":"baseline","trial":1,"staleBranchPassedIsolatedCheck":true,"staleMerged":true,"failedAfterMerge":true,"failedPrerequisiteBlocked":false,"rollbackChecked":false,"finalPassed":true,"mainUnchanged":true}
+{"mode":"baseline","trial":2,"staleBranchPassedIsolatedCheck":true,"staleMerged":true,"failedAfterMerge":true,"failedPrerequisiteBlocked":false,"rollbackChecked":false,"finalPassed":true,"mainUnchanged":true}
+{"mode":"baseline","trial":3,"staleBranchPassedIsolatedCheck":true,"staleMerged":true,"failedAfterMerge":true,"failedPrerequisiteBlocked":false,"rollbackChecked":false,"finalPassed":true,"mainUnchanged":true}
+{"mode":"guarded","trial":1,"staleBranchPassedIsolatedCheck":true,"staleMerged":false,"failedAfterMerge":false,"failedPrerequisiteBlocked":true,"rollbackChecked":true,"finalPassed":true,"mainUnchanged":true}
+{"mode":"guarded","trial":2,"staleBranchPassedIsolatedCheck":true,"staleMerged":false,"failedAfterMerge":false,"failedPrerequisiteBlocked":true,"rollbackChecked":true,"finalPassed":true,"mainUnchanged":true}
+{"mode":"guarded","trial":3,"staleBranchPassedIsolatedCheck":true,"staleMerged":false,"failedAfterMerge":false,"failedPrerequisiteBlocked":true,"rollbackChecked":true,"finalPassed":true,"mainUnchanged":true}
