@@ -11,11 +11,16 @@ final class DraftDates {
     private DraftDates() {}
 
     static String accept(String proposed, String evidence, LocalDate reference) {
-        if (proposed == null || evidence == null) return null;
+        if (proposed == null) return null;
+        return proposed.equals(canonical(evidence, reference)) ? proposed : null;
+    }
+
+    static String canonical(String evidence, LocalDate reference) {
+        if (evidence == null) return null;
         try {
             LocalDate supported = supportedDate(evidence.strip(), reference);
             if (supported == null || supported.getYear() < 1000 || supported.getYear() > 9999) return null;
-            return supported.toString().equals(proposed) ? proposed : null;
+            return supported.toString();
         } catch (DateTimeException exception) {
             return null;
         }
