@@ -32,11 +32,12 @@ final class RememberedDevices extends AbstractRememberMeServices {
 
     @Override
     public void loginSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
-        if (!rememberMeRequested(request, getParameter())) {
-            if (extractRememberMeCookie(request) != null) logout(request, response, authentication);
-            return;
-        }
-        super.loginSuccess(request, response, authentication);
+        completeLogin(request, response, authentication, rememberMeRequested(request, getParameter()));
+    }
+
+    void completeLogin(HttpServletRequest request, HttpServletResponse response, Authentication authentication, boolean remember) {
+        if (remember) onLoginSuccess(request, response, authentication);
+        else if (extractRememberMeCookie(request) != null) logout(request, response, authentication);
     }
 
     @Override
