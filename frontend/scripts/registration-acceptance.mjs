@@ -11,9 +11,17 @@ export async function verifyRegistration(page, month) {
   let replay;
   let conflict;
 
+  console.log('REGISTRATION_CHECK_START create');
+  assert.equal(page.viewportSize()?.width, 390, '등록은 390px 모바일 화면에서 검증해야 함');
   await page.getByRole('button', { name: '내 체험단', exact: true }).click();
   await page.getByRole('button', { name: '체험단 등록', exact: true }).click();
-  await page.getByLabel('체험단 이름', { exact: true }).fill(name);
+  const nameInput = page.getByLabel('체험단 이름', { exact: true });
+  if (process.env.REGISTRATION_TICKET === 'name-autocomplete-off') {
+    const off = await nameInput.getAttribute('autocomplete') === 'off';
+    console.log('REGISTRATION_TICKET_CHECK ' + (off ? 'passed' : 'failed'));
+    assert.equal(off, true, '체험단 이름의 자동완성 속성은 off여야 함');
+  }
+  await nameInput.fill(name);
   await page.getByLabel('방문일', { exact: true }).fill(date);
 
   await page.route(routePattern, async (route) => {
@@ -40,8 +48,9 @@ export async function verifyRegistration(page, month) {
   } finally {
     await page.unroute(routePattern);
   }
-  console.log('PASS 등록: 입력한 체험단이 브라우저 목록에 표시됨');
+  console.log('PASS 등록: 390px 모바일 화면에서 입력한 체험단이 목록에 표시됨');
 
+  console.log('REGISTRATION_CHECK_START concurrent-replay');
   assert.ok(replay);
   assert.equal(replay.statuses.every((status) => status === 200 || status === 201), true);
   assert.ok(replay.ids[0] != null);
@@ -51,11 +60,13 @@ export async function verifyRegistration(page, month) {
     `등록 재전송: 같은 요청 2회 뒤 저장본 1개가 필요하지만 ${matches.length}개 (서버 ID ${replay.ids.join(', ')})`);
   assert.equal(replay.ids[0], replay.ids[1]);
   assert.equal(submitCount, 1);
-  assert.equal(replay.keySentByBrowser, true);
-  console.log('PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 전송, 저장 1건 및 동일 ID');
+  assert.equal(replay.keySentByBrowser, true, '병렬 재전송은 브라우저가 보낸 Idempotency-Key로 확인해야 함');
+  console.log('PASS 중복 방지: 더블클릭 1회 제출, 동일 요청 2회 병렬 전송, 저장 1건 및 동일 ID');
+  console.log('REGISTRATION_CHECK_START key-conflict');
   assert.equal(conflict, 409);
   console.log('PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409');
 
+  console.log('REGISTRATION_CHECK_START edit');
   await page.getByRole('button', { name: name + ' 수정', exact: true }).click();
   await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
   await page.getByLabel('방문일', { exact: true }).fill(updatedDate);
@@ -63,10 +74,12 @@ export async function verifyRegistration(page, month) {
   const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) });
   await card.getByText('선정', { exact: true }).waitFor();
   const updated = (await (await page.request.get(endpoint)).json()).find((item) => item.id === replay.ids[0]);
+  assert.equal(updated?.status, 'SELECTED', '수정한 상태를 서버에 저장해야 함');
   assert.equal(updated?.visitDate, updatedDate, '수정한 방문일을 서버에 저장해야 함');
   await card.getByText(updatedDate, { exact: true }).waitFor();
-  console.log('PASS 수정: 상태 선정 및 방문일 변경이 목록에 표시됨');
+  console.log('PASS 수정: 조회 API의 저장된 상태 SELECTED와 방문일이 편집값·목록 화면과 모두 일치');
 
+  console.log('REGISTRATION_CHECK_START schedule');
   await page.getByRole('button', { name: '월간 일정', exact: true }).click();
   const event = page.getByRole('listitem').filter({ hasText: name });
   await event.waitFor();

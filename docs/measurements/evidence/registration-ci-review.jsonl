@@ -1,0 +1,9 @@
+{"mode":"control","candidate":"clean","exitCode":0,"commonPassed":true,"browserRan":false,"elapsedMs":49298}
+{"mode":"control","candidate":"registration-key","exitCode":0,"commonPassed":true,"browserRan":false,"elapsedMs":46524}
+{"mode":"control","candidate":"saved-status","exitCode":0,"commonPassed":true,"browserRan":false,"elapsedMs":46799}
+{"mode":"control","candidate":"schedule-date","exitCode":0,"commonPassed":true,"browserRan":false,"elapsedMs":51494}
+{"mode":"guarded","candidate":"clean","exitCode":0,"decision":"ready","checks":["create=passed","concurrent-replay=passed","key-conflict=passed","edit=passed","schedule=passed"],"measurementScope":"full-build-and-review","elapsedMs":69676,"reviewMs":21431,"summaryWritten":true}
+{"mode":"guarded","candidate":"registration-key","exitCode":1,"decision":"repair","checks":["create=passed","concurrent-replay=failed","key-conflict=not_run","edit=not_run","schedule=not_run"],"measurementScope":"frontend-rebuild-and-review-reusing-unchanged-backend","elapsedMs":27695,"reviewMs":24253,"summaryWritten":true}
+{"mode":"guarded","candidate":"saved-status","exitCode":1,"decision":"repair","checks":["create=passed","concurrent-replay=passed","key-conflict=passed","edit=failed","schedule=not_run"],"measurementScope":"frontend-rebuild-and-review-reusing-unchanged-backend","elapsedMs":32637,"reviewMs":28892,"summaryWritten":true}
+{"mode":"guarded","candidate":"schedule-date","exitCode":1,"decision":"repair","checks":["create=passed","concurrent-replay=passed","key-conflict=passed","edit=passed","schedule=failed"],"measurementScope":"frontend-rebuild-and-review-reusing-unchanged-backend","elapsedMs":32160,"reviewMs":28657,"summaryWritten":true}
+{"mode":"guarded","candidate":"setup-missing","exitCode":1,"decision":"reverify","checks":["create=not_run","concurrent-replay=not_run","key-conflict=not_run","edit=not_run","schedule=not_run"],"reviewMs":255,"summaryWritten":true}

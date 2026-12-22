@@ -21,12 +21,14 @@ const scenarios = [
   ['opensearch-entrypoint', ['scripts/benchmarks/opensearch-rollover.mjs'], ['opensearch']],
   ['elastic-change', [elastic], ['elastic']],
   ['two-independent-changes', [elastic, incident], ['incident', 'elastic']],
-  ['shared-backend', ['backend/pom.xml', elastic], order],
-  ['changed-workflow', ['.github/workflows/verify.yml'], order],
-  ['unknown-path', ['scripts/ops-incidents/other.mjs'], order],
-  ['unclassified-doc-artifact', ['docs/measurements/test.mjs'], order],
-  ['empty-diff', [], order],
-  ['unreadable-path', ['scripts/ops-incident/' + String.fromCharCode(65533)], order],
+  ['all-independent-labs', [incident, trace, open, elastic], order],
+  ['frontend-change', ['frontend/src/Dashboard.tsx'], order, true],
+  ['shared-backend', ['backend/pom.xml', elastic], order, true],
+  ['changed-workflow', ['.github/workflows/verify.yml'], order, true],
+  ['unknown-path', ['scripts/ops-incidents/other.mjs'], order, true],
+  ['unclassified-doc-artifact', ['docs/measurements/test.mjs'], order, true],
+  ['empty-diff', [], order, true],
+  ['unreadable-path', ['scripts/ops-incident/' + String.fromCharCode(65533)], order, true],
 ];
 
 test('only registered paths are narrowed, all required labs are selected', () => {
@@ -34,13 +36,13 @@ test('only registered paths are narrowed, all required labs are selected', () =>
   let selectedBefore = 0;
   let selectedAfter = 0;
   let omittedRequired = 0;
-  for (const [name, paths, expected] of scenarios) {
+  for (const [name, paths, expected, reviewExpected = false] of scenarios) {
     const { suites: result, registration } = select(paths);
     selectedBefore += order.length;
     selectedAfter += result.length;
     omittedRequired += expected.filter(suite => !result.includes(suite)).length;
     assert.deepEqual(result, expected, name);
-    assert.equal(registration, expected.length === order.length, name);
+    assert.equal(registration, reviewExpected, name);
   }
   console.log(JSON.stringify({ case: 'path-matrix', cases: scenarios.length, selectedBefore,
     selectedAfter, omittedRequired }));

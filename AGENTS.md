@@ -2,6 +2,8 @@
 
 - 등록 사용자 흐름을 변경할 때 먼저 수용 기준을 확인하고 `node scripts/verify-registration.mjs fast`로 반복검증한다. 실패 시 보고서의 실패 조건부터 확인하고 수정한다. 최종 검증은 `node scripts/verify-registration.mjs final`로 전체 빌드·회귀 테스트와 해당 브라우저 수용 검증을 실행한다.
 
+- 등록 흐름의 PR 검수는 `node scripts/verify.mjs --registration-review`로 공통 검증과 모바일 수용 결과를 같은 후보에서 확인한다. 검토자는 첫 실패와 기준별 결과를 본다. [검수 절차와 재현](docs/measurements/registration-ci-review.md)
+
 - 통계 월 경계, 알림 재시도, 추출 날짜 작업을 시작할 때 `node scripts/task-context.mjs --list`에서 맞는 작업을 확인한다. 해당 작업의 컨텍스트를 생성한 뒤 인덱스에서 부족한 파일만 추가로 연다.
 
 - [MVP 설계](MVP-설계.md)를 기준으로 작업한다. 작업마다 변경 범위와 검증 가능한 수용 기준을 먼저 적고, 범위 안에서 구현·검증·실패 수정을 반복한다.
