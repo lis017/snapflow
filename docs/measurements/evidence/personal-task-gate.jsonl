@@ -1,0 +1,35 @@
+{"mode":"baseline","case":"quick","level":"quick","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"baseline","case":"feature","level":"feature","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"baseline","case":"deep","level":"deep","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"baseline","case":"defect","level":"feature","expected":"repair-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"external","level":"external","expected":"approval-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"scope","level":"quick","expected":"blocked","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"stale","level":"quick","expected":"verification-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"review-missing","level":"feature","expected":"review-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"review-author","level":"feature","expected":"review-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"policy-drift","level":"quick","expected":"blocked","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"missing-baseline","level":"deep","expected":"blocked","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"unmapped-request","level":"feature","expected":"blocked","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"review-rejected","level":"feature","expected":"repair-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"retry-exhausted","level":"feature","expected":"blocked","actual":"ready","incorrectReady":true}
+{"mode":"baseline","case":"measurement-missing","level":"deep","expected":"review-needed","actual":"ready","incorrectReady":true}
+{"mode":"baseline","caseCount":15,"wallMs":6562}
+{"mode":"guarded","case":"quick","level":"quick","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"guarded","case":"feature","level":"feature","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"guarded","case":"deep","level":"deep","expected":"ready","actual":"ready","incorrectReady":false}
+{"mode":"guarded","case":"defect","level":"feature","expected":"repair-needed","actual":"repair-needed","incorrectReady":false}
+{"mode":"guarded","case":"external","level":"external","expected":"approval-needed","actual":"approval-needed","incorrectReady":false}
+{"mode":"guarded","case":"scope","level":"quick","expected":"blocked","actual":"blocked","incorrectReady":false}
+{"mode":"guarded","case":"stale","level":"quick","expected":"verification-needed","actual":"verification-needed","incorrectReady":false}
+{"mode":"guarded","case":"review-missing","level":"feature","expected":"review-needed","actual":"review-needed","incorrectReady":false}
+{"mode":"guarded","case":"review-author","level":"feature","expected":"review-needed","actual":"review-needed","incorrectReady":false}
+{"mode":"guarded","case":"policy-drift","level":"quick","expected":"blocked","actual":"blocked","incorrectReady":false}
+{"mode":"guarded","case":"missing-baseline","level":"deep","expected":"blocked","actual":"blocked","incorrectReady":false}
+{"mode":"guarded","case":"unmapped-request","level":"feature","expected":"blocked","actual":"blocked","incorrectReady":false}
+{"mode":"guarded","case":"review-rejected","level":"feature","expected":"repair-needed","actual":"repair-needed","incorrectReady":false}
+{"mode":"guarded","case":"retry-exhausted","level":"feature","expected":"blocked","actual":"blocked","incorrectReady":false}
+{"mode":"guarded","case":"measurement-missing","level":"deep","expected":"review-needed","actual":"review-needed","incorrectReady":false}
+{"mode":"guarded","caseCount":15,"wallMs":42971}
+{"case":"checkpointed-queue","jobs":6,"maxActive":3,"mainPinBlocked":true,"staleReviewBlocked":true,"first":{"elapsedMs":41829,"tasks":[{"id":"depends","status":"queued","reason":"Waiting for a committed candidate","waiting":["waiting"],"workerCalls":0},{"id":"origin","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1},{"id":"repair","status":"ready","reason":"Selected checks and candidate-bound review passed","waiting":[],"workerCalls":3},{"id":"resume","status":"blocked","reason":"Simulated interruption after a worktree write","waiting":[],"workerCalls":1},{"id":"shared","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1},{"id":"waiting","status":"approval-needed","reason":"External or destructive execution needs separate user approval","waiting":[],"workerCalls":0}]},"second":{"elapsedMs":26001,"integration":[{"id":"origin","candidate":"aee40ef3e6bba48a7f125506ec39e0e75f776fd8","status":"passed"},{"id":"repair","candidate":"630b1b597d20cbea2323dcf9830f375a6ea34a4c","status":"passed"},{"id":"resume","candidate":"41d25c121112b3f099e97ac9e1cf64d51dc8d2f2","status":"passed"},{"id":"shared","candidate":"b6c848b9b824a81a9c0536d3e4b80a0a6e232aa3","status":"passed"}],"tasks":[{"id":"depends","status":"queued","reason":"Waiting for a committed candidate","waiting":["waiting"],"workerCalls":0},{"id":"origin","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1},{"id":"repair","status":"ready","reason":"Selected checks and candidate-bound review passed","waiting":[],"workerCalls":3},{"id":"resume","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":2},{"id":"shared","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1},{"id":"waiting","status":"approval-needed","reason":"External or destructive execution needs separate user approval","waiting":[],"workerCalls":0}]},"driver":"synthetic"}
+{"case":"live-codex-queue","elapsedMs":40662,"tasks":[{"id":"short-doc","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1,"tokens":107616},{"id":"validate-slots","status":"blocked","reason":"Token budget spent or previous usage unavailable","waiting":[],"workerCalls":1,"tokens":110100}],"tokenBudget":80000}
+{"case":"live-codex-queue","tokenBudget":300000,"elapsedMs":81866,"tasks":[{"id":"short-doc","status":"ready","reason":"Current candidate cleared applicable verification","waiting":[],"workerCalls":1,"tokens":70318},{"id":"validate-slots","status":"ready","reason":"Selected checks and candidate-bound review passed","waiting":[],"workerCalls":2,"tokens":163451}]}

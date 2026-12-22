@@ -1,0 +1,258 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
+const logger = fileURLToPath(new URL('./codex-session.mjs', import.meta.url));
+const integrationScript = fileURLToPath(new URL('./integrate-worktree.mjs', import.meta.url));
+const executeFile = promisify(execFile);
+const read = path => JSON.parse(readFileSync(path, 'utf8'));
+const inScope = (path, allowed) => path === allowed || path.startsWith(allowed + '/');
+
+function save(path, data) {
+  const temp = path + '.tmp';
+  writeFileSync(temp, JSON.stringify(data, null, 2) + '\n');
+  renameSync(temp, path);
+}
+
+function decision(action, dir) {
+  try {
+    return JSON.parse(execFileSync(process.execPath, [gate, action, dir], { encoding: 'utf8', windowsHide: true }));
+  } catch (error) {
+    if (error.stdout) return JSON.parse(error.stdout);
+    throw error;
+  }
+}
+
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+}
+
+function stopIfOutOfScope(spec) {
+  const cwd = spec.worktree;
+  const changed = [...git(cwd, 'diff', '--name-only', '--no-renames', '-z', 'HEAD', '--').split('\0'),
+    ...git(cwd, 'ls-files', '--others', '--exclude-standard', '-z').split('\0')].filter(Boolean);
+  if (changed.some(path => !spec.scope.some(allowed => inScope(path, allowed)))) {
+    throw new Error('Worker modified files outside the pinned scope; changes kept for review');
+  }
+  return [...new Set(changed)];
+}
+
+function overlaps(a, b) {
+  return a.worktree === b.worktree || a.resources.some(resource => b.resources.includes(resource))
+    || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => inScope(path, other) || inScope(other, path))));
+}
+
+async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt }) {
+  const promptFile = join(taskDir, `prompt-${phase}-${attempt}.txt`);
+  const finalFile = join(taskDir, `final-${phase}-${attempt}.txt`);
+  const instructions = phase === 'review'
+    ? 'Act as the independent reviewer in a read-only checkout. Examine the candidate diff against BASE and the verification receipt. Start from the exact requirements below. Return only JSON with criteria: [{id, passed, reason}] and, for deep work, measurement: {metric, environment, runs, values}. Do not guess any measurements or approve on generic test success alone.'
+    : 'Implement the pinned requirements. If this is a repair, inspect the named failures and fix only within SCOPE. Run focused tests. Do not change the task spec, test criteria, or Git history. Do not push, deploy, spend, or touch production. Leave the working changes for the supervisor to commit.';
+  writeFileSync(promptFile, [instructions, `BASE: ${spec.base}`, JSON.stringify(brief),
+    lastFailure ? 'Previous result:\n' + JSON.stringify(lastFailure) : '',
+  ].join('\n'), { flag: 'wx' });
+  const shell = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:OPENAI_API_KEY$|AZURE_OPENAI_API_KEY$|AWS_|GITHUB_TOKEN$|GH_TOKEN$)/i.test(key)));
+  const { stdout } = await executeFile(process.execPath, [logger, 'run', '--prompt-file', promptFile,
+    '--log-dir', join(taskDir, 'telemetry'), '--timeout-ms', String(remainingSeconds * 1000),
+    '--', '-a', 'never', 'exec', '--json', '--color', 'never', ...shell, '--no-subagents',
+    '-s', phase === 'review' ? 'read-only' : 'workspace-write', '-o', finalFile, '-'], {
+    cwd: spec.worktree, env, timeout: (remainingSeconds + 15) * 1000, windowsHide: true,
+  });
+  const telemetry = JSON.parse(stdout);
+  const output = phase === 'review' ? read(finalFile) : null;
+  return { output, tokens: telemetry.usage?.total ?? null };
+}
+
+export async function runQueue(queueDir, execute = codexWorker, { concurrency = 3, runSeconds = 8 * 3600, integrationDir } = {}) {
+  const queue = resolve(queueDir);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 15) throw new Error('Concurrency must be 1–15');
+  const lockPath = join(queue, 'run.lock');
+  const lock = openSync(lockPath, 'wx');
+  const start = performance.now();
+  writeFileSync(lock, String(process.pid));
+  const active = new Map();
+  try {
+    const tasks = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory())
+      .map(item => join(queue, item.name)).filter(dir => existsSync(join(dir, 'task.json')))
+      .map(dir => {
+        const spec = read(join(dir, 'task.json'));
+        const state = join(dir, 'queue-state.json');
+        return { dir, spec, state, history: existsSync(state) ? read(state) : { calls: [], spentSeconds: 0 } };
+      });
+    if (new Set(tasks.map(task => task.spec.id)).size !== tasks.length) throw new Error('Duplicate queue task ID');
+    const current = task => decision('status', task.dir);
+    const remainingRun = () => Math.floor(runSeconds - (performance.now() - start) / 1000);
+
+    async function work(task) {
+      const { dir, spec, state, history } = task;
+      const started = performance.now();
+      const persist = () => save(state, history);
+      const { workerSeconds, tokens, repairs } = spec.budget;
+      if (!Number.isSafeInteger(workerSeconds) || workerSeconds < 1 || workerSeconds > 28800
+        || !Number.isSafeInteger(tokens) || tokens < 1
+        || !Number.isSafeInteger(repairs) || repairs < 0 || repairs > 2) {
+        throw new Error('Specify workerSeconds (1–28800), tokens and repairs (0–2)');
+      }
+      const brief = decision('spec', dir);
+      let status = current(task);
+      const startHead = status.head;
+      const pendingPaths = stopIfOutOfScope(spec);
+      if (pendingPaths.length && !history.calls.some(call => call.phase === 'implement')) {
+        throw new Error('Uncommitted changes predate the queue; preserve them for the user');
+      }
+      try {
+        while (remainingRun() > 0) {
+          if (status.status === 'ready' || status.status === 'approval-needed') return;
+          if (status.status === 'verification-needed') {
+            status = decision('verify', dir);
+            continue;
+          }
+          const recoverable = pendingPaths.length && status.reason === 'Commit candidate changes first';
+          if (!['queued', 'repair-needed', 'review-needed'].includes(status.status) && !recoverable) return;
+          const phase = status.status === 'review-needed' ? 'review' : 'implement';
+          const phaseCalls = history.calls.filter(call => call.phase === phase);
+          const isResume = phaseCalls.at(-1)?.status === 'interrupted';
+          const isFirst = phaseCalls.length === 0;
+          if (!isFirst && !isResume && phaseCalls.length >= 1 + repairs) throw new Error('Worker retry budget exhausted');
+          if (isResume && phaseCalls.length > 1 + repairs) throw new Error('Worker resume budget exhausted');
+          const used = history.calls.reduce((sum, call) => sum + (call.tokens ?? 0), 0);
+          if (used >= tokens || history.calls.some(call => call.status === 'finished' && call.tokens === null)) {
+            throw new Error('Token budget spent or previous usage unavailable');
+          }
+          const elapsed = Math.floor((performance.now() - started) / 1000);
+          const seconds = Math.min(workerSeconds - history.spentSeconds - elapsed, remainingRun());
+          if (seconds < 1) throw new Error('Worker wall-time budget exhausted');
+          const record = { phase, status: 'interrupted', tokens: null };
+          history.calls.push(record);
+          persist();
+          const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
+          const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
+          decision('spec', dir);
+          const outcome = await execute({ taskDir: dir, phase, spec,
+            brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds,
+            lastFailure: status, attempt: history.calls.length });
+          record.tokens = outcome.tokens;
+          record.status = 'finished';
+          persist();
+          decision('spec', dir);
+          if (git(spec.worktree, 'rev-parse', 'HEAD') !== worktreeHead) {
+            throw new Error('Candidate HEAD changed while the worker was running');
+          }
+          if (phase === 'review') {
+            if (current(task).status !== 'review-needed'
+              || read(join(dir, 'verification.json')).binding !== receipt.binding) {
+              throw new Error('Candidate or review receipt changed during independent review');
+            }
+            save(join(dir, 'review.json'), { ...outcome.output, binding: receipt.binding,
+              reviewer: 'queue-review-session-' + history.calls.length });
+          } else {
+            const changes = stopIfOutOfScope(spec);
+            if (changes.length) {
+              const head = git(spec.worktree, 'rev-parse', 'HEAD');
+              if (head !== (status.head ?? startHead)) throw new Error('Worker changed Git history');
+              git(spec.worktree, 'add', '-A', '--', ...changes);
+              git(spec.worktree, 'commit', '-m', `work: ${spec.id}`);
+            } else if (git(spec.worktree, 'rev-parse', 'HEAD') === (status.head ?? startHead)) {
+              throw new Error('Worker returned no implementation changes');
+            } else {
+              throw new Error('Worker changed Git history');
+            }
+            status = decision('verify', dir);
+            continue;
+          }
+          status = current(task);
+          if (status.status === 'review-needed') throw new Error('Reviewer did not supply the required criterion or measurement evidence');
+        }
+      } finally {
+        history.spentSeconds += Math.ceil((performance.now() - started) / 1000);
+        persist();
+      }
+    }
+
+    const attempted = new Set();
+    const errors = new Map();
+    while (remainingRun() > 0) {
+      const all = new Map(tasks.map(task => [task.spec.id, current(task)]));
+      for (const task of tasks) {
+        if (active.size >= concurrency) break;
+        const row = all.get(task.spec.id);
+        const recoverable = row.reason === 'Commit candidate changes first'
+          && task.history.calls.some(call => call.phase === 'implement');
+        if (attempted.has(task.spec.id) || (!recoverable && !['queued', 'verification-needed', 'review-needed', 'repair-needed'].includes(row.status))
+          || (task.spec.dependsOn ?? []).some(dependency => all.get(dependency)?.status !== 'ready')) continue;
+        const withSpec = row;
+        if ([...active.values()].some(other => overlaps(withSpec, other.row))) continue;
+        attempted.add(task.spec.id);
+        const promise = work(task).catch(error => errors.set(task.spec.id, error.message))
+          .finally(() => active.delete(task.spec.id));
+        active.set(task.spec.id, { row: withSpec, promise });
+      }
+      if (active.size === 0) break;
+      await Promise.race([...active.values()].map(worker => worker.promise));
+    }
+    await Promise.all([...active.values()].map(worker => worker.promise));
+    const integration = [];
+    if (integrationDir) {
+      const merged = new Set();
+      const ready = tasks.filter(task => !errors.has(task.spec.id) && current(task).status === 'ready');
+      while (remainingRun() > 0) {
+        const index = ready.findIndex(task => (task.spec.dependsOn ?? []).every(id => merged.has(id)));
+        if (index < 0) break;
+        const [task] = ready.splice(index, 1);
+        const row = current(task);
+        try {
+          if (row.status !== 'ready') throw new Error('Task became stale before integration');
+          const requirements = task.spec.dependencies.flatMap(sha => ['--requires', sha]);
+          execFileSync(process.execPath, [integrationScript, row.head, ...requirements], {
+            cwd: resolve(integrationDir), stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+          });
+          integration.push({ id: task.spec.id, candidate: row.head, status: 'passed' });
+          merged.add(task.spec.id);
+        } catch {
+          integration.push({ id: task.spec.id, candidate: row.head, status: 'blocked', reason: 'Integration verification failed' });
+        }
+      }
+      for (const task of ready) integration.push({ id: task.spec.id, status: 'waiting', reason: 'Integration dependency or time budget' });
+    }
+    const statuses = new Map(tasks.map(task => [task.spec.id, current(task)]));
+    const rows = tasks.map(task => {
+      const { id, status, reason } = statuses.get(task.spec.id);
+      const waiting = (task.spec.dependsOn ?? []).filter(dependency => statuses.get(dependency)?.status !== 'ready');
+      const calls = task.history.calls;
+      return { id, status: errors.has(id) ? 'blocked' : status, reason: errors.get(id) ?? reason,
+        waiting, workerCalls: calls.length,
+        tokens: calls.length && calls.every(call => Number.isSafeInteger(call.tokens))
+          ? calls.reduce((sum, call) => sum + call.tokens, 0) : null };
+    });
+    const calls = tasks.flatMap(task => task.history.calls);
+    const reported = calls.filter(call => Number.isSafeInteger(call.tokens));
+    const report = {
+      elapsedMs: Math.round(performance.now() - start),
+      counts: rows.reduce((counts, row) => ({ ...counts, [row.status]: (counts[row.status] ?? 0) + 1 }), {}),
+      batchReportedTokens: reported.length ? reported.reduce((sum, call) => sum + call.tokens, 0) : null,
+      callsWithoutUsage: calls.length - reported.length,
+      ...(integrationDir && { integration }),
+      tasks: rows,
+    };
+    save(join(queue, 'report.json'), report);
+    return report;
+  } finally {
+    closeSync(lock);
+    unlinkSync(lockPath);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [queue, concurrency = '3', seconds = '28800', integrationDir, ...extra] = process.argv.slice(2);
+  if (!queue || extra.length || !/^\d+$/.test(seconds) || Number(seconds) < 1 || Number(seconds) > 28800) {
+    throw new Error('Usage: node scripts/run-task-queue.mjs QUEUE_DIR [CONCURRENCY] [RUN_SECONDS] [INTEGRATION_WORKTREE]');
+  }
+  const result = await runQueue(queue, codexWorker, { concurrency: Number(concurrency), runSeconds: Number(seconds), integrationDir });
+  console.log(JSON.stringify(result, null, 2));
+  if (result.tasks.some(task => task.status !== 'ready') || result.integration?.some(entry => entry.status !== 'passed')) process.exitCode = 1;
+}

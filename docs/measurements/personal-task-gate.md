@@ -1,0 +1,73 @@
+# 개인 개발 작업 명세와 무인 검수 큐
+
+## 사용 흐름
+
+1. 여러 개발 목표나 ChatGPT 대화를 그대로 전달한다. 요구사항과 수용 기준을 좋은 문장으로 다시 써서 넘길 필요는 없다. 작업을 받는 Codex가 원본의 결정·요구사항·금지 범위·미결정 사항을 구분하고, 요구사항별 ID와 수용 기준을 만든다. 구현 전에 문제 재현과 기준선을 남긴다.
+2. 각 작업은 별도 Git worktree와 큐 밖 원본 기록을 사용한다. 큐 디렉터리는 모든 작업 worktree 바깥에 두고, 하위 폴더에 `task.json`을 만든다. 회사 자료, 원본 대화, 자격 증명은 공개 브랜치나 증거 파일에 올리지 않는다.
+3. `pin`으로 깨끗한 기준 커밋, 작업 명세, 전역과 적용 범위의 저장소 `AGENTS.md`, 실행기 버전을 고정한다. 자잘한 변경은 `quick`, 기능은 `feature`, 기준선 비교가 필요한 작업은 `deep`, 결제·운영·파괴적 변경은 `external`로 나눈다.
+
+```json
+{
+  "id": "reminder-status",
+  "goal": "알림 상태 조회 개선",
+  "worktree": "../snapflow-reminder-status",
+  "base": "여기에 실제 40자리 기준 커밋",
+  "level": "feature",
+  "author": "queue-implementer",
+  "requirements": [
+    { "id": "status", "text": "조회된 상태와 실패 응답 규칙 유지" }
+  ],
+  "criteria": [
+    { "id": "normal", "kind": "normal", "requirement": "status", "check": "backend", "expected": "저장한 상태를 반환" },
+    { "id": "failure", "kind": "failure", "requirement": "status", "check": "backend", "expected": "지원하지 않는 상태를 거부" },
+    { "id": "boundary", "kind": "boundary", "requirement": "status", "check": "backend", "expected": "조회 결과가 비어 있어도 정상 반환" }
+  ],
+  "scope": ["backend/src/main", "backend/src/test"],
+  "dependsOn": [],
+  "dependencies": [],
+  "resources": ["reminder-db"],
+  "budget": { "verificationSeconds": 240, "verificationRuns": 3, "workerSeconds": 1800, "tokens": 200000, "repairs": 1 }
+}
+```
+
+worktree가 상대 경로면 명령을 실행하는 디렉터리 기준이다. 이동이나 Herdr 실행을 염두에 두면 절대 경로를 권장한다. `dependsOn`은 큐 실행 순서다. 코드 의존성이 있으면 준비한 worktree가 필요한 커밋을 포함하도록 하고, 해당 SHA는 `dependencies`에 적는다. 공통 파일의 동시 수정이나 동일 자원 사용은 한 큐에서 동시에 시작하지 않는다.
+
+```sh
+node scripts/task-completion.mjs pin /path/to/queue/reminder-status
+node scripts/task-completion.mjs spec /path/to/queue/reminder-status
+node scripts/run-task-queue.mjs /path/to/queue 3 28800
+node scripts/task-completion.mjs batch /path/to/queue
+```
+
+자동 실행은 별도 Codex 작업자와 읽기 전용 검토자를 실행한다. 작업자는 허용 범위 안에서만 수정하고, 큐가 변경 경로를 확인해 커밋한다. 기계 검증과 독립 검토가 모두 통과한 후보만 완료로 집계한다. 실패하면 이전 판정을 전달해 제한 횟수 내에서 수정한다. 승인 대기와 실패가 다른 독립 작업을 막지 않는다. 단순 작업은 지정 검사만 수행한다.
+
+Herdr 탭에서는 같은 명령을 실행한다. 기본 동시성 3, 최대 15다. 요청한 실행 시간까지 새 작업을 배정하며 이미 시작한 검증의 종료는 기다린다. 토큰은 세션 로거의 실제 사용량으로 집계하고 다음 모델 호출 전에 한도를 확인한다. 한 번의 응답 중 한도를 넘길 수 있으며 사용량을 읽지 못하면 다음 호출을 보류한다. 프로세스가 멈추면 같은 큐를 다시 실행한다. 비정상 종료 후 `run.lock`이 남으면 기존 PID가 끝난 것을 확인한 후에만 잠금을 정리한다.
+
+큐에 두는 `report.json`에는 상태별 건수, 대기 의존성, 중단 사유, 보고된 토큰 합계와 사용량을 읽지 못한 호출 수가 남는다. 작업자 프롬프트와 모델 응답은 큐 디렉터리에만 저장한다. Codex CLI가 PATH에 없으면 기존 CLI 실행 파일을 `CODEX_SESSION_BINARY`로 선택한다.
+
+통합까지 실행하려면 네 번째 인수에 깨끗한 `integrate/*` worktree를 지정한다. 기존 `integrate-worktree.mjs`가 후보별 통합 검증을 실행하며 실패는 해당 병합을 중단한다. 승인 대기, 외부 쓰기, 배포, 추가 비용은 큐가 실행하지 않는다.
+
+## 근거와 승인 범위
+
+- `deep`의 `baseline`에는 기준 커밋에 있는 JSON 근거를 `evidence`로 지정한다. 해당 JSON에 `metric`, `environment`, `runs`, `values`가 일치해야 한다. 검토자는 후보 커밋의 같은 형식 사후 근거를 반환한다. 게이트는 파일 일치와 조건 비교를 확인한다. 실험 데이터의 대표성과 측정 방법은 독립 검토에서 판단한다.
+- 이름 문자열만으로 검토자 신원을 증명하지 않는다. 큐의 정상 경로는 검토를 새 프로세스의 읽기 전용 세션으로 분리한다. 게이트의 영수증과 큐 폴더는 작업자 편집 범위 밖에서 보관한다.
+- 이 절차는 Git 저장소와 기존 검증 명령을 재사용한다. 원격 서비스에 작업 큐를 동기화하거나, 운영 권한을 받거나, Notion을 병렬로 쓰지 않는다. 기존 두 Notion 마스터를 쓰기로 승인한 뒤에도 최종 검토를 마친 단일 담당자가 순서대로 반영한다.
+- 사용자 수정 지시가 반복되면 작업 자료에서 놓친 조건과 원인을 구분해, 재현 가능한 기준이나 좁은 정책 변경을 제안한다. 전역 지침 변경은 사용자가 승인한 뒤 적용한다.
+
+## 실측
+
+- 개발 환경·M. 기준 커밋은 `28d2a1f`다. 멀티 저장소와 실제 장시간 실행 전에, 같은 Windows/Node 24 환경의 새 Git worktree에서 정상·누락·위험 시나리오를 고정했다.
+- 합성 후보 15건에서 기존의 실제 Git 변경 검사만 완료 판정으로 사용한 대조군은 준비되지 않은 12건을 완료로 표시했다. 새 완료 검사는 잘못된 완료 판정 0건, 기대 결과 일치 15/15였다. 이 대조군은 기존 SnapFlow의 등록 전용 브라우저 검수 전체를 뜻하지 않는다.
+- Herdr Core에서 6건을 재현했다. 동시 실행 상한 3, 공유 자원 중복 실행 없음, 승인 대기와 그 후속 작업은 실행되지 않았다. 중단 후 재시작에서 깨진 작업만 복구했고, 준비된 후보 4개의 전용 브랜치 통합 검증을 확인했다. `main` 체크아웃 등록 거부와 검토 도중 후보 교체 차단을 별도 검사했다.
+- 설치된 Codex CLI를 실제 실행한 합성 작업 2건에서는 8만 토큰 예산에서 한 작업이 독립 검토 전 멈췄다. 새 30만 토큰 조건에서 문서 수정과 입력 검증 기능이 모두 완료됐다. 구현·독립 검토 총 3회, 합계 233,769 토큰, 큐 경과 81.866초였다. CLI 세션 사용량에는 캐시 입력이 포함된다.
+- 실제 사람 검수 시간, 운영 개발 생산성 개선율, 10~15개 동시 실행의 성능, 4~8시간 연속 운용, 새 정책이 활성화된 상태의 새 대화는 검증하지 않았다. Notion 반영은 승인 이후 단일 담당자가 처리하는 단계다.
+
+```sh
+node scripts/benchmarks/task-completion.mjs baseline
+node scripts/benchmarks/task-completion.mjs guarded
+node scripts/benchmarks/task-queue.mjs
+# 기존 Codex 구독 사용량을 소비하는 선택 실험
+node scripts/benchmarks/task-queue-live.mjs 300000
+```
+
+[비교와 큐 실측 로그](evidence/personal-task-gate.jsonl)

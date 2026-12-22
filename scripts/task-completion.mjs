@@ -1,0 +1,241 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const checks = {
+  diff: null,
+  'node-test': ['--test'],
+  backend: ['scripts/verify.mjs', 'backend'],
+  frontend: ['scripts/verify.mjs', 'frontend'],
+  common: ['scripts/verify.mjs'],
+  registration: ['scripts/verify.mjs', '--registration-review'],
+};
+const read = path => JSON.parse(readFileSync(path, 'utf8'));
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const ref = /^[0-9a-f]{40}$/;
+const id = /^[a-z][a-z0-9-]{0,63}$/;
+const inScope = (path, scope) => path === scope || path.startsWith(scope + '/');
+const relativeFile = path => typeof path === 'string' && path.split('/').every(part => part && part !== '.' && part !== '..')
+  && !/[:\\\x00-\x1f]/u.test(path);
+
+function must(condition, explanation) {
+  if (!condition) throw new Error(explanation);
+}
+
+function git(cwd, ...args) {
+  const call = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  must(call.status === 0, `git ${args[0]} failed`);
+  return call.stdout;
+}
+
+function optional(path) {
+  return existsSync(path) ? read(path) : null;
+}
+
+function atomic(path, value) {
+  const tmp = path + '.' + process.pid + '.tmp';
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+  renameSync(tmp, path);
+}
+
+function policy(worktree, scope) {
+  const codex = process.env.CODEX_HOME || join(homedir(), '.codex');
+  const directories = new Set(['.']);
+  for (const path of scope) {
+    for (let parent = path; parent !== '.'; parent = dirname(parent)) directories.add(parent);
+  }
+  const contents = [codex, ...[...directories].sort().map(dir => join(worktree, dir))].map(root => {
+    const file = ['AGENTS.override.md', 'AGENTS.md'].find(name => {
+      const path = join(root, name);
+      return existsSync(path) && readFileSync(path, 'utf8').trim();
+    });
+    return file ? [file, readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n')] : null;
+  });
+  return digest([readFileSync(fileURLToPath(import.meta.url), 'utf8').replaceAll('\r\n', '\n'), contents]);
+}
+
+function measurement(record) {
+  return typeof record?.metric === 'string' && record.metric.trim()
+    && typeof record.environment === 'string' && record.environment.trim()
+    && Array.isArray(record.values) && record.values.length === record.runs
+    && record.runs > 0 && record.values.every(Number.isFinite) && relativeFile(record.evidence);
+}
+
+function matchingMeasurement(record, worktree, revision) {
+  if (!measurement(record)) return false;
+  try {
+    const evidence = JSON.parse(git(worktree, 'show', revision + ':' + record.evidence));
+    return ['metric', 'environment', 'runs', 'values'].every(key => digest(evidence[key]) === digest(record[key]));
+  } catch {
+    return false;
+  }
+}
+
+function context(directory) {
+  const spec = read(join(directory, 'task.json'));
+  must(id.test(spec.id) && typeof spec.goal === 'string' && spec.goal.trim()
+    && typeof spec.author === 'string' && spec.author.trim() && ref.test(spec.base)
+    && ['quick', 'feature', 'deep', 'external'].includes(spec.level), 'Invalid task identity, level or base');
+  must(Array.isArray(spec.requirements) && spec.requirements.length
+    && spec.requirements.every(row => id.test(row.id) && typeof row.text === 'string' && row.text.trim())
+    && new Set(spec.requirements.map(row => row.id)).size === spec.requirements.length, 'Invalid source requirements');
+  must(Array.isArray(spec.criteria) && spec.criteria.length
+    && spec.criteria.every(row => id.test(row.id) && Object.hasOwn(checks, row.check)
+      && ['normal', 'failure', 'boundary'].includes(row.kind) && typeof row.expected === 'string' && row.expected.trim()
+      && spec.requirements.some(req => req.id === row.requirement))
+    && new Set(spec.criteria.map(row => row.id)).size === spec.criteria.length
+    && spec.requirements.every(req => spec.criteria.some(row => row.requirement === req.id)), 'Requirement without an exact acceptance criterion');
+  must(spec.level === 'quick' || ['normal', 'failure', 'boundary'].every(kind => spec.criteria.some(row => row.kind === kind && row.check !== 'diff')),
+    'A feature needs an executable normal, failure and boundary criterion');
+  must(spec.level !== 'deep' || measurement(spec.baseline), 'Deep work needs a measured baseline before pinning');
+  must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(relativeFile), 'Use explicit repository-relative scope paths');
+  must(Array.isArray(spec.dependencies) && spec.dependencies.every(value => ref.test(value))
+    && Array.isArray(spec.resources) && spec.resources.every(value => id.test(value))
+    && (spec.dependsOn === undefined || (Array.isArray(spec.dependsOn) && spec.dependsOn.every(value => id.test(value) && value !== spec.id))),
+  'Invalid dependencies or resource names');
+  must(Number.isSafeInteger(spec.budget?.verificationSeconds) && spec.budget.verificationSeconds >= 1
+    && spec.budget.verificationSeconds <= 3600 && Number.isSafeInteger(spec.budget.verificationRuns)
+    && spec.budget.verificationRuns >= 1 && spec.budget.verificationRuns <= 5, 'Verification budget out of range');
+
+  const worktree = realpathSync(spec.worktree);
+  must(realpathSync(git(worktree, 'rev-parse', '--show-toplevel').trim()) === worktree, 'Expected exact Git worktree root');
+  const repo = git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
+  must(!directory.startsWith(worktree + sep) && directory !== worktree, 'Store receipts outside the editable worktree');
+  const head = git(worktree, 'rev-parse', 'HEAD').trim();
+  const branch = git(worktree, 'branch', '--show-current').trim();
+  must(!['main', 'master', 'public-main'].includes(branch), 'Use a dedicated task branch or detached checkout');
+  must(spec.level !== 'deep' || matchingMeasurement(spec.baseline, worktree, spec.base),
+    'Deep work needs matching baseline evidence at the base commit');
+  const currentPolicy = policy(worktree, spec.scope);
+  const pinned = { spec: digest(spec), policy: currentPolicy, base: spec.base, worktree, branch };
+  const binding = digest([pinned, head]);
+  return { spec, worktree, repo, head, pinned, binding };
+}
+
+function candidate(context) {
+  const { spec, worktree, head } = context;
+  const branch = git(worktree, 'branch', '--show-current').trim();
+  must(!['main', 'master', 'public-main'].includes(branch), 'Use a dedicated task branch or detached checkout');
+  must(!git(worktree, 'status', '--porcelain'), 'Commit candidate changes first');
+  must(git(worktree, 'merge-base', spec.base, head).trim() === spec.base, 'Candidate does not include its pinned base');
+  for (const dependency of spec.dependencies) {
+    must(git(worktree, 'merge-base', dependency, head).trim() === dependency, 'Missing prerequisite commit');
+  }
+  const names = git(worktree, 'diff', '--no-renames', '--name-only', '-z', spec.base, head, '--').split('\0').filter(Boolean);
+  must(names.length && names.every(name => spec.scope.some(scope => inScope(name, scope))), 'Missing change or candidate edits outside the approved scope');
+}
+
+function assess(directory, action = 'status') {
+  const info = context(directory);
+  const { spec, worktree, repo, head, pinned, binding } = info;
+  const report = (status, reason, extra) => ({ id: spec.id, status, reason, head, repo, scope: spec.scope,
+    resources: spec.resources, worktree, ...extra });
+  if (action === 'pin') {
+    must(head === spec.base && !git(worktree, 'status', '--porcelain'), 'Pin before editing the clean baseline');
+    writeFileSync(join(directory, 'pin.json'), JSON.stringify(pinned, null, 2) + '\n', { flag: 'wx' });
+    return report('queued', 'Task, scope and policy pinned');
+  }
+  const pin = optional(join(directory, 'pin.json'));
+  must(pin && digest(pin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
+  if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
+  const current = optional(join(directory, 'verification.json'));
+  if (git(worktree, 'status', '--porcelain')) return report('blocked', 'Commit candidate changes first');
+  for (const dependency of spec.dependencies) {
+    if (git(worktree, 'merge-base', dependency, head).trim() !== dependency) {
+      return report('blocked', 'Missing prerequisite commit in the worktree');
+    }
+  }
+  if (action !== 'verify' && head === spec.base) return report('queued', 'Waiting for a committed candidate');
+  candidate(info);
+  let receipt = current;
+  if (action === 'verify') {
+    const attempts = (current?.attempts ?? 0) + 1;
+    if (attempts > spec.budget.verificationRuns) return report('blocked', 'Verification retry budget exhausted');
+    const expires = performance.now() + spec.budget.verificationSeconds * 1000;
+    const selected = [...new Set(['diff', ...spec.criteria.map(row => row.check)])];
+    const observations = [];
+    for (const name of selected) {
+      const args = checks[name];
+      const started = performance.now();
+      const remaining = Math.floor(expires - started);
+      if (remaining <= 0) {
+        observations.push({ name, status: 'environment', elapsedMs: 0 });
+        break;
+      }
+      const run = spawnSync(args ? process.execPath : 'git', args ?? ['diff', '--check', spec.base, head, '--'], {
+        cwd: worktree, timeout: remaining, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+      });
+      observations.push({ name, status: run.error || run.status === null ? 'environment' : run.status === 0 ? 'passed' : 'failed',
+        elapsedMs: Math.round(performance.now() - started) });
+      if (run.status !== 0) break;
+    }
+    candidate(info);
+    must(context(directory).binding === binding, 'Candidate or policy moved during verification');
+    receipt = { binding, head, attempts, observations };
+    atomic(join(directory, 'verification.json'), receipt);
+  }
+  if (receipt?.binding !== binding) return report('verification-needed', 'Current candidate has no matching verification receipt');
+  if (receipt.observations.some(row => row.status === 'environment')) return report('blocked', 'Verification command could not finish within its environment or budget');
+  if (receipt.observations.some(row => row.status === 'failed')) {
+    return report(receipt.attempts >= spec.budget.verificationRuns ? 'blocked' : 'repair-needed',
+      'A verification failed', { checks: receipt.observations });
+  }
+  must(['diff', ...new Set(spec.criteria.map(row => row.check))].every(name =>
+    receipt.observations.some(row => row.name === name && row.status === 'passed')), 'Missing passing machine check');
+  if (spec.level === 'quick') return report('ready', 'Current candidate cleared applicable verification');
+  const review = optional(join(directory, 'review.json'));
+  if (review?.binding !== binding || typeof review.reviewer !== 'string' || !review.reviewer.trim()
+    || review.reviewer.trim().toLowerCase() === spec.author.trim().toLowerCase()
+    || !Array.isArray(review.criteria) || review.criteria.length !== spec.criteria.length
+    || !spec.criteria.every(c => review.criteria.filter(row => row.id === c.id && typeof row.passed === 'boolean'
+      && typeof row.reason === 'string' && row.reason.trim()).length === 1)) {
+    return report('review-needed', 'A separate review matching every criterion and the current candidate is required');
+  }
+  if (review.criteria.some(row => !row.passed)) return report('repair-needed', 'Independent review found a criterion that needs work',
+    { failedCriteria: review.criteria.filter(row => !row.passed) });
+  if (spec.level === 'deep' && (!matchingMeasurement(review.measurement, worktree, head) || review.measurement.metric !== spec.baseline.metric
+    || review.measurement.environment !== spec.baseline.environment || review.measurement.runs !== spec.baseline.runs)) {
+    return report('review-needed', 'Missing comparable post-change measurement');
+  }
+  return report('ready', 'Selected checks and candidate-bound review passed');
+}
+
+function evaluate(directory, action) {
+  try {
+    return assess(realpathSync(directory), action);
+  } catch (error) {
+    return { id: directory.split(/[\\/]/).at(-1), status: 'blocked', reason: error.message };
+  }
+}
+
+function conflicts(left, right) {
+  return left.worktree === right.worktree || left.resources.some(resource => right.resources.includes(resource))
+    || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => inScope(a, b) || inScope(b, a))));
+}
+
+const [action, where] = process.argv.slice(2);
+if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
+  console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
+  process.exitCode = 2;
+} else if (action === 'batch') {
+  const tasks = readdirSync(where, { withFileTypes: true }).filter(item => item.isDirectory())
+    .map(item => evaluate(join(where, item.name), 'status'));
+  const next = [];
+  for (const task of tasks.filter(row => row.status === 'queued')) {
+    if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
+  }
+  console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason }) => ({ id, status, reason })),
+    next: next.map(task => task.id) }));
+} else if (action === 'spec') {
+  const info = context(realpathSync(where));
+  must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
+  const { goal, requirements, criteria, scope, budget, level, baseline } = info.spec;
+  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level, baseline }, null, 2));
+} else {
+  const result = evaluate(resolve(where), action);
+  console.log(JSON.stringify(result));
+  if (!['ready', 'queued'].includes(result.status)) process.exitCode = 1;
+}
