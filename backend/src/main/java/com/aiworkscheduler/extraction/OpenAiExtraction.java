@@ -5,6 +5,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -47,14 +50,24 @@ class OpenAiExtraction {
     private final ObjectMapper json;
     private final String apiKey;
     private final String model;
+    private final String economyModel;
+    private final MeterRegistry meters;
 
+    @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
-                     @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model) {
+                     @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
+                     @Value("${app.extraction.economy-model:}") String economyModel, MeterRegistry meters) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
+        this.economyModel = economyModel;
+        this.meters = meters;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
+        this(builder, json, apiKey, model, "", new SimpleMeterRegistry());
     }
 
     Draft extract(String text, MultipartFile image, LocalDate reference) {
@@ -67,27 +80,82 @@ class OpenAiExtraction {
         } else {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
         }
-        Map<String, Object> request = Map.of(
-                "model", model,
+        var evidence = economyModel.isBlank() || economyModel.equals(model) ? null : RoutingEvidence.fromText(text);
+        if (evidence != null) {
+            // Transport failures and refusals keep their existing behavior. Only invalid results get a second attempt.
+            var envelope = request(content, economyModel, "economy");
+            try {
+                Draft draft = decode(envelope, text, reference);
+                if (evidence.matches(draft)) return draft;
+                meters.counter("snapflow.extraction.fallback", "reason", "evidence_mismatch").increment();
+            } catch (ResponseStatusException failure) {
+                if (failure.getStatusCode() != HttpStatus.BAD_GATEWAY || !retryableResult(envelope)) throw failure;
+                meters.counter("snapflow.extraction.fallback", "reason", "invalid_result").increment();
+            }
+        }
+        return decode(request(content, model, "primary"), text, reference);
+    }
+
+    private static boolean retryableResult(JsonNode envelope) {
+        if (envelope == null) return false;
+        String status = envelope.path("status").asText();
+        return status.equals("completed") || (status.equals("incomplete")
+                && "max_output_tokens".equals(envelope.path("incomplete_details").path("reason").asText()));
+    }
+
+    private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier) {
+        boolean economy = tier.equals("economy");
+        var request = new LinkedHashMap<String, Object>(Map.of(
+                "model", selectedModel,
                 "store", false,
                 "instructions", INSTRUCTIONS,
-                "max_output_tokens", 900,
+                "max_output_tokens", economy ? 384 : 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
-        );
+        ));
+        if (economy) request.put("reasoning", Map.of("effort", "none"));
 
+        meters.counter("snapflow.extraction.provider.calls", "tier", tier).increment();
         try {
             JsonNode envelope = client.post().uri("/responses")
                     .headers(headers -> headers.setBearerAuth(apiKey))
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
                     .retrieve().body(JsonNode.class);
+            recordUsage(envelope, tier);
+            return envelope;
+        } catch (RestClientException exception) {
+            meters.counter("snapflow.extraction.provider.usage_missing", "tier", tier).increment();
+            // Provider failures can include input fragments. Return only our status.
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    private Draft decode(JsonNode envelope, String text, LocalDate reference) {
+        try {
             String output = outputText(envelope);
             JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
             return Draft.from(result, text, reference);
-        } catch (RestClientException | JsonProcessingException exception) {
-            // Provider failures can include input fragments. Return only our status.
+        } catch (JsonProcessingException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    private void recordUsage(JsonNode envelope, String tier) {
+        JsonNode usage = envelope == null ? null : envelope.path("usage");
+        if (usage == null || !usage.path("input_tokens").isIntegralNumber() || !usage.path("output_tokens").isIntegralNumber()
+                || usage.path("input_tokens").asLong() < 0 || usage.path("output_tokens").asLong() < 0) {
+            meters.counter("snapflow.extraction.provider.usage_missing", "tier", tier).increment();
+            return;
+        }
+        meters.counter("snapflow.extraction.provider.tokens", "tier", tier, "kind", "input")
+                .increment(usage.path("input_tokens").asLong());
+        meters.counter("snapflow.extraction.provider.tokens", "tier", tier, "kind", "output")
+                .increment(usage.path("output_tokens").asLong());
+        JsonNode cached = usage.path("input_tokens_details").path("cached_tokens");
+        if (cached.isIntegralNumber() && cached.asLong() >= 0 && cached.asLong() <= usage.path("input_tokens").asLong()) {
+            meters.counter("snapflow.extraction.provider.tokens", "tier", tier, "kind", "cached_input")
+                    .increment(cached.asLong());
         }
     }
 
