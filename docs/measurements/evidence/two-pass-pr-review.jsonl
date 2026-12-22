@@ -1,0 +1,17 @@
+{"mode":"baseline","case":"http","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"broker","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"cache","expectedBlock":true,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"indirect","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"builder-only","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"comment-and-string","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"after-commit","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"baseline","case":"separate-boundary","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"http","expectedBlock":true,"actualBlock":true,"levels":[1]}
+{"mode":"guarded","case":"broker","expectedBlock":true,"actualBlock":true,"levels":[0]}
+{"mode":"guarded","case":"cache","expectedBlock":true,"actualBlock":true,"levels":[1]}
+{"mode":"guarded","case":"indirect","expectedBlock":false,"actualBlock":false,"levels":[2]}
+{"mode":"guarded","case":"builder-only","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"comment-and-string","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"after-commit","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","case":"separate-boundary","expectedBlock":false,"actualBlock":false,"levels":[]}
+{"mode":"guarded","annotationChangeBlocked":true,"unrelatedPreexistingIgnored":true,"packetCases":4}
