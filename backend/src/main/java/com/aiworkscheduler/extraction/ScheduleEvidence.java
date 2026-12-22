@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 record ScheduleEvidence(List<Claim> claims) {
     enum Role { VISIT, REVIEW_DEADLINE, REAPPLY_ELIGIBILITY, OTHER }
     record Claim(Role role, String quote, String date, int from, int to) {}
+    private record Label(Role role, int end) {}
 
     private static final String DATE = "([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}년\\h*[0-9]{1,2}월\\h*[0-9]{1,2}일|오늘|내일|모레)(?![0-9-])";
     private static final Pattern EXPLICIT = Pattern.compile(
@@ -21,26 +22,34 @@ record ScheduleEvidence(List<Claim> claims) {
     static ScheduleEvidence from(String source, LocalDate reference) {
         if (source == null) return new ScheduleEvidence(List.of());
         var claims = new ArrayList<Claim>();
+        var labels = new ArrayList<Label>();
         var matches = EXPLICIT.matcher(source);
         while (matches.find()) {
             Role role = role(matches.group(1));
             add(claims, source, role, matches.start(2), matches.end(2), reference);
-            var alternative = ALTERNATIVE.matcher(source).region(matches.end(), source.length());
-            while (alternative.lookingAt()) {
-                add(claims, source, role, alternative.start(1), alternative.end(1), reference);
-                alternative.region(alternative.end(), source.length());
-            }
+            labels.add(new Label(role, matches.end()));
         }
         var review = REVIEW_BY.matcher(source);
         while (review.find()) {
             int from = review.start(1);
             int to = review.end(1);
             // A prose claim needs its own source occurrence, not a date already claimed by another label.
-            if (claims.stream().noneMatch(claim -> claim.from() < to && claim.to() > from)) {
+            if (!overlaps(claims, from, to)) {
                 add(claims, source, Role.REVIEW_DEADLINE, from, to, reference);
             }
         }
+        for (Label label : labels) {
+            var alternative = ALTERNATIVE.matcher(source).region(label.end(), source.length());
+            while (alternative.lookingAt() && !overlaps(claims, alternative.start(1), alternative.end(1))) {
+                add(claims, source, label.role(), alternative.start(1), alternative.end(1), reference);
+                alternative.region(alternative.end(), source.length());
+            }
+        }
         return new ScheduleEvidence(List.copyOf(claims));
+    }
+
+    private static boolean overlaps(List<Claim> claims, int from, int to) {
+        return claims.stream().anyMatch(claim -> claim.from() < to && claim.to() > from);
     }
 
     private static void add(List<Claim> claims, String source, Role role, int from, int to, LocalDate reference) {
