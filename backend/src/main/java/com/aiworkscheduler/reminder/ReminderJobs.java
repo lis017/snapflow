@@ -80,9 +80,34 @@ class ReminderJobs {
                 row.getString("state"), row.getInt("attempts"))).optional();
     }
 
+    void claim(long id, String token, long until) {
+        // Keep PENDING visible to cancellation and use the existing due gate for other workers.
+        jdbc.sql("""
+                UPDATE email_reminder SET delivery_claim_token = :token, delivery_claim_until = :until, next_attempt_at = :until
+                WHERE id = :id
+                """).param("id", id).param("token", token).param("until", until).update();
+    }
+
+    boolean finishClaim(Job job, String token, long until, String state, int attempts, long nextAttempt,
+                        ReminderOutbox.Reason outcome) {
+        return jdbc.sql("""
+                UPDATE email_reminder
+                SET state = CASE WHEN state = 'CANCELLED' AND :state = 'PENDING' THEN 'CANCELLED' ELSE :state END,
+                    attempts = :attempts, next_attempt_at = :next, last_outcome = :outcome,
+                    delivery_claim_token = NULL, delivery_claim_until = NULL
+                WHERE id = :id AND delivery_claim_token = :token
+                    AND attempts = :previousAttempts AND next_attempt_at = :until
+                    AND state IN ('PENDING', 'CANCELLED')
+                """).param("id", job.id()).param("token", token)
+                .param("previousAttempts", job.attempts()).param("until", until)
+                .param("state", state).param("attempts", attempts).param("next", nextAttempt)
+                .param("outcome", outcome.name()).update() == 1;
+    }
+
     void finish(Job job, String state, int attempts, long nextAttempt, ReminderOutbox.Reason outcome) {
         jdbc.sql("""
-                UPDATE email_reminder SET state = :state, attempts = :attempts, next_attempt_at = :next, last_outcome = :outcome
+                UPDATE email_reminder SET state = :state, attempts = :attempts, next_attempt_at = :next,
+                    last_outcome = :outcome, delivery_claim_token = NULL, delivery_claim_until = NULL
                 WHERE id = :id
                 """).param("id", job.id()).param("state", state).param("attempts", attempts)
                 .param("next", nextAttempt).param("outcome", outcome.name()).update();

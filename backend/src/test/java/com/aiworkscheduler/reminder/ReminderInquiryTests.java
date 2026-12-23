@@ -58,6 +58,10 @@ class ReminderInquiryTests extends ReminderIntegrationSupport {
         when(mail.send(any())).thenReturn(ResendMail.Result.RETRY, ResendMail.Result.ACCEPTED);
         scheduler.sendDue();
         expect(owner, id, "RETRY_DUE").andExpect(jsonPath("$.evidence.nextAttemptAt").value("2026-12-11T00:01:00Z"));
+        // An older worker can record a real retry without clearing expired claim metadata.
+        jdbc.sql("UPDATE email_reminder SET delivery_claim_until = next_attempt_at - 60 WHERE campaign_id = :id")
+                .param("id", id).update();
+        expect(owner, id, "RETRY_DUE").andExpect(jsonPath("$.evidence.nextAttemptAt").value("2026-12-11T00:01:00Z"));
         at("2026-12-11T00:01:00Z");
         scheduler.sendDue();
         expect(owner, id, "ACCEPTED").andExpect(jsonPath("$.message").value(

@@ -77,6 +77,9 @@ jobs:
       - name: Verify bounded reminder workers and Actuator output
         run: sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderWorkerIT' '-Dreminder.lab.workers=4' '-Dreminder.lab.http=true' test
         working-directory: backend
+      - name: Verify MySQL reminder edits during provider calls
+        run: sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderLifecycleMySqlIT' test
+        working-directory: backend
       - name: Verify Kafka trace propagation and sampling
         run: |
           sh ./mvnw -B --no-transfer-progress '-Dtest=KafkaTracingIT' '-Dtrace.lab.mode=sampled' test

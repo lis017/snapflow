@@ -3,10 +3,14 @@ package com.aiworkscheduler.reminder;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.util.Locale;
+import java.util.UUID;
 
 import static com.aiworkscheduler.reminder.ReminderOutbox.Reason.*;
 
@@ -14,48 +18,69 @@ import static com.aiworkscheduler.reminder.ReminderOutbox.Reason.*;
 class ReminderDelivery {
 
     private static final long[] RETRY_DELAYS = {60, 300, 1800};
+    // Longer than the configured provider connection and read timeouts.
+    private static final long CLAIM_SECONDS = 90;
 
     private final ReminderJobs jobs;
     private final ResendMail mail;
     private final Clock clock;
     private final ReminderOutbox outbox;
     private final MeterRegistry meters;
+    private final TransactionTemplate transaction;
 
-    ReminderDelivery(ReminderJobs jobs, ResendMail mail, Clock clock, ReminderOutbox outbox, MeterRegistry meters) {
+    ReminderDelivery(ReminderJobs jobs, ResendMail mail, Clock clock, ReminderOutbox outbox, MeterRegistry meters,
+                     PlatformTransactionManager transactions) {
         this.jobs = jobs;
         this.mail = mail;
         this.clock = clock;
         this.outbox = outbox;
         this.meters = meters;
+        this.transaction = new TransactionTemplate(transactions);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deliver(long id) {
+        var claim = transaction.execute(status -> claim(id));
+        if (claim == null || clock.instant().getEpochSecond() >= Math.min(claim.until(), claim.expires())) return;
+
+        var result = callProvider(claim.job());
+        transaction.executeWithoutResult(status -> complete(claim, result));
+    }
+
+    private Claim claim(long id) {
         var candidate = jobs.lock(id);
-        if (candidate.isEmpty()) return;
+        if (candidate.isEmpty()) return null;
 
         var job = candidate.get();
         long now = clock.instant().getEpochSecond();
-        if (!job.state().equals("PENDING") || job.nextAttemptAt() > now || !mail.configured()) return;
+        if (!job.state().equals("PENDING") || job.nextAttemptAt() > now || !mail.configured()) return null;
 
         long expires = job.scheduledAt() + ReminderPolicy.DELIVERY_WINDOW;
-        if (now >= expires || !mail.allows(job.recipient())) {
-            finish(job, "FAILED", job.attempts(), now, now, now >= expires ? EXPIRED : RECIPIENT_BLOCKED);
-            return;
+        var refusal = now >= expires ? EXPIRED : !mail.allows(job.recipient()) ? RECIPIENT_BLOCKED : null;
+        if (refusal != null) {
+            jobs.finish(job, "FAILED", job.attempts(), now, refusal);
+            outbox.record(job.kind(), refusal, job.attempts(), now);
+            return null;
         }
 
-        // Keep the row locked through the bounded HTTP call so a competing worker or
-        // a cancellation cannot race the actual send. Crash recovery reuses the key.
-        var result = callProvider(job);
+        var claim = new Claim(job, UUID.randomUUID().toString(), now + CLAIM_SECONDS, expires);
+        jobs.claim(job.id(), claim.token(), claim.until());
+        return claim;
+    }
+
+    private void complete(Claim claim, ResendMail.Result result) {
+        var job = claim.job();
+        long now = clock.instant().getEpochSecond();
         int attempts = job.attempts() + 1;
         if (result == ResendMail.Result.ACCEPTED) {
-            finish(job, "SENT", attempts, now, now, ACCEPTED);
+            finish(claim, "SENT", attempts, now, now, ACCEPTED);
         } else if (result == ResendMail.Result.RETRY && attempts <= RETRY_DELAYS.length) {
-            long next = clock.instant().getEpochSecond() + RETRY_DELAYS[attempts - 1];
-            finish(job, next < expires ? "PENDING" : "FAILED", attempts, next, now,
-                    next < expires ? PROVIDER_RETRY : RETRY_EXHAUSTED);
+            long next = now + RETRY_DELAYS[attempts - 1];
+            finish(claim, next < claim.expires() ? "PENDING" : "FAILED", attempts, next, now,
+                    next < claim.expires() ? PROVIDER_RETRY : RETRY_EXHAUSTED);
         } else {
-            finish(job, "FAILED", attempts, now, now, result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
+            finish(claim, "FAILED", attempts, now, now,
+                    result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
         }
     }
 
@@ -71,8 +96,12 @@ class ReminderDelivery {
         }
     }
 
-    private void finish(ReminderJobs.Job job, String state, int attempts, long next, long now, ReminderOutbox.Reason reason) {
-        jobs.finish(job, state, attempts, next, reason);
-        outbox.record(job.kind(), reason, attempts, now);
+    private void finish(Claim claim, String state, int attempts, long next, long now, ReminderOutbox.Reason reason) {
+        var job = claim.job();
+        if (jobs.finishClaim(job, claim.token(), claim.until(), state, attempts, next, reason)) {
+            outbox.record(job.kind(), reason, attempts, now);
+        }
     }
+
+    private record Claim(ReminderJobs.Job job, String token, long until, long expires) {}
 }

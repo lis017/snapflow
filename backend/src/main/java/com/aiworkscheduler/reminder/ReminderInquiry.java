@@ -39,7 +39,7 @@ class ReminderInquiry {
         };
         var evidence = jdbc.sql("""
                 SELECT c.status, %1$s AS event_date, u.email_reminders, r.state, r.last_outcome,
-                       r.attempts, r.scheduled_at, r.next_attempt_at
+                       r.attempts, r.scheduled_at, r.next_attempt_at, r.delivery_claim_until
                 FROM campaign c
                 JOIN app_user u ON u.id = c.owner_id
                 LEFT JOIN email_reminder r ON r.campaign_id = c.id AND r.kind = :kind AND r.event_date = %1$s
@@ -49,7 +49,8 @@ class ReminderInquiry {
                 .query((row, index) -> new Evidence(Campaign.Status.valueOf(row.getString("status")),
                         row.getObject("event_date", LocalDate.class), row.getBoolean("email_reminders"),
                         row.getString("state"), row.getString("last_outcome"), row.getObject("attempts", Integer.class),
-                        row.getObject("scheduled_at", Long.class), row.getObject("next_attempt_at", Long.class)))
+                        row.getObject("scheduled_at", Long.class), row.getObject("next_attempt_at", Long.class),
+                        row.getObject("delivery_claim_until", Long.class)))
                 .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         return interpret(kind, evidence, clock.instant().getEpochSecond());
     }
@@ -72,6 +73,9 @@ class ReminderInquiry {
         if (evidence.scheduledAt() == null || !"PENDING".equals(evidence.state())) {
             return answer(evidence, Finding.RESERVATION_UNKNOWN);
         }
+        if (evidence.nextAttemptAt().equals(evidence.claimUntil())) {
+            return answer(evidence, now < evidence.claimUntil() ? Finding.DELIVERY_CLAIMED : Finding.DELIVERY_UNCONFIRMED);
+        }
         if (now >= evidence.scheduledAt() + ReminderPolicy.DELIVERY_WINDOW) return answer(evidence, Finding.EXPIRED);
         if (evidence.nextAttemptAt() > now) {
             return answer(evidence, "PROVIDER_RETRY".equals(evidence.lastOutcome()) ? Finding.RETRY_DUE : Finding.SCHEDULED);
@@ -81,11 +85,11 @@ class ReminderInquiry {
 
     private static Diagnosis answer(Evidence evidence, Finding finding) {
         var status = switch (finding) {
-            case FAILURE_UNKNOWN, RESERVATION_UNKNOWN, DUE_UNKNOWN -> "UNCONFIRMED";
+            case FAILURE_UNKNOWN, RESERVATION_UNKNOWN, DUE_UNKNOWN, DELIVERY_UNCONFIRMED -> "UNCONFIRMED";
             default -> "OBSERVED";
         };
         var checks = switch (finding) {
-            case FAILURE_UNKNOWN -> List.of(Check.PROVIDER_LOG, Check.SCHEDULER_HEALTH);
+            case FAILURE_UNKNOWN, DELIVERY_UNCONFIRMED -> List.of(Check.PROVIDER_LOG, Check.SCHEDULER_HEALTH);
             case DUE_UNKNOWN -> List.of(Check.SCHEDULER_HEALTH, Check.PROVIDER_LOG);
             case RESERVATION_UNKNOWN -> List.of(Check.SCHEDULE_CHANGE, Check.SCHEDULER_HEALTH);
             default -> List.<Check>of();
@@ -108,6 +112,8 @@ class ReminderInquiry {
         DATE_MISSING("이 알림에 필요한 일정 날짜가 없습니다."),
         SCHEDULED("아직 다음 발송 예정 시각이 되지 않았습니다."),
         RETRY_DUE("메일 공급자가 재시도를 요청했고 다음 시도를 기다리고 있습니다."),
+        DELIVERY_CLAIMED("발송 작업을 처리 중이며 메일 공급자의 수락 여부는 아직 확인되지 않았습니다."),
+        DELIVERY_UNCONFIRMED("발송 작업의 처리 시간이 지났으며 메일 공급자의 수락 여부는 확인되지 않았습니다."),
         FAILURE_UNKNOWN("발송 실패 기록은 있지만 세부 원인은 확인되지 않습니다."),
         RESERVATION_UNKNOWN("현재 일정에 해당하는 발송 예약을 확인할 수 없습니다."),
         DUE_UNKNOWN("예약 시각이 지났지만 발송이 지연된 원인은 확인되지 않습니다.");
@@ -119,7 +125,7 @@ class ReminderInquiry {
     enum Check { PROVIDER_LOG, SCHEDULER_HEALTH, SCHEDULE_CHANGE }
 
     record Evidence(Campaign.Status status, LocalDate eventDate, boolean enabled, String state,
-                    String lastOutcome, Integer attempts, Long scheduledAt, Long nextAttemptAt) {}
+                    String lastOutcome, Integer attempts, Long scheduledAt, Long nextAttemptAt, Long claimUntil) {}
     record Facts(LocalDate eventDate, String reservationState, Integer attempts, Instant scheduledAt, Instant nextAttemptAt) {}
     record Diagnosis(String verdict, Finding finding, String message, Facts evidence, List<Check> nextChecks) {}
 }
