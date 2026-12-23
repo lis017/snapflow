@@ -16,21 +16,23 @@ function Evidence({ field }: { field?: DraftField }) {
   return <span className="field-evidence">{field.value ? '근거' : '확인 필요'} · {field.evidence}</span>;
 }
 
-function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
+function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSignedOut }: {
   campaign: Campaign | null;
   draft: Draft | null;
   onSuccess: (campaign: Campaign) => void;
+  onReload: (campaign: Campaign) => void;
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const inFlight = useRef(false);
   const registrationKey = useRef<string | null>(null);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || stale) return;
     const form = new FormData(event.currentTarget);
     const payload: CampaignInput = {
       name: String(form.get('name')).trim(),
@@ -50,7 +52,8 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
       if (!campaign) registrationKey.current ??= crypto.randomUUID();
       const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
         method: campaign ? 'PUT' : 'POST',
-        headers: registrationKey.current ? { 'Idempotency-Key': registrationKey.current } : undefined,
+        headers: campaign ? { 'If-Match': '"' + campaign.version + '"' }
+          : registrationKey.current ? { 'Idempotency-Key': registrationKey.current } : undefined,
         body: JSON.stringify(payload),
       });
       onSuccess(saved);
@@ -58,7 +61,25 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (cause instanceof ApiError && cause.status === 409 && !campaign) {
         setError('앞서 저장을 요청한 내용과 다릅니다. 목록에서 저장 여부를 확인해 주세요.');
+      } else if (cause instanceof ApiError && cause.status === 412 && campaign) {
+        setStale(true);
+        setError('다른 화면에서 먼저 저장했습니다. 최신 내용을 불러오면 현재 입력이 바뀝니다.');
       }
+      else setError(errorMessage(cause));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function reload() {
+    if (!campaign || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      onReload(await api<Campaign>('/campaigns/' + campaign.id));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError(errorMessage(cause));
     } finally {
       inFlight.current = false;
@@ -103,7 +124,9 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
         </div>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions">
-          <button className="primary" disabled={busy}>{busy ? '저장 중…' : '저장'}</button>
+          {stale
+            ? <button type="button" className="primary" disabled={busy} onClick={reload}>최신 내용 불러오기</button>
+            : <button className="primary" disabled={busy}>{busy ? '저장 중…' : '저장'}</button>}
           <button type="button" disabled={busy} onClick={onCancel}>취소</button>
         </div>
       </form>
@@ -161,10 +184,14 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
     }
   }
 
-  function saved(campaign: Campaign) {
+  function rememberCampaign(campaign: Campaign) {
     setCampaigns((previous) => previous.some((item) => item.id === campaign.id)
       ? previous.map((item) => item.id === campaign.id ? campaign : item)
       : [campaign, ...previous]);
+  }
+
+  function saved(campaign: Campaign) {
+    rememberCampaign(campaign);
     setEditor(null);
     setDraft(null);
     setNotice('저장했습니다.');
@@ -225,8 +252,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
             </button>)}
           </section>}
-          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id}
+          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id + ':' + editor.version}
             campaign={editor === 'new' ? null : editor} draft={draft} onSuccess={saved}
+            onReload={(latest) => { rememberCampaign(latest); setDraft(null); setEditor(latest); }}
             onCancel={() => { setEditor(null); setDraft(null); }} onSignedOut={onSignedOut} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {

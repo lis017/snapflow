@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CampaignPaginationLoadIT {
     private static final int PAGE_SIZE = 50;
     private static final String OFFSET = """
-            SELECT item.id, item.name, item.status, item.visit_date, item.review_due_date, item.reapply_date
+            SELECT item.id, item.name, item.status, item.visit_date, item.review_due_date, item.reapply_date, item.version
             FROM (SELECT id FROM campaign FORCE INDEX (campaign_owner_idx)
                   WHERE owner_id = 1 ORDER BY id DESC LIMIT 50 OFFSET %d) AS page
             JOIN campaign AS item ON item.id = page.id ORDER BY item.id DESC
@@ -64,7 +64,7 @@ class CampaignPaginationLoadIT {
                                 items = db.sql(OFFSET.formatted(offset)).query((row, i) -> new Campaign(row.getLong("id"),
                                         row.getString("name"), Campaign.Status.valueOf(row.getString("status")),
                                         row.getObject("visit_date", LocalDate.class), row.getObject("review_due_date", LocalDate.class),
-                                        row.getObject("reapply_date", LocalDate.class))).list();
+                                            row.getObject("reapply_date", LocalDate.class), row.getLong("version"))).list();
                             }
                             long nanos = System.nanoTime() - start;
                             assertThat(items.stream().map(Campaign::id)).containsExactlyElementsOf(java.util.stream.IntStream.range(offset, offset + PAGE_SIZE)
