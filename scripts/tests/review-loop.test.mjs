@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { openReviewWorktree, readFindings, runReviewLoop } from '../review-loop.mjs';
+import { applyEdits, openReviewWorktree, readFindings, runReviewLoop } from '../review-loop.mjs';
 import { reviewDecision } from '../review-severity.mjs';
 import { reviewPacket } from '../team-review.mjs';
 
@@ -81,11 +81,23 @@ test('reviewer must attach each finding to a changed file with concrete evidence
   const finding = { severity: 1, path: 'frontend/src/app.ts', line: 7, message: 'wrong date',
     impact: 'the dialog displays the prior day', reproduction: 'open an event at UTC midnight' };
   assert.deepEqual(readFindings({ findings: [finding] }, changed), [finding]);
+  assert.deepEqual(readFindings({ findings: [{ ...finding, line: '7' }] }, changed), [finding]);
   for (const malformed of [null, {}, { findings: [null] }, ...[
     { path: 'README.md' }, { severity: 3 }, { line: 0 }, { reproduction: ' ' },
   ].map(update => ({ findings: [{ ...finding, ...update }] }))]) {
     assert.throws(() => readFindings(malformed, changed), /유효한 판정|findings 배열/);
   }
+});
+
+test('AI can propose a unique source replacement only inside the reported files', () => {
+  const path = 'frontend/src/interval.ts';
+  const sources = new Map([[path, 'return start + days - 1;\n']]);
+  const edit = { path, before: 'start + days - 1', after: 'start + days' };
+  assert.equal(applyEdits(sources, { edits: [edit] }).get(path), 'return start + days;\n');
+  assert.throws(() => applyEdits(sources, { edits: [{ ...edit, path: 'outside.ts' }] }), /허용 파일/);
+  assert.throws(() => applyEdits(sources, { edits: [{ ...edit, before: 'x' }] }), /하나로 특정/);
+  assert.throws(() => applyEdits(new Map([[path, 'same same']]), { edits: [{ ...edit, before: 'same' }] }), /하나로 특정/);
+  assert.equal(sources.get(path), 'return start + days - 1;\n');
 });
 
 test('a linked worktree snapshots real repairs and refuses unrelated or staged changes', () => {
