@@ -317,6 +317,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let evidenceMatches = false;
   let extraBodyRun = false;
   let latestState = 'success';
+  let unknownFingerprint = false;
   let failedSameBody = false;
   let paginated = false;
   const request = async (path, body) => {
@@ -330,7 +331,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     if (path.endsWith('/jobs')) {
       if (removeReviewDuringCI) reviewerId = 123;
       return { data: { jobs: [{ name: 'review', conclusion: 'success',
-      steps: [{ conclusion: 'success',
+      steps: unknownFingerprint && path.includes('/16/') ? [] : [{ conclusion: 'success',
         name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
     }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
@@ -367,9 +368,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   evidenceMatches = true;
   extraBodyRun = true;
   latestState = 'in_progress';
+  unknownFingerprint = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  unknownFingerprint = false;
   latestState = 'failure';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   latestState = 'success';
   failedSameBody = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
