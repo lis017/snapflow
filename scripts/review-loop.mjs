@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
 import { notifyReviewAlert } from './review-alert.mjs';
-import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence } from './review-delivery.mjs';
+import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence, CandidateMoved } from './review-delivery.mjs';
 
 const maxRepairs = 2;
 const maxInputBytes = 160_000;
@@ -335,7 +335,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
     const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
     const budget = { repairs: 0 };
-    const result = await recheckEvidence(() => runOnce(base, workspace, alert, budget));
+    let result;
+    try {
+      result = await recheckEvidence(() => runOnce(base, workspace, alert, budget));
+    } catch (error) {
+      if (!(error instanceof CandidateMoved)) throw error;
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
+      result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
+    }
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
     if (!['verified', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {

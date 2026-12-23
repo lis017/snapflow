@@ -14,6 +14,7 @@ const repository = /^[\w.-]+\/[\w.-]+$/;
 const ref = /^[\w.-]+(?:\/[\w.-]+)*$/;
 const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/|gradle\/|\.mvn\/)|(?:^|\/)(?:db\/migration|auth|security)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:mvnw|gradlew)(?:\.cmd|\.bat)?|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
 export class StaleEvidence extends Error {}
+export class CandidateMoved extends Error {}
 
 export async function recheckEvidence(run) {
   try {
@@ -44,7 +45,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   const api = '/repos/' + repo;
   const baseCurrent = async () => {
     const { data } = await request(api + '/git/ref/heads/' + target);
-    if (data.object.sha !== base) throw new Error('Target SHA changed');
+    if (data.object.sha !== base) throw new CandidateMoved('Target SHA changed');
   };
   let branch = spec.branch;
   let previous;
@@ -52,8 +53,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft || pull.base.repo.full_name !== repo || pull.base.ref !== target
-      || pull.base.sha !== base || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)
-      || (expected && pull.head.sha !== expected)) throw new Error('PR does not match the pinned repository, base and head');
+      || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
+    if (pull.base.sha !== base || (expected && pull.head.sha !== expected)) throw new CandidateMoved('PR head or base changed');
     return pull;
   };
   await baseCurrent();
@@ -81,7 +82,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   if (number) {
     const pull = await inspect();
     if (pull.head.sha !== worktree.initial.head && !worktree.contains(pull.head.sha, worktree.initial.head)) {
-      throw new Error('Existing PR head is outside the reviewed candidate history');
+      throw new CandidateMoved('Existing PR head is outside the reviewed candidate history');
     }
     branch = pull.head.ref;
     previous = pull.head.sha;

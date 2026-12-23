@@ -581,3 +581,21 @@ test('a non-main delivery is rejected before any GitHub requests', async () => {
   await assert.rejects(openDelivery({ repo: 'owner/repo', recipient: 'owner', target: 'release' },
     { base }, base, { request: () => assert.fail('Unsupported target must fail before networking') }), /Invalid delivery/);
 });
+
+test('delivery distinguishes a base move during local verification from a transport failure', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  let currentBase = base;
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 최신 기준을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: currentBase } } }
+    : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: 'feat/demo', sha: head, repo: { full_name: repo } } } };
+  const initial = { head, tree: 'tree' };
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request });
+  currentBase = 'c'.repeat(40);
+  await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+});
