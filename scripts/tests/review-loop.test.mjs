@@ -619,3 +619,20 @@ test('a routine protected approval waits until separate confirmed defects are re
   assert.equal(outcome.status, 'needs-human');
   assert.deepEqual(calls, ['repair', 'confirm']);
 });
+
+test('a body-only re-review cannot restore a remote commit that the maintainer rolled back', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  let remote = head;
+  const initial = { head, tree: 'tree' };
+  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', body: 'PR evidence', base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: 'feat/demo', sha: remote, repo: { full_name: repo } } } };
+  const pin = {};
+  const worktree = { base, initial, contains: () => true };
+  const spec = { repo, recipient: 'owner', pr: 24 };
+  await openDelivery(spec, worktree, base, { request, pin });
+  remote = 'c'.repeat(40);
+  await assert.rejects(openDelivery(spec, worktree, base,
+    { request, pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
+});

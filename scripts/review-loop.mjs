@@ -219,7 +219,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
   let round = 0;
   try {
-    const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef) : null;
+    const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote }) : null;
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     let failureOutput = '';
     function modelReview(candidate, objection, team, pull, failure) {
@@ -344,7 +344,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
     const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
-    const budget = { repairs: 0 };
+    const budget = { repairs: 0, remote: {} };
     let result;
     try {
       result = await recheckEvidence(() => runOnce(base, workspace, alert, budget));

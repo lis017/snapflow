@@ -36,7 +36,7 @@ function gitPush(cwd, repo, branch, head, previous) {
   });
 }
 
-export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush } = {}) {
+export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush, pin = {} } = {}) {
   const { repo, recipient, target = 'main', title, body } = spec;
   let number = spec.pr;
   if (!repository.test(repo) || target !== 'main' || !sha.test(base) || worktree.base !== base
@@ -88,6 +88,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     previous = pull.head.sha;
     reviewedEvidence = evidenceHash(pull);
   }
+  if (Object.hasOwn(pin, 'head') && pin.head !== previous) throw new CandidateMoved('PR branch changed during re-review');
+  pin.head = previous;
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
@@ -120,6 +122,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         worktree.acceptPublished(published);
         push(worktree.cwd, repo, branch, published.head, previous);
         previous = published.head;
+        pin.head = previous;
       }
       if (!number) {
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
