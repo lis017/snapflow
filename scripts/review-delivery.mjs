@@ -231,7 +231,10 @@ async function requiredCI(request, api, pull, base, head, evidence) {
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
     const steps = jobs.jobs.find(job => job.name === 'review')?.steps ?? [];
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
-    if (!fingerprint) return { status: 'checks-pending' };
+    if (!fingerprint) {
+      const failed = run.status === 'completed' && run.conclusion !== 'success';
+      return { status: failed ? 'ci-failed' : 'checks-pending' };
+    }
     if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
     if (run.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
