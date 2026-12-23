@@ -9,6 +9,16 @@ import { reviewDecision } from '../review-severity.mjs';
 import { postReviewAlert } from '../review-alert.mjs';
 import { reviewPacket } from '../team-review.mjs';
 
+function ownerRequests(request) {
+  return async (path, ...args) => {
+    if (path === '/repos/owner/repo') return { data: { owner: { id: 19, login: 'owner', type: 'User' } } };
+    if (path === '/user') return { data: { id: 19 } };
+    const result = await request(path, ...args);
+    if (result.data?.head && !result.data.user) result.data = { ...result.data, user: { id: 19 } };
+    return result;
+  };
+}
+
 test('four levels use the most urgent finding, with advice and pass both non-blocking', () => {
   for (const severity of [0, 1, 2, 3]) {
     const findings = severity === 3 ? [] : [{ severity: 2 }, { severity }];
@@ -454,7 +464,7 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   };
   const initial = { head, tree: 'tree' };
   const open = (pin = {}) => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
-    { base, initial }, base, { request, pin, push: () => assert.fail('The exact candidate branch is already published') });
+    { base, initial }, base, { request: ownerRequests(request), pin, push: () => assert.fail('The exact candidate branch is already published') });
   const pin = {};
   const first = await open(pin);
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
@@ -499,7 +509,7 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   const scope = { base, initial: { head, tree: 'original' }, contains: () => true, materialize: () => repair,
     acceptPublished(value) { local = value.head; } };
   const spec = { repo, recipient: 'owner', pr: 24 };
-  const first = await openDelivery(spec, scope, base, { request, push() {
+  const first = await openDelivery(spec, scope, base, { request: ownerRequests(request), push() {
     assert.equal(local, next);
     remote = next;
     throw new Error('network timed out after write');
@@ -507,10 +517,10 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   const team = { head: next, findings: [], blocked: false };
   assert.equal((await first.publish(repair, team)).candidate.head, next);
   const retry = await openDelivery(spec, { ...scope, initial: repair }, base,
-    { request, push: () => assert.fail('The repair is already published') });
+    { request: ownerRequests(request), push: () => assert.fail('The repair is already published') });
   assert.equal((await retry.publish(repair, team)).candidate.head, next);
   remote = head;
-  const moved = await openDelivery(spec, scope, base, { request, push() {
+  const moved = await openDelivery(spec, scope, base, { request: ownerRequests(request), push() {
     remote = 'e'.repeat(40);
     throw new Error('stale lease');
   } });
@@ -539,7 +549,7 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
   const flow = await openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
     { initial, base, contains: (ancestor, descendant) => ancestor === previous && descendant === head,
       acceptPublished: candidate => assert.equal(candidate.head, head) },
-    base, { request, push(_, __, ___, published, expected) {
+    base, { request: ownerRequests(request), push(_, __, ___, published, expected) {
       assert.equal(expected, previous);
       remote = published;
       pushes++;
@@ -567,7 +577,7 @@ test('prepublication repair retains a newer base already merged into the local c
     { initial, base, contains: (ancestor, descendant) => ancestor === previous && [head, published.head].includes(descendant),
       materialize(candidate) { assert.equal(candidate, fixed); return published; },
       acceptPublished: candidate => assert.equal(candidate, published) },
-    base, { request, push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
+    base, { request: ownerRequests(request), push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
   assert.equal((await flow.publish(fixed, { head: fixed.head, findings: [], blocked: false })).candidate.head, published.head);
 });
 
@@ -696,7 +706,7 @@ test('delivery distinguishes a base move during local verification from a transp
     : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: 'feat/demo', sha: head, repo: { full_name: repo } } } };
   const initial = { head, tree: 'tree' };
-  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request });
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
   currentBase = 'c'.repeat(40);
   await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
@@ -739,10 +749,10 @@ test('a body-only re-review cannot restore a remote commit that the maintainer r
   const pin = {};
   const worktree = { base, initial, contains: () => assert.fail('Compare the pinned SHA before inspecting unfetched ancestry') };
   const spec = { repo, recipient: 'owner', pr: 24 };
-  await openDelivery(spec, worktree, base, { request, pin });
+  await openDelivery(spec, worktree, base, { request: ownerRequests(request), pin });
   remote = 'c'.repeat(40);
   await assert.rejects(openDelivery(spec, worktree, base,
-    { request, pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
+    { request: ownerRequests(request), pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
 });
 
 test('owner-decision confirmation receives the exact published PR evidence', async () => {
@@ -804,7 +814,7 @@ test('a base move during a PR-branch push retains the candidate without approvin
   const delivery = await openDelivery({ repo, recipient: 'owner', pr: 24 },
     { base, initial, contains: (ancestor, descendant) => ancestor === oldHead && descendant === head,
       acceptPublished: () => {} },
-    base, { request, push(_, __, ___, candidate) {
+    base, { request: ownerRequests(request), push(_, __, ___, candidate) {
       writes++;
       remote = candidate;
       remoteBase = 'd'.repeat(40);
@@ -830,7 +840,7 @@ test('a new PR is not opened when main advances during the branch push', async (
     return { data: path.includes('/git/ref/heads/main') ? { object: { sha: remoteBase } } : [] };
   };
   const delivery = await openDelivery({ repo, recipient: 'owner', branch: 'feat/test', title: 'Test', body },
-    { base, initial, acceptPublished: () => {} }, base, { request, push() { remoteBase = 'c'.repeat(40); } });
+    { base, initial, acceptPublished: () => {} }, base, { request: ownerRequests(request), push() { remoteBase = 'c'.repeat(40); } });
   await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
 
@@ -852,7 +862,7 @@ test('a posted review cannot yield a verified receipt after main advances', asyn
     return { data: { number: 24, state: 'open', body: 'Acceptance evidence',
       base: { ref: 'main', sha: base, repo: { full_name: repo } }, head: { ref: 'feat/test', sha: head, repo: { full_name: repo } } } };
   };
-  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request });
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
   await assert.rejects(flow.receipt(head), CandidateMoved);
   assert.equal(superseded, true);
 });
@@ -940,4 +950,14 @@ test('a matching prior owner record is rechecked before returning from deduplica
     if (pull.body !== 'reviewed') throw new Error('candidate evidence changed');
   }), /candidate evidence changed/);
   assert.equal(comments.length, 1);
+});
+
+test('same-repository PRs opened by collaborators cannot enter automatic delivery', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  const request = ownerRequests(async path => path.includes('/git/ref/heads/main')
+    ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', user: { id: 29 }, head: { sha: head } } });
+  await assert.rejects(openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial: { head } }, base, { request }),
+    /opened by the repository owner/);
 });

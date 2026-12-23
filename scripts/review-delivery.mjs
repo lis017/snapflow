@@ -43,6 +43,11 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)
     || (number !== undefined && (!Number.isSafeInteger(number) || number < 1))) throw new Error('Invalid delivery configuration or stale base');
   const api = '/repos/' + repo;
+  const [repositoryInfo, actor] = await Promise.all([request(api), request('/user')]);
+  const owner = repositoryInfo.data.owner;
+  if (owner?.type !== 'User' || owner.login !== recipient || owner.id !== actor.data.id) {
+    throw new Error('Automatic delivery requires the personal repository owner account');
+  }
   const baseCurrent = async () => {
     const { data } = await request(api + '/git/ref/heads/' + target);
     if (data.object.sha !== base) throw new CandidateMoved('Target SHA changed');
@@ -61,6 +66,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft) throw new CandidateMoved('PR is closed or draft');
+    if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
     if (pull.base.sha !== base || (expected && pull.head.sha !== expected)) throw new CandidateMoved('PR head or base changed');
