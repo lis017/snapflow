@@ -139,7 +139,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     if (issue && (!otherBlockers.length || (issue.id !== 'sensitive-change' && !editableOthers.length))) {
       if (issue.id === 'sensitive-change') {
         if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
-        if (!candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
+        if (candidate.sensitive?.[0] !== issue.path || issue.line !== 1 || issue.severity !== 1) {
+          return outcome('invalid-human-decision');
+        }
       }
       const confirmation = confirmHuman?.(candidate, issue, pr.findings, pull);
       if (sameFinding(issue, confirmation?.humanDecision) && issue.id === confirmation.humanDecision.id) {
@@ -202,12 +204,9 @@ export function openReviewWorktree(workspace, baseRef) {
     if (snapshot().tree !== expected.tree) throw new Error('검수 중 후보 내용이 변경됐습니다.');
   }
   const hasLocation = (head, issue) => {
-    const source = revision => spawnSync('git', ['show', revision + ':' + issue.path], {
-      cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024,
-    });
-    const currentSource = source(head);
-    const file = currentSource.status === 0 ? currentSource : source(base);
-    return file.status === 0 && issue.line <= file.stdout.replace(/\r?\n$/, '').split(/\r?\n/).length;
+    if (!changed(head).has(issue.path)) return false;
+    const source = [head, base].find(ref => git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path));
+    return !!source && issue.line <= git('show', source + ':' + issue.path).replace(/\r?\n$/, '').split(/\r?\n/).length;
   };
   function materialize(expected) {
     assertCandidate(expected);
@@ -241,7 +240,14 @@ export function openReviewWorktree(workspace, baseRef) {
     assertCandidate(root);
   }
   const current = () => anchor;
-  return { cwd, base, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  const preflight = head => {
+    const result = spawnSync('git', ['diff', '--check', base, head, '--'], {
+      cwd, encoding: 'utf8', windowsHide: true,
+    });
+    if (result.error) throw result.error;
+    return { passed: result.status === 0, output: (result.stdout + '\n' + result.stderr).trim() };
+  };
+  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
@@ -376,6 +382,11 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       },
       verify(candidate) {
         worktree.assertCandidate(candidate);
+        if (candidate.sensitive?.length) {
+          const check = worktree.preflight(candidate.head);
+          failureOutput = check.output;
+          return check.passed;
+        }
         const result = spawnSync(process.execPath, ['scripts/verify.mjs'], {
           cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 12 * 1024 * 1024,
         });
@@ -404,10 +415,16 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
+    if (result.issue.id === 'sensitive-change' && delivery?.number) {
+      const ci = await delivery.protectedCI(result.head);
+      if (ci !== 'ci-passed') return { ...result, status: ci };
+    }
     const alert = await delivery?.alertHead(result.head);
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
-    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);
+    const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
+    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
+      result.issue, alert.assertEvidence, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
@@ -432,7 +449,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
-    if (!['verified', 'ready-to-merge', 'merged'].includes(result.status)) process.exitCode = 1;
+    if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

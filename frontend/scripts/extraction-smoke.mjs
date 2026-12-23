@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const { SMOKE_BASE_URL, BROWSER_EXECUTABLE } = process.env;
+const { SMOKE_BASE_URL, BROWSER_EXECUTABLE, EXTRACTION_WAIT_BASELINE } = process.env;
+const baselineWait = EXTRACTION_WAIT_BASELINE === '1';
 if (!SMOKE_BASE_URL || !BROWSER_EXECUTABLE) {
   throw new Error('Set SMOKE_BASE_URL and BROWSER_EXECUTABLE for an isolated local app.');
 }
@@ -23,13 +24,23 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   let submitted;
+  let extractionRequests = 0;
+  let hold;
   await page.route('**/api/campaigns/extract', async (route) => {
+    extractionRequests++;
     const request = route.request();
     submitted = {
       contentType: request.headers()['content-type'],
       base64: request.postDataBuffer().toString('base64'),
     };
-    await route.fulfill({ json: draft });
+    const current = hold;
+    current?.started();
+    await current?.release;
+    try {
+      await route.fulfill({ json: draft });
+    } finally {
+      current?.finished();
+    }
   });
 
   await page.goto(base.href);
@@ -38,12 +49,80 @@ try {
   await page.getByLabel('비밀번호', { exact: true }).fill(randomUUID());
   await page.getByRole('button', { name: '가입하고 시작하기' }).click();
 
-  async function textDraft() {
+  const blankPng = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 100;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, 100, 100);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const image = { name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(blankPng, 'base64') };
+  const startExtraction = page.getByRole('button', { name: 'AI로 등록' });
+  const photo = page.getByLabel('사진 선택하고 분석', { exact: true });
+  const draftHeading = page.getByRole('heading', { name: 'AI 초안 확인' });
+
+  async function requestTextDraft() {
     await page.getByRole('button', { name: 'AI로 등록' }).click();
+    await page.getByRole('button', { name: '텍스트', exact: true }).click();
     await page.getByLabel('문자 내용').fill(source);
     await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
     await page.getByRole('button', { name: '분석하고 검토하기' }).click();
-    await page.getByRole('heading', { name: 'AI 초안 확인' }).waitFor();
+  }
+
+  async function textDraft() {
+    await requestTextDraft();
+    await draftHeading.waitFor();
+  }
+
+  const cases = [
+    ['text', '취소'], ['text', '직접 등록'],
+    ['photo', '취소'], ['photo', '직접 등록'],
+  ];
+  for (const [input, action] of cases) {
+    const started = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    hold = { started: started.resolve, release: released.promise, finished: finished.resolve };
+    const extraction = (request) => request.url().endsWith('/api/campaigns/extract');
+    const request = page.waitForRequest(extraction);
+    const requestsBefore = extractionRequests;
+    if (input === 'text') await requestTextDraft();
+    else {
+      await startExtraction.click();
+      await photo.setInputFiles(image);
+    }
+    await request;
+    await started.promise;
+    const button = page.getByRole('button', { name: action, exact: true });
+    const available = await button.isEnabled();
+    try {
+      assert.equal(available, !baselineWait);
+      if (!baselineWait) {
+        const [aborted] = await Promise.all([
+          page.waitForEvent('requestfailed', { predicate: extraction }),
+          button.click(),
+        ]);
+        assert.match(aborted.failure().errorText, /ERR_ABORTED/);
+        if (action === '취소') await startExtraction.waitFor();
+        else await page.getByRole('heading', { name: '체험단 등록', exact: true }).waitFor();
+      }
+    } finally {
+      released.resolve();
+    }
+    await finished.promise;
+    hold = undefined;
+    if (baselineWait) await draftHeading.waitFor();
+    else assert.equal(await draftHeading.count(), 0);
+    assert.equal(extractionRequests, requestsBefore + 1);
+    assert.deepEqual(await savedCampaigns(), []);
+    console.log('EXTRACTION_WAIT_REPLAY ' + JSON.stringify({
+      mode: baselineWait ? 'baseline' : 'guarded', input, action, availableWhilePending: available,
+      draftAfterRelease: await draftHeading.isVisible(), savedBeforeConfirmation: 0,
+    }));
+    if (baselineWait || action === '직접 등록') {
+      await page.getByRole('button', { name: '취소', exact: true }).click();
+    }
   }
 
   async function savedCampaigns() {
@@ -69,18 +148,8 @@ try {
   assert.equal((await savedCampaigns()).length, 1);
 
   await page.getByRole('button', { name: 'AI로 등록' }).click();
-  await page.getByRole('button', { name: '스크린샷', exact: true }).click();
-  const blankPng = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 100;
-    const context = canvas.getContext('2d');
-    context.fillStyle = 'white';
-    context.fillRect(0, 0, 100, 100);
-    return canvas.toDataURL().split(',')[1];
-  });
-  await page.getByLabel('스크린샷', { exact: true }).setInputFiles({
-    name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(blankPng, 'base64'),
-  });
+  await page.getByRole('button', { name: '사진 가리기', exact: true }).click();
+  await page.getByLabel('스크린샷', { exact: true }).setInputFiles(image);
   const preview = page.locator('canvas[aria-label="전송할 스크린샷"]');
   await preview.waitFor();
   const bounds = await preview.boundingBox();
@@ -105,14 +174,31 @@ try {
   assert.deepEqual(pixels, [[0, 0, 0, 255], [255, 255, 255, 255]]);
   await page.getByRole('button', { name: '취소', exact: true }).click();
 
+  await page.getByRole('button', { name: 'AI로 등록' }).click();
+  const beforePhoto = extractionRequests;
+  await photo.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic') });
+  await page.getByRole('alert').filter({ hasText: '5MB 이하' }).waitFor();
+  assert.equal(extractionRequests, beforePhoto);
+  await photo.setInputFiles(image);
+  const table = page.getByRole('table', { name: '등록 초안' });
+  await table.waitFor();
+  assert.equal(extractionRequests, beforePhoto + 1);
+  assert.equal((await savedCampaigns()).length, 1);
+  assert.equal(await table.getByLabel('체험단 이름', { exact: true }).inputValue(), draft.name.value);
+  assert.equal(await table.getByLabel('재지원 가능일', { exact: true }).inputValue(), '');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await table.getByLabel('체험단 이름', { exact: true }).fill('사진으로 등록한 가상 체험단');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('heading', { name: '사진으로 등록한 가상 체험단' }).waitFor();
+  assert.equal((await savedCampaigns()).length, 2);
+
   await page.unroute('**/api/campaigns/extract');
   await page.getByRole('button', { name: 'AI로 등록' }).click();
-  await page.getByLabel('문자 내용').fill(source);
-  await page.getByRole('button', { name: '분석하고 검토하기' }).click();
+  await photo.setInputFiles(image);
   await page.getByRole('alert').filter({ hasText: '비활성화' }).waitFor();
   await page.getByRole('button', { name: '직접 등록', exact: true }).click();
   await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
-  assert.equal((await savedCampaigns()).length, 1);
+  assert.equal((await savedCampaigns()).length, 2);
 
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
@@ -127,7 +213,7 @@ try {
   await page.getByRole('status').filter({ hasText: '이메일 알림을 껐습니다.' }).waitFor();
 
   assert.deepEqual(pageErrors, []);
-  console.log('Browser fixture passed: draft, explicit save, duplicate review, image mask, manual fallback, and reminder setting persistence');
+  console.log('Browser fixture passed: pending text/photo, draft, explicit save, duplicate review, image mask, direct photo table and save, manual fallback, and reminder setting persistence');
 } finally {
   await browser.close();
 }

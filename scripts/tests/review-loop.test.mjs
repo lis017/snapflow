@@ -9,6 +9,16 @@ import { reviewDecision } from '../review-severity.mjs';
 import { postReviewAlert } from '../review-alert.mjs';
 import { reviewPacket } from '../team-review.mjs';
 
+function ownerRequests(request) {
+  return async (path, ...args) => {
+    if (path === '/repos/owner/repo') return { data: { owner: { id: 19, login: 'owner', type: 'User' } } };
+    if (path === '/user') return { data: { id: 19 } };
+    const result = await request(path, ...args);
+    if (result.data?.head && !result.data.user) result.data = { ...result.data, user: { id: 19 } };
+    return result;
+  };
+}
+
 test('four levels use the most urgent finding, with advice and pass both non-blocking', () => {
   for (const severity of [0, 1, 2, 3]) {
     const findings = severity === 3 ? [] : [{ severity: 2 }, { severity }];
@@ -64,22 +74,27 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   const comments = [];
   let head = 'original';
   let body = 'reviewed requirements';
-  const request = async (path, input) => {
+  const request = async (path, input, method) => {
     if (path === '/user') return { data: { id: 11 } };
     if (path === '/repos/owner/repo/pulls/21') return { data: { state: 'open', head: { sha: head }, body } };
-    if (input) comments.push({ user: { id: 11 }, body: input.body });
+    if (method === 'PATCH') { comments[0].body = input.body; return { data: comments[0] }; }
+    if (input) comments.push({ id: 9, user: { id: 11 }, body: input.body });
     return { data: comments };
   };
   await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue), /requires the reviewed candidate/);
-  await postReviewAlert(request, spec, 'original', 'original', issue);
-  await postReviewAlert(request, spec, 'original', 'original', issue);
+  await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
+  await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
+  assert.match(comments[0].body, /후보의 자체 실행 결과/);
   assert.equal(comments.length, 1);
-  assert.match(comments[0].body, /@maintainer.*P1/);
+  assert.match(comments[0].body, /담당자 maintainer.*P1/);
   assert.match(comments[0].body, /original/);
   body = 'edited requirements';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
   }), /owner alert evidence changed/);
+  await postReviewAlert(request, spec, 'original', 'original', issue);
+  assert.equal(comments.length, 1);
+  assert.doesNotMatch(comments[0].body, /@maintainer/);
   head = 'new-candidate';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue), /has moved/);
   assert.equal(comments.length, 1);
@@ -223,6 +238,18 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     writeFileSync(join(linked, source), 'export const value = 4;\n');
     git(linked, 'add', '--', source);
     assert.throws(() => worktree.snapshot(), /허용 범위/);
+    git(main, 'rm', 'README.md');
+    git(main, 'commit', '-qm', 'Remove previously tracked file');
+    const deletion = git(main, 'rev-parse', 'HEAD');
+    assert.equal(worktree.preflight(deletion).passed, true);
+    writeFileSync(join(main, source), 'export const value = 4;  \n');
+    git(main, 'commit', '-qam', 'Add trailing whitespace');
+    const whitespace = worktree.preflight(git(main, 'rev-parse', 'HEAD'));
+    assert.equal(whitespace.passed, false);
+    assert.match(whitespace.output, /trailing whitespace/);
+    assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 1 }), true);
+    assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 9 }), false);
+    assert.equal(worktree.hasLocation(deletion, { path: 'absent.md', line: 1 }), false);
   } finally {
     rmSync(scratch, { force: true, recursive: true });
   }
@@ -272,6 +299,10 @@ test('independent review cannot approve a protected file without matched approva
   };
   const review = pr => (_, __, team) => ({ team, pr });
   assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [] }) })).status, 'needs-agreement');
+  const wrongLevel = { ...issue, severity: 0, line: 2 };
+  assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [wrongLevel], humanDecision: wrongLevel }),
+    confirmHuman: () => assert.fail('Routine authorization must identify the exact P1 location'),
+  })).status, 'invalid-human-decision');
   assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [] }) })).status, 'needs-agreement');
   assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [issue], humanDecision: issue }),
     confirmHuman: () => ({ humanDecision: issue }),
@@ -294,30 +325,40 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let protectedFile = true;
   let ready = false;
   let merged = false;
+  let landedTree = 'same-verified-tree';
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
+  let removeReviewDuringCI = false;
   let remoteHead = head;
   let runBase = base;
   let evidenceMatches = false;
   let extraBodyRun = false;
   let latestState = 'success';
+  let unknownFingerprint = false;
+  let cancelledVerify = false;
+  let failedSameBody = false;
+  let paginated = false;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
       state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
-    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
+    if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
     assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
-    if (path.endsWith('/jobs')) return { data: { jobs: [{ name: 'review', conclusion: 'success',
-      steps: [{ conclusion: 'success',
-        name: 'Reviewed PR body ' + (evidenceMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] }] } };
-    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other', 'pr-review'] : ['pr-review'])] : ['verify']).map(name => ({
-      id: name === 'other' ? 16 : 15, path: '.github/workflows/' + (name === 'other' ? 'pr-review' : name) + '.yml', head_sha: head, head_branch: 'feat/demo',
+    if (path.endsWith('/jobs')) {
+      if (removeReviewDuringCI) reviewerId = 123;
+      return { data: { jobs: [{ name: 'review', conclusion: 'success',
+      steps: unknownFingerprint && path.includes('/16/') ? [] : [{ conclusion: 'success',
+        name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
+    }
+    if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
+    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
+      id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name.includes('verify') ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
-      conclusion: name === 'other' ? latestState : 'success',
+      conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
-    return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
+    return { data: { number: 8, state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
@@ -345,21 +386,42 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   evidenceMatches = true;
   extraBodyRun = true;
   latestState = 'in_progress';
+  unknownFingerprint = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   latestState = 'failure';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  evidenceMatches = false;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
+  evidenceMatches = true;
+  latestState = 'cancelled';
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  unknownFingerprint = false;
+  latestState = 'failure';
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   latestState = 'success';
+  failedSameBody = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  failedSameBody = false;
+  paginated = true;
+  cancelledVerify = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  removeReviewDuringCI = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'review-record-required');
+  reviewerId = 99;
+  removeReviewDuringCI = false;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   evidenceMatches = false;
-  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
-  evidenceMatches = true;
-  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
-  liveBody = 'edited before manual merge';
-  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
-  liveBody = 'reviewed acceptance';
+  liveBody = 'edited after the merge';
   reviewerId = 123;
-  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-unverified', sha: landed });
+  reviewerId = 99;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
+  landedTree = 'different-tree';
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-mismatch', sha: landed, reviewedTreeMatches: false });
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {
@@ -379,7 +441,8 @@ test('a severe product decision outside protected files still needs two matching
 test('build and dependency metadata require owner approval', async () => {
   const { isSensitive } = await import('../review-delivery.mjs');
   for (const path of ['build.gradle', 'backend/build.gradle.kts', 'settings.gradle.kts',
-    'gradle/libs.versions.toml', 'gradlew', 'gradlew.bat', 'backend/mvnw.cmd', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'backend/pom.xml']) {
+    'gradle/libs.versions.toml', 'backend/gradle/wrapper/gradle-wrapper.properties',
+    'backend/.mvn/wrapper/maven-wrapper.properties', 'gradlew', 'gradlew.bat', 'backend/mvnw.cmd', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'frontend/npm-shrinkwrap.json', 'pnpm-workspace.yaml', 'backend/pom.xml']) {
     assert.equal(isSensitive(path), true, path);
   }
   assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
@@ -406,13 +469,16 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     return { data: pull };
   };
   const initial = { head, tree: 'tree' };
-  const open = () => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
-    { base, initial }, base, { request, push: () => assert.fail('The exact candidate branch is already published') });
-  const first = await open();
+  const open = (pin = {}) => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
+    { base, initial }, base, { request: ownerRequests(request), pin, push: () => assert.fail('The exact candidate branch is already published') });
+  const pin = {};
+  const first = await open(pin);
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   const alert = await first.alertHead(head);
   assert.equal(alert.head, head);
   assert.doesNotThrow(() => alert.assertEvidence(pull));
+  assert.throws(() => alert.assertEvidence({ ...pull, head: { ...pull.head, sha: 'd'.repeat(40) } }),
+    /target SHA changed/);
   assert.throws(() => alert.assertEvidence({ ...pull, base: { ...pull.base, sha: 'c'.repeat(40) } }),
     /target SHA changed/);
   const retry = await open();
@@ -421,7 +487,12 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   pull.body = body + '\nChanged acceptance criteria';
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
   pull.body = null;
-  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
+  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
+  const reopened = await open();
+  await assert.rejects(reopened.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
+  pull.state = 'closed';
+  hasPull = false;
+  await assert.rejects(open(pin), /PR is closed or draft/);
   assert.equal(created, 1);
 });
 
@@ -435,23 +506,31 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   ].join('\n');
   let remote = head;
   let local = head;
-  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
+  const request = async path => path.includes('/matching-refs/')
+    ? { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] }
+    : path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
     : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
   const repair = { head: next, tree: 'fixed' };
   const scope = { base, initial: { head, tree: 'original' }, contains: () => true, materialize: () => repair,
     acceptPublished(value) { local = value.head; } };
   const spec = { repo, recipient: 'owner', pr: 24 };
-  const first = await openDelivery(spec, scope, base, { request, push() {
+  const first = await openDelivery(spec, scope, base, { request: ownerRequests(request), push() {
     assert.equal(local, next);
     remote = next;
     throw new Error('network timed out after write');
   } });
   const team = { head: next, findings: [], blocked: false };
-  await assert.rejects(first.publish(repair, team), /network timed out/);
+  assert.equal((await first.publish(repair, team)).candidate.head, next);
   const retry = await openDelivery(spec, { ...scope, initial: repair }, base,
-    { request, push: () => assert.fail('The repair is already published') });
+    { request: ownerRequests(request), push: () => assert.fail('The repair is already published') });
   assert.equal((await retry.publish(repair, team)).candidate.head, next);
+  remote = head;
+  const moved = await openDelivery(spec, scope, base, { request: ownerRequests(request), push() {
+    remote = 'e'.repeat(40);
+    throw new Error('stale lease');
+  } });
+  await assert.rejects(moved.publish(repair, team), /PR branch changed before its update/);
 });
 
 test('a new PR retry fast-forwards an ancestor branch even when its tree already matches', async () => {
@@ -476,7 +555,7 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
   const flow = await openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
     { initial, base, contains: (ancestor, descendant) => ancestor === previous && descendant === head,
       acceptPublished: candidate => assert.equal(candidate.head, head) },
-    base, { request, push(_, __, ___, published, expected) {
+    base, { request: ownerRequests(request), push(_, __, ___, published, expected) {
       assert.equal(expected, previous);
       remote = published;
       pushes++;
@@ -504,7 +583,7 @@ test('prepublication repair retains a newer base already merged into the local c
     { initial, base, contains: (ancestor, descendant) => ancestor === previous && [head, published.head].includes(descendant),
       materialize(candidate) { assert.equal(candidate, fixed); return published; },
       acceptPublished: candidate => assert.equal(candidate, published) },
-    base, { request, push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
+    base, { request: ownerRequests(request), push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
   assert.equal((await flow.publish(fixed, { head: fixed.head, findings: [], blocked: false })).candidate.head, published.head);
 });
 
@@ -518,7 +597,7 @@ test('production merge polling uses a saved receipt and surfaces blocked results
     merge: async saved => {
       assert.equal(saved, receipt);
       attempts++;
-      return { status: attempts === 2 ? 'merged' : 'checks-pending' };
+      return { status: attempts === 2 ? 'merged' : 'ci-evidence-missing' };
     },
     delay: async interval => { assert.equal(interval, 15_000); waits++; },
   });
@@ -633,7 +712,7 @@ test('delivery distinguishes a base move during local verification from a transp
     : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: 'feat/demo', sha: head, repo: { full_name: repo } } } };
   const initial = { head, tree: 'tree' };
-  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request });
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
   currentBase = 'c'.repeat(40);
   await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
@@ -676,10 +755,10 @@ test('a body-only re-review cannot restore a remote commit that the maintainer r
   const pin = {};
   const worktree = { base, initial, contains: () => assert.fail('Compare the pinned SHA before inspecting unfetched ancestry') };
   const spec = { repo, recipient: 'owner', pr: 24 };
-  await openDelivery(spec, worktree, base, { request, pin });
+  await openDelivery(spec, worktree, base, { request: ownerRequests(request), pin });
   remote = 'c'.repeat(40);
   await assert.rejects(openDelivery(spec, worktree, base,
-    { request, pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
+    { request: ownerRequests(request), pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
 });
 
 test('owner-decision confirmation receives the exact published PR evidence', async () => {
@@ -718,4 +797,173 @@ test('multiple protected defects do not suppress independent confirmation of a g
   });
   assert.equal(result.status, 'needs-human');
   assert.equal(result.issue, issue);
+});
+
+test('a base move during a PR-branch push retains the candidate without approving it', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const oldHead = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo';
+  const initial = { head, tree: 'verified-tree' };
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 새 기준에서 다시 검수하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = oldHead;
+  let remoteBase = base;
+  let writes = 0;
+  const request = async (path, input) => {
+    assert.equal(input, undefined, 'A moved base cannot receive a review or approval');
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: remoteBase, repo: { full_name: repo } },
+      head: { ref: 'feat/demo', sha: remote, repo: { full_name: repo } } } };
+  };
+  const delivery = await openDelivery({ repo, recipient: 'owner', pr: 24 },
+    { base, initial, contains: (ancestor, descendant) => ancestor === oldHead && descendant === head,
+      acceptPublished: () => {} },
+    base, { request: ownerRequests(request), push(_, __, ___, candidate) {
+      writes++;
+      remote = candidate;
+      remoteBase = 'd'.repeat(40);
+    } });
+  await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+  assert.equal(remote, head);
+  assert.equal(writes, 1);
+  await assert.rejects(delivery.receipt(head), CandidateMoved);
+});
+
+test('a new PR is not opened when main advances during the branch push', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  const initial = { head, tree: 'tree' };
+  let remoteBase = base;
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 검수한 기준을 다시 확인하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  const request = async (path, input) => {
+    assert.equal(input, undefined, 'A stale main cannot receive a new pull request');
+    return { data: path.includes('/git/ref/heads/main') ? { object: { sha: remoteBase } } : [] };
+  };
+  const delivery = await openDelivery({ repo, recipient: 'owner', branch: 'feat/test', title: 'Test', body },
+    { base, initial, acceptPublished: () => {} }, base, { request: ownerRequests(request), push() { remoteBase = 'c'.repeat(40); } });
+  await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+});
+
+test('a posted review cannot yield a verified receipt after main advances', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  const initial = { head, tree: 'tree' };
+  let remoteBase = base;
+  let superseded = false;
+  const request = async (path, input, method) => {
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    if (method === 'PUT') {
+      assert.match(path, /reviews\/12$/);
+      assert.match(input.body, /효력을 잃었습니다/);
+      superseded = true;
+      return { data: { id: 12 } };
+    }
+    if (input) { remoteBase = 'c'.repeat(40); return { data: { id: 12 } }; }
+    return { data: { number: 24, state: 'open', body: 'Acceptance evidence',
+      base: { ref: 'main', sha: base, repo: { full_name: repo } }, head: { ref: 'feat/test', sha: head, repo: { full_name: repo } } } };
+  };
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
+  await assert.rejects(flow.receipt(head), CandidateMoved);
+  assert.equal(superseded, true);
+});
+
+test('overlapping Windows and direct alerts serialize their GitHub lookup and write', async t => {
+  const { withOwnerAlertLock } = await import('../review-alert.mjs');
+  const scratch = mkdtempSync(join(tmpdir(), 'review-alert-lock-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const lock = join(scratch, 'fixture.sqlite');
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'same-exception', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  const comments = [];
+  let observations = 0;
+  const request = async (path, payload) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
+    if (payload) comments.push({ id: 7, user: { id: 9 }, body: payload.body });
+    else {
+      observations++;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { data: comments };
+  };
+  const notify = () => withOwnerAlertLock(() => postReviewAlert(request, spec, 'head', 'head', issue), lock);
+  await Promise.all([notify(), notify()]);
+  assert.equal(observations, 2);
+  assert.equal(comments.length, 1);
+});
+
+test('an alert made obsolete during the GitHub write is marked superseded', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  let head = 'old';
+  let lastBody;
+  const request = async (path, payload, method) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: head }, body: 'evidence' } };
+    if (method === 'PATCH') { lastBody = payload.body; return { data: { id: 17, body: lastBody } }; }
+    if (payload) { assert.doesNotMatch(payload.body, /@owner/); head = 'new'; return { data: { id: 17 } }; }
+    return { data: [] };
+  };
+  await assert.rejects(postReviewAlert(request, spec, 'old', 'old', issue), /has moved/);
+  assert.match(lastBody, /효력을 잃었습니다/);
+  assert.doesNotMatch(lastBody, /@owner/);
+});
+
+test('a transient read failure after notification does not retract an owner request', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  let posted = false;
+  const request = async (path, payload, method) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) {
+      if (posted) throw new Error('GitHub HTTP 503');
+      return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
+    }
+    assert.notEqual(method, 'PATCH');
+    if (payload) { posted = true; return { data: { id: 17 } }; }
+    return { data: [] };
+  };
+  await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue), /503/);
+  assert.equal(posted, true);
+});
+
+test('a matching prior owner record is rechecked before returning from deduplication', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'decide', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  const comments = [];
+  let evidence = 'reviewed';
+  let changeDuringLookup = false;
+  const request = async (path, input) => {
+    if (path === '/user') return { data: { id: 1 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: evidence } };
+    if (input) {
+      const comment = { id: 2, user: { id: 1 }, body: input.body };
+      comments.push(comment);
+      return { data: comment };
+    }
+    if (changeDuringLookup) evidence = 'new';
+    return { data: comments };
+  };
+  await postReviewAlert(request, spec, 'head', 'head', issue);
+  changeDuringLookup = true;
+  await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue, pull => {
+    if (pull.body !== 'reviewed') throw new Error('candidate evidence changed');
+  }), /candidate evidence changed/);
+  assert.equal(comments.length, 1);
+});
+
+test('same-repository PRs opened by collaborators cannot enter automatic delivery', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  const request = ownerRequests(async path => path.includes('/git/ref/heads/main')
+    ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', user: { id: 29 }, head: { sha: head } } });
+  await assert.rejects(openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial: { head } }, base, { request }),
+    /opened by the repository owner/);
 });

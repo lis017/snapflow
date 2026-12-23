@@ -1,9 +1,13 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 
-export async function notifyReviewAlert(spec, originalHead, candidate, finding, assertEvidence) {
+export async function notifyReviewAlert(spec, originalHead, candidate, finding, assertEvidence, candidateDefinesCI = false) {
   const { repo, pr, recipient } = spec;
   if (!/^[a-zA-Z0-9-]+\/[\w][\w.-]*$/.test(repo) || !Number.isSafeInteger(pr) || pr < 1
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)) throw new Error('Invalid GitHub alert destination');
@@ -11,7 +15,36 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
     || ![0, 1].includes(finding.severity) || !Number.isSafeInteger(finding.line) || finding.line < 1) {
     throw new Error('Invalid GitHub alert finding');
   }
-  await postReviewAlert(githubRequest(), { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence);
+  const request = githubRequest();
+  await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
+    originalHead, candidate, finding, assertEvidence, candidateDefinesCI), undefined, repo + '/' + pr);
+}
+
+export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow-owner-alert-lock.sqlite'), key = 'default') {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file, { timeout: 1000 });
+  const token = randomUUID();
+  let acquired = false;
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS alert_claims (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, token TEXT NOT NULL)');
+    const read = db.prepare('SELECT pid, token FROM alert_claims WHERE key = ?');
+    const remove = db.prepare('DELETE FROM alert_claims WHERE key = ? AND token = ?');
+    const claim = db.prepare('INSERT OR IGNORE INTO alert_claims VALUES (?, ?, ?)');
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const previous = read.get(key);
+      if (previous) {
+        try { process.kill(previous.pid, 0); }
+        catch (error) { if (error.code === 'ESRCH') remove.run(key, previous.token); }
+      }
+      acquired = claim.run(key, process.pid, token).changes === 1;
+      if (acquired) return await action();
+      if (attempt < 119) await wait(250);
+    }
+    throw new Error('Another local run is posting this PR owner alert');
+  } finally {
+    if (acquired) db.prepare('DELETE FROM alert_claims WHERE key = ? AND token = ?').run(key, token);
+    db.close();
+  }
 }
 
 export function githubRequest() {
@@ -40,23 +73,54 @@ export function githubRequest() {
   };
 }
 
-export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence) {
+export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence, candidateDefinesCI = false) {
   if (candidate !== originalHead) throw new Error('Owner alert requires the reviewed candidate on the PR');
-  const marker = `<!-- snapflow-review:${originalHead}:${finding.id}:${finding.path}:${finding.line} -->`;
   const comments = `/repos/${repo}/issues/${pr}/comments`;
-  const requireCurrent = async () => {
-    const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
-    if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
+  const readPull = async () => (await request('/repos/' + repo + '/pulls/' + pr)).data;
+  const assertCurrent = pull => {
     assertEvidence?.(pull);
+    if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
+    return pull;
   };
-  await requireCurrent();
+  const requireCurrent = async () => assertCurrent(await readPull());
+  const reviewed = await requireCurrent();
+  const digest = createHash('sha256').update(reviewed.body ?? '').digest('hex');
+  const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
+  const evidence = '기준 ' + (reviewed.base?.sha ?? '') + ' · PR 본문 지문 ' + digest;
+  const details = '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line;
+  const assurance = candidateDefinesCI
+    ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
+    : '';
+  async function verifyWrite(comment) {
+    const current = await readPull();
+    try {
+      assertCurrent(current);
+    } catch (error) {
+      if (Number.isSafeInteger(comment.id) && comment.id > 0) {
+        await request('/repos/' + repo + '/issues/comments/' + comment.id, {
+          body: marker + '\n검수 이후 PR이 바뀌어 이 판단 요청은 효력을 잃었습니다.',
+        }, 'PATCH');
+      }
+      throw error;
+    }
+  }
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
-    const { data, more } = await request(`${comments}?per_page=100&page=${page}`);
-    if (data.some(comment => comment.user?.id === author.id && comment.body?.includes(marker))) return;
+    const { data, more } = await request(comments + '?per_page=100&page=' + page);
+    const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
+    if (previous) {
+      await requireCurrent();
+      if (previous.body.includes(evidence)) return;
+      const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
+        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence + assurance,
+      }, 'PATCH');
+      await verifyWrite(refreshed);
+      return;
+    }
     if (!more) break;
   }
   await requireCurrent();
-  await request(comments, { body: `${marker}\n@${recipient} 두 봇이 같은 P${finding.severity} 건에 담당자 판단이 필요하다고 확인했습니다.\n\n`
-    + `후보 \`${candidate}\` · \`${finding.path}:${finding.line}\` · \`${finding.id}\`` });
+  const { data: posted } = await request(comments, { body: marker + '\n담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity
+    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence + assurance });
+  await verifyWrite(posted);
 }
