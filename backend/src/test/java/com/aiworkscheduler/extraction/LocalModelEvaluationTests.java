@@ -14,16 +14,21 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -32,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-@EnabledIfSystemProperty(named = "local.model.eval", matches = "true")
 class LocalModelEvaluationTests {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final LocalDate REFERENCE = LocalDate.of(2026, 12, 23);
@@ -41,9 +45,12 @@ class LocalModelEvaluationTests {
     @TempDir Path temporary;
 
     @Test
+    @EnabledIfSystemProperty(named = "local.model.eval", matches = "true")
     void measureRealLocalGenerationsBeforeAndAfterDraftValidation() throws Exception {
         Path executable = fileProperty("local.model.executable");
         Path model = fileProperty("local.model.gguf");
+        System.out.printf("LOCAL_MODEL_ARTIFACTS executable=%s model=%s threads=4 context=4096 temperature=0 max_new=384%n",
+                fingerprint(executable), fingerprint(model));
         var samples = ModelRoutingReplayTests.samples().stream()
                 .filter(sample -> !MOCK_ONLY.contains(sample.route())).toList();
         assertEquals(13, samples.size());
@@ -55,7 +62,10 @@ class LocalModelEvaluationTests {
 
         for (var sample : samples) {
             JsonNode request = captureProductRequest(sample.source());
-            Path schema = Files.writeString(temporary.resolve("schema.json"), request.at("/text/format/schema").toString());
+            JsonNode productSchema = request.at("/text/format/schema");
+            JsonNode stableSchema = orderSchema(productSchema);
+            assertEquals(productSchema, stableSchema, "Schema constraints changed");
+            Path schema = Files.writeString(temporary.resolve("schema.json"), stableSchema.toString());
             String prompt = "<|im_start|>system\n" + request.path("instructions").asText() + "<|im_end|>\n"
                     + "<|im_start|>user\n" + request.at("/input/0/content/0/text").asText() + "\n"
                     + request.at("/input/0/content/1/text").asText() + "<|im_end|>\n"
@@ -71,6 +81,8 @@ class LocalModelEvaluationTests {
                 continue;
             }
             double elapsed = (System.nanoTime() - started) / 1_000_000.0;
+            System.out.printf("LOCAL_MODEL_PAIR %s prompt=%s schema=%s response=%s%n",
+                    sample.id(), fingerprint(input), fingerprint(schema), fingerprint(reply));
 
             try {
                 JsonNode raw = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(reply);
@@ -105,6 +117,65 @@ class LocalModelEvaluationTests {
                 rawExact, samples.size(), guardedExact, samples.size(), prevented, suppressed, unscored);
         assertEquals(0, unscored, "At least one generation could not be evaluated");
     }
+
+    @Test
+    void canonicalSchemaUsesRequiredPropertyOrderWithoutChangingConstraints() throws Exception {
+        JsonNode first = JSON.readTree("""
+                {"properties":{"evidence":{"type":["string","null"]},"value":{"enum":["A","B",null]}},
+                 "required":["value","evidence"],"type":"object"}
+                """);
+        JsonNode second = JSON.readTree("""
+                {"type":"object","required":["value","evidence"],
+                 "properties":{"value":{"enum":["A","B",null]},"evidence":{"type":["string","null"]}}}
+                """);
+        JsonNode ordered = orderSchema(first);
+        assertEquals(first, ordered);
+        assertEquals(ordered.toString(), orderSchema(second).toString());
+        assertEquals(List.of("value", "evidence"),
+                ordered.get("properties").propertyStream().map(java.util.Map.Entry::getKey).toList());
+    }
+
+    private static JsonNode orderSchema(JsonNode node) {
+        if (node.isArray()) {
+            var ordered = JSON.createArrayNode();
+            node.forEach(item -> ordered.add(orderSchema(item)));
+            return ordered;
+        }
+        if (!node.isObject()) return node;
+        var remaining = new TreeMap<String, JsonNode>();
+        node.properties().forEach(entry -> remaining.put(entry.getKey(), entry.getValue()));
+        var ordered = JSON.createObjectNode();
+        remaining.forEach((key, value) -> {
+            if (!key.equals("properties")) {
+                ordered.set(key, orderSchema(value));
+                return;
+            }
+            var optional = new TreeMap<String, JsonNode>();
+            value.properties().forEach(entry -> optional.put(entry.getKey(), entry.getValue()));
+            var properties = JSON.createObjectNode();
+            for (JsonNode required : node.path("required")) {
+                String name = required.textValue();
+                if (optional.containsKey(name)) properties.set(name, orderSchema(optional.remove(name)));
+            }
+            optional.forEach((name, field) -> properties.set(name, orderSchema(field)));
+            ordered.set(key, properties);
+        });
+        return ordered;
+    }
+
+    private static String fingerprint(Path path) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        try (var input = new DigestInputStream(Files.newInputStream(path), digest)) {
+            input.transferTo(OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static String fingerprint(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
 
     private static String verdict(String expected, String actual) {
         if (Objects.equals(expected, actual)) return "MATCH";
