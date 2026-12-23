@@ -31,3 +31,28 @@ node scripts/measure-broker-parallel.mjs ../snapflow-tc-baseline /tmp/snapflow-t
 ```
 
 재현 명령은 새 결과 디렉터리에 Maven 로그를 남긴다. 공개 JSONL은 실행시간·단계·실패 수·DB별 pending 건수만 포함한다. GitHub Actions의 Ubuntu 실행에서도 두 시나리오 모두 통과했고 양쪽 outbox는 각각 한 건이었다. CI 시간은 로컬 중앙값에 합산하지 않았다. [CI 실행](https://github.com/lis017/snapflow/actions/runs/50422980882)
+
+## Spring 컨텍스트 생명주기의 충돌
+
+2026-12-23 21:45 KST, 테스트 정합성 M. 공개 기준 `c01ea196`의 병합 후 CI에서 Kafka가 Spring 컨텍스트를 열다가 `CONSOLE_LOG_STRUCTURED_FORMAT_IS_UNDEFINED`로 실패했다. RabbitMQ는 상대 테스트가 도착하지 않아 첫 동기화 지점에서 시간 초과됐다. 두 애플리케이션이 같은 JVM에서 초기화될 때 Spring Boot가 공용 Logback 컨텍스트를 초기화하고 다시 설정하는 구간이 겹칠 수 있다. [실패 실행](https://github.com/lis017/snapflow/actions/runs/51334671995/attempts/1) · [Spring Boot 3.5.16의 Logback 초기화](https://github.com/spring-projects/spring-boot/blob/v3.5.16/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/logging/logback/LogbackLoggingSystem.java#L173-L228)
+
+두 Spring 컨텍스트의 시작과 종료만 같은 락으로 보호한다. Kafka·RabbitMQ 컨테이너 기동, 각 스키마와 계정, 세 동기화 지점, 장애 주입과 복구 단언은 그대로다. 테스트 전체를 직렬화하면 교차 흐름을 확인할 수 없고, 로깅을 비활성화하면 이번 오류가 났던 초기화 경로를 건너뛰게 된다.
+
+동일 Java 21.0.1에서 브로커 없이 Spring 컨텍스트를 두 개씩 50회 열고 닫았다. 보호 전 시작 오류는 19/100건으로 CI와 같은 오류가 2건이었다. 시작과 종료를 보호한 다음에는 시작 오류와 종료 오류가 모두 0/100건이었다. 이 실험은 로깅 초기화의 충돌만 확인하며 전체 CI 실패율을 추정하지 않는다. [재현 소스](../../scripts/benchmarks/BrokerLogbackProbe.java) · [전후 측정값](evidence/broker-context-startup.jsonl)
+
+```sh
+# Java 21로 빌드한 JAR에서 Spring Boot 런타임 의존성만 작업 디렉터리에 추출한다.
+jar xf /path/to/backend-0.1.0-SNAPSHOT.jar BOOT-INF/lib/
+java -cp 'BOOT-INF/lib/*' /path/to/BrokerLogbackProbe.java baseline 50
+java -cp 'BOOT-INF/lib/*' /path/to/BrokerLogbackProbe.java guarded 50
+```
+
+실제 브로커 검증은 CI와 같은 JUnit 작업자 2개와 `broker.it.overlap=true`로 실행한다. 로컬에서 기준과 후보 모두 3회씩 실행해 각각 6/6 메서드가 통과했다. 복구 전 공통 확인 지점에서 매 회 두 스키마에 서로의 데이터가 섞이지 않았고 각 outbox에는 한 건이 남았다. 전체 복구, 중복 수신 차단, 트랜잭션 롤백 및 RabbitMQ의 실패 메시지 이관 단언을 유지했다. 처음 컴파일을 포함한 Maven 경과 중앙값은 37.019초에서 38.842초였다. 로컬 전체 브로커 시험에서는 원격의 간헐적 오류가 나타나지 않았다.
+
+```sh
+sh backend/mvnw -f backend/pom.xml -B --no-transfer-progress -Dtest=ReminderBrokerIT \
+  -Djunit.jupiter.execution.parallel.enabled=true \
+  -Djunit.jupiter.execution.parallel.config.strategy=fixed \
+  -Djunit.jupiter.execution.parallel.config.fixed.parallelism=2 \
+  -Djunit.jupiter.execution.parallel.config.fixed.max-pool-size=2 -Dbroker.it.overlap=true test
+```

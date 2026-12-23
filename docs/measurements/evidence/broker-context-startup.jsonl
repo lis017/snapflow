@@ -1,0 +1,8 @@
+{"starts":100,"check":"spring-context-pairs","matchingCiStartupFailures":2,"startupFailures":19,"mode":"baseline","closeFailures":0}
+{"starts":100,"check":"spring-context-pairs","matchingCiStartupFailures":0,"startupFailures":0,"mode":"guarded","closeFailures":0}
+{"run":1,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"baseline","elapsedSeconds":42.292,"passed":2}
+{"run":2,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"baseline","elapsedSeconds":37.019,"passed":2}
+{"run":3,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"baseline","elapsedSeconds":36.847,"passed":2}
+{"run":1,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"candidate","elapsedSeconds":42.655,"passed":2}
+{"run":2,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"candidate","elapsedSeconds":38.842,"passed":2}
+{"run":3,"check":"maven-broker-overlap","rabbitPending":1,"kafkaPending":1,"mode":"candidate","elapsedSeconds":38.744,"passed":2}
