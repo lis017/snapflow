@@ -193,6 +193,15 @@ try {
   assert.equal((await savedCampaigns()).length, 2);
 
   await page.unroute('**/api/campaigns/extract');
+  await page.route('**/api/campaigns/extract', (route) => route.fulfill({ status: 429 }));
+  await requestTextDraft();
+  await page.getByRole('alert').filter({ hasText: 'AI 분석 요청 한도' }).waitFor();
+  await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+  await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
+  assert.equal((await savedCampaigns()).length, 2);
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+
+  await page.unroute('**/api/campaigns/extract');
   await page.getByRole('button', { name: 'AI로 등록' }).click();
   await photo.setInputFiles(image);
   await page.getByRole('alert').filter({ hasText: '비활성화' }).waitFor();

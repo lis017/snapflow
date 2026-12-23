@@ -29,7 +29,7 @@ class OpenAiLiveEvaluation {
         var client = new OpenAiExtraction(builder(), new ObjectMapper(), key, model);
         var source = new ClassPathResource("extraction/synthetic-message.txt")
                 .getContentAsString(StandardCharsets.UTF_8).stripTrailing();
-        Draft draft = client.extract(source, null, LocalDate.parse("2026-12-21"));
+        Draft draft = client.extract(source, null, LocalDate.parse("2026-12-21"), () -> {});
         assertEquals("가상 체험단", draft.name().value());
         assertEquals("SELECTED", draft.status().value());
         assertEquals("2026-12-20", draft.visitDate().value());
@@ -67,7 +67,7 @@ class OpenAiLiveEvaluation {
 
     private static boolean goldMatched(OpenAiExtraction extraction, ModelRoutingReplayTests.Sample sample) {
         try {
-            ModelRoutingReplayTests.assertGold(sample, extraction.extract(sample.source(), null, LocalDate.of(2026, 12, 23)));
+            ModelRoutingReplayTests.assertGold(sample, extraction.extract(sample.source(), null, LocalDate.of(2026, 12, 23), () -> {}));
             return true;
         } catch (AssertionError failure) {
             System.out.println("MODEL_ROUTE_LIVE_GOLD_MISMATCH " + sample.id());
