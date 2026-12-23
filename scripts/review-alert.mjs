@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 
-export async function notifyReviewAlert(spec, originalHead, candidate, finding, assertEvidence) {
+export async function notifyReviewAlert(spec, originalHead, candidate, finding, assertEvidence, candidateDefinesCI = false) {
   const { repo, pr, recipient } = spec;
   if (!/^[a-zA-Z0-9-]+\/[\w][\w.-]*$/.test(repo) || !Number.isSafeInteger(pr) || pr < 1
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)) throw new Error('Invalid GitHub alert destination');
@@ -17,7 +17,7 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
   }
   const request = githubRequest();
   await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
-    originalHead, candidate, finding, assertEvidence), undefined, repo + '/' + pr);
+    originalHead, candidate, finding, assertEvidence, candidateDefinesCI), undefined, repo + '/' + pr);
 }
 
 export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow-owner-alert-lock.sqlite'), key = 'default') {
@@ -73,7 +73,7 @@ export function githubRequest() {
   };
 }
 
-export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence) {
+export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence, candidateDefinesCI = false) {
   if (candidate !== originalHead) throw new Error('Owner alert requires the reviewed candidate on the PR');
   const comments = `/repos/${repo}/issues/${pr}/comments`;
   const requireCurrent = async () => {
@@ -87,6 +87,9 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
   const evidence = '기준 ' + (reviewed.base?.sha ?? '') + ' · PR 본문 지문 ' + digest;
   const details = '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line;
+  const assurance = candidateDefinesCI
+    ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
+    : '';
   async function verifyWrite(comment) {
     try {
       await requireCurrent();
@@ -107,7 +110,7 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
       if (previous.body.includes(evidence)) return;
       await requireCurrent();
       const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
-        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence,
+        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence + assurance,
       }, 'PATCH');
       await verifyWrite(refreshed);
       return;
@@ -116,6 +119,6 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   }
   await requireCurrent();
   const { data: posted } = await request(comments, { body: marker + '\n@' + recipient + ' 두 봇이 같은 P' + finding.severity
-    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence });
+    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence + assurance });
   await verifyWrite(posted);
 }

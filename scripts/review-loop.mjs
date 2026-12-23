@@ -380,7 +380,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     const alert = await delivery?.alertHead(result.head);
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
-    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);
+    const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
+    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
+      result.issue, alert.assertEvidence, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);

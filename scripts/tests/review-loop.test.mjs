@@ -72,8 +72,9 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
     return { data: comments };
   };
   await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue), /requires the reviewed candidate/);
-  await postReviewAlert(request, spec, 'original', 'original', issue);
-  await postReviewAlert(request, spec, 'original', 'original', issue);
+  await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
+  await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
+  assert.match(comments[0].body, /후보의 자체 실행 결과/);
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /@maintainer.*P1/);
   assert.match(comments[0].body, /original/);
