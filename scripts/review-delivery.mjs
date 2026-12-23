@@ -111,6 +111,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
+    async readProposal() {
+      if (!number) return { number: null, body };
+      const pull = await inspect(previous);
+      if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the first review');
+      return pull;
+    },
     async readPublished(head) {
       if (!number || previous !== head) return null;
       const pull = await inspect(head);

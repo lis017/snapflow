@@ -90,7 +90,7 @@ export function reviewWithPolicy({ role, candidate, base, changed, diff, context
   });
   if (report?.reviewed !== true) throw new Error(role + ' review did not complete.');
   if (role === 'team' && report.humanDecision !== null
-    && (!context.data.pull || report.humanDecision?.id === 'sensitive-change')) {
+    && (context.data.pull?.head !== candidate || report.humanDecision?.id === 'sensitive-change')) {
     throw new Error('Team policy cannot request owner approval without matching PR evidence or for a sensitive-change.');
   }
   const findings = readFindings(report, changed);
@@ -105,7 +105,7 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, policyReview, publish, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, policyReview, publish, readProposal, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
   let objection;
@@ -120,7 +120,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       failedCheck = !verify(candidate);
       if (!failedCheck) {
         if (policyReview) {
-          pull = await readPublished?.(candidate.head);
+          pull = await readProposal?.();
           policy = await policyReview(candidate, objection, teamResult, pull);
         }
         if (!policy?.findings.some(row => row.severity <= 1)) {
@@ -350,17 +350,19 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         return published;
       },
       canRepair: path => editable.includes(path),
+      readProposal: () => delivery.readProposal(),
       readPublished: head => delivery.readPublished(head),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
         modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
       policyReview(candidate, objection, team, pull) {
         return inspectPolicy('team', candidate, {
           instructions: [
-            'Only propose an owner decision for an evidenced P0/P1 catalog violation outside safe repair scope and with a supplied PR. Match the finding ID, path, line and severity.',
+            'Check the supplied acceptance criteria against the domain rules before publication.',
+            'Only propose an owner decision for an evidenced P0/P1 catalog violation outside safe repair scope when the supplied PR head matches the candidate. Match the finding ID, path, line and severity.',
             'Evaluate previousObjection if present before repeating a proposed owner decision.',
           ],
           data: {
-            pull: pull && { number: pull.number, body: pull.body },
+            pull: pull && { number: pull.number, head: pull.head?.sha, body: pull.body },
             repairPaths: editable, previousObjection: objection ?? null,
           },
         });

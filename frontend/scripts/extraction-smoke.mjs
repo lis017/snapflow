@@ -25,6 +25,10 @@ try {
   page.on('pageerror', (error) => pageErrors.push(error.message));
   let submitted;
   let extractionRequests = 0;
+  let availability = 'ready';
+  await page.route('**/api/campaigns/extract/availability', route => availability === 'failed'
+    ? route.fulfill({ status: 502 })
+    : route.fulfill({ json: { state: availability } }));
   let hold;
   await page.route('**/api/campaigns/extract', async (route) => {
     extractionRequests++;
@@ -192,6 +196,30 @@ try {
   await page.getByRole('heading', { name: '사진으로 등록한 가상 체험단' }).waitFor();
   assert.equal((await savedCampaigns()).length, 2);
 
+  for (const [state, message] of [
+    ['disabled', '비활성화'],
+    ['quota_exhausted', 'AI 분석 요청 한도'],
+  ]) {
+    availability = state;
+    const before = extractionRequests;
+    await startExtraction.click();
+    await page.getByRole('alert').filter({ hasText: message }).waitFor();
+    assert.equal(await photo.count(), 0);
+    await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+    await page.getByRole('heading', { name: '체험단 등록', exact: true }).waitFor();
+    assert.equal(extractionRequests, before);
+    assert.equal((await savedCampaigns()).length, 2);
+    await page.getByRole('button', { name: '취소', exact: true }).click();
+  }
+  availability = 'failed';
+  await startExtraction.click();
+  await page.getByRole('alert').filter({ hasText: '분석 가능 여부를 확인할 수 없습니다' }).waitFor();
+  assert.equal(await photo.count(), 0);
+  availability = 'ready';
+  await page.getByRole('button', { name: '다시 확인' }).click();
+  await photo.waitFor();
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+
   await page.unroute('**/api/campaigns/extract');
   await page.route('**/api/campaigns/extract', (route) => route.fulfill({ status: 429 }));
   await requestTextDraft();
@@ -205,6 +233,15 @@ try {
   await page.getByRole('button', { name: 'AI로 등록' }).click();
   await photo.setInputFiles(image);
   await page.getByRole('alert').filter({ hasText: '비활성화' }).waitFor();
+  await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+  await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
+  assert.equal((await savedCampaigns()).length, 2);
+
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  await page.unroute('**/api/campaigns/extract/availability');
+  await startExtraction.click();
+  await page.getByRole('alert').filter({ hasText: '비활성화' }).waitFor();
+  assert.equal(await photo.count(), 0);
   await page.getByRole('button', { name: '직접 등록', exact: true }).click();
   await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
   assert.equal((await savedCampaigns()).length, 2);

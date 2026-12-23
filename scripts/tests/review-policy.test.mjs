@@ -87,9 +87,11 @@ test('fails closed on missing evidence, wrong policy scope, severity inflation a
   ]) assert.throws(() => review('team', response(finding)));
   assert.throws(() => review('pr', { ...empty, reviewed: false }), /did not complete/);
   assert.throws(() => review('team', { ...empty, humanDecision: stale }), /cannot request owner approval/);
-  const context = { instructions: [], data: { pull: { number: 1 } } };
+  const context = { instructions: [], data: { pull: { number: 1, head: 'synthetic-head' } } };
   const decision = { id: stale.id, severity: stale.severity, path: stale.path, line: stale.line };
   assert.deepEqual(review('team', { ...response(stale), humanDecision: decision }, { context }).humanDecision, decision);
+  assert.throws(() => review('team', { ...response(stale), humanDecision: decision },
+    { context: { instructions: [], data: { pull: { number: 1, head: 'older-head' } } } }), /cannot request owner approval/);
   assert.throws(() => review('team', { ...response(stale), humanDecision: { ...decision, id: 'sensitive-change' } },
     { context }), /cannot request owner approval/);
 });
@@ -104,12 +106,13 @@ test('pre-PR domain blocker must be repaired before publication and an independe
   const result = await runReviewLoop({
     initial: stages[0],
     teamCheck: () => ({ findings: [] }),
-    readPublished(head) {
-      events.push('read:' + head);
-      return null;
+    readProposal() {
+      events.push('proposal');
+      return { number: null, body: 'Preserve stale edit checks and confirmed dates.' };
     },
     policyReview(candidate, objection, team, pull) {
-      assert.equal(pull, null);
+      assert.equal(pull.number, null);
+      assert.match(pull.body, /stale edit/);
       events.push('policy:' + candidate.head);
       return review('team', candidate === stages[0] ? response(stale) : empty);
     },
@@ -130,8 +133,8 @@ test('pre-PR domain blocker must be repaired before publication and an independe
     },
     record: report => reports.push(report),
   });
-  assert.deepEqual(events, ['read:old', 'policy:old', 'read:version-fixed', 'policy:version-fixed', 'publish:version-fixed',
-    'pr:version-fixed', 'read:confirmed-date', 'policy:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
+  assert.deepEqual(events, ['proposal', 'policy:old', 'proposal', 'policy:version-fixed', 'publish:version-fixed',
+    'pr:version-fixed', 'proposal', 'policy:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
   assert.ok(reports[2].policy.policyRules.includes('campaign-stale-edit'));
   assert.deepEqual(result, { status: 'verified', head: 'confirmed-date', repairs: 2 });
 });

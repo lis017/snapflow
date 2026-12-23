@@ -2,6 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type Re
 import { ApiError, api, errorMessage, type Draft } from './api';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const unavailableMessages = {
+  disabled: 'AI 분석이 현재 비활성화되어 있습니다. 직접 등록할 수 있습니다.',
+  quota_exhausted: 'AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.',
+  failed: '지금은 AI 분석 가능 여부를 확인할 수 없습니다. 직접 등록할 수 있습니다.',
+};
+type Availability = 'checking' | 'ready' | keyof typeof unavailableMessages;
 
 function drawScreenshot(canvas: HTMLCanvasElement, image: ImageBitmap) {
   const scale = Math.min(1, 3400 / Math.max(image.width, image.height));
@@ -117,10 +123,28 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [availability, setAvailability] = useState<Availability>('checking');
+  const [attempt, setAttempt] = useState(0);
 
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => () => pending.current?.abort(), []);
+
+  useEffect(() => {
+    const request = new AbortController();
+    api<{ state?: string }>('/campaigns/extract/availability', { signal: request.signal })
+      .then((response) => {
+        if (request.signal.aborted) return;
+        const state = response?.state;
+        setAvailability(state === 'ready' || state === 'disabled' || state === 'quota_exhausted' ? state : 'failed');
+      })
+      .catch((cause: unknown) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+        else setAvailability('failed');
+      });
+    return () => request.abort();
+  }, [attempt, onSignedOut]);
 
   function leave(action: () => void) {
     pending.current?.abort();
@@ -168,7 +192,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else if (cause instanceof ApiError && cause.status === 429) setError('AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.');
+      else if (cause instanceof ApiError && cause.status === 429) setError(unavailableMessages.quota_exhausted);
       else setError(errorMessage(cause));
     } finally {
       pending.current = null;
@@ -195,6 +219,24 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     setImageReady(false);
     setMode(next);
     setError('');
+  }
+
+  if (availability !== 'ready') {
+    return (
+      <section className="panel" aria-labelledby="extraction-title">
+        <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+        {availability === 'checking' ? <p role="status">AI 분석 가능 여부 확인 중…</p>
+          : <p role="alert" className="error">{unavailableMessages[availability]}</p>}
+        <div className="actions">
+          {availability === 'failed' && <button type="button" onClick={() => {
+            setAvailability('checking');
+            setAttempt(value => value + 1);
+          }}>다시 확인</button>}
+          <button type="button" onClick={onManual}>직접 등록</button>
+          <button type="button" onClick={onCancel}>취소</button>
+        </div>
+      </section>
+    );
   }
 
   return (
