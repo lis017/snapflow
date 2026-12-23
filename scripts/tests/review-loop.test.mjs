@@ -212,6 +212,9 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     assert.equal(git(linked, 'rev-parse', second.head + '^'), published.head);
     assert.equal(worktree.contains(worktree.initial.head, second.head), true);
     worktree.acceptPublished(second);
+    worktree.restoreRepairRoot(published);
+    assert.equal(worktree.current(), published.head);
+    assert.equal(git(linked, 'status', '--porcelain'), '');
     writeFileSync(join(linked, 'README.md'), 'outside\n');
     assert.throws(() => worktree.snapshot(), /허용 범위/);
     writeFileSync(join(linked, 'README.md'), 'base\n');
@@ -412,6 +415,8 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   const retry = await open();
   assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   assert.equal(created, 1);
+  pull.body = body + '\nChanged acceptance criteria';
+  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
   pull.body = null;
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
   assert.equal(created, 1);

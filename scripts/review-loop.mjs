@@ -200,8 +200,15 @@ export function openReviewWorktree(workspace, baseRef) {
     return check.status === 0;
   };
   const receiptPath = pr => git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-verified-pr-' + pr + '.json').trim();
+  function restoreRepairRoot(root) {
+    assertCandidate(candidate(anchor));
+    if (!contains(root.head, anchor)) throw new Error('The local repair no longer descends from its original candidate');
+    git('reset', '--keep', root.head);
+    anchor = root.head;
+    assertCandidate(root);
+  }
   const current = () => anchor;
-  return { cwd, base, receiptPath, contains, current, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  return { cwd, base, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
@@ -236,6 +243,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
   const { cwd, base, editable } = worktree;
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
   let round = 0;
+  let unpublishedRoot;
   try {
     const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote }) : null;
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
@@ -269,7 +277,11 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         worktree.assertCandidate(candidate);
         return teamReview(cwd, base, candidate.head);
       },
-      publish: delivery && ((candidate, team) => delivery.publish(candidate, team)),
+      publish: delivery && (async (candidate, team) => {
+        const published = await delivery.publish(candidate, team);
+        unpublishedRoot = undefined;
+        return published;
+      }),
       canRepair: path => editable.includes(path),
       readPublished: delivery && (head => delivery.readPublished(head)),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
@@ -307,6 +319,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         ].join('\n') });
         worktree.assertCandidate(candidate);
         const edits = applyEdits(sources, proposal);
+        unpublishedRoot ??= candidate;
         for (const [path, updated] of edits) {
           const eol = originals.get(path).includes('\r\n') ? '\r\n' : '\n';
           writeFileSync(join(cwd, path), updated.replaceAll('\r\n', '\n').replaceAll('\n', eol));
@@ -353,6 +366,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);
     return result;
+  } catch (error) {
+    if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot);
+    throw error;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

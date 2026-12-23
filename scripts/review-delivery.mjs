@@ -120,6 +120,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     async publish(candidate, team) {
       const active = number ? await inspect(previous) : null;
       const reviewedBody = active ? active.body : body;
+      if (active && !Object.hasOwn(active, 'body')) throw new Error('GitHub PR body is unavailable');
+      if (active && reviewedEvidence && evidenceHash(active) !== reviewedEvidence && active.body !== null) {
+        throw new StaleEvidence('PR evidence changed before publication');
+      }
       const packet = reviewPacket({ head: candidate.head, body: reviewedBody }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
