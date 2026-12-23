@@ -70,7 +70,8 @@ test('the second bot can rebut an escalation and the first can withdraw it witho
 
 test('the GitHub alert posts once and skips a stale candidate', async () => {
   const spec = { repo: 'owner/repo', pr: 21, recipient: 'maintainer' };
-  const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
+  const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12,
+    message: 'Choose the date rule', impact: 'Date moves by one day', reproduction: 'Open at midnight @test' };
   const comments = [];
   let head = 'original';
   let body = 'reviewed requirements';
@@ -85,6 +86,9 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
   await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
   assert.match(comments[0].body, /후보의 자체 실행 결과/);
+  assert.match(comments[0].body, /Choose the date rule/);
+  assert.match(comments[0].body, /Date moves by one day/);
+  assert.match(comments[0].body, /Open at midnight ＠test/);
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /담당자 maintainer.*P1/);
   assert.match(comments[0].body, /original/);
@@ -389,7 +393,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   unknownFingerprint = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   latestState = 'failure';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   evidenceMatches = false;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   evidenceMatches = true;
