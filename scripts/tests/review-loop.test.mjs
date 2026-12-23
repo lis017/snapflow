@@ -272,6 +272,10 @@ test('independent review cannot approve a protected file without matched approva
   };
   const review = pr => (_, __, team) => ({ team, pr });
   assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [] }) })).status, 'needs-agreement');
+  const wrongLevel = { ...issue, severity: 0, line: 2 };
+  assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [wrongLevel], humanDecision: wrongLevel }),
+    confirmHuman: () => assert.fail('Routine authorization must identify the exact P1 location'),
+  })).status, 'invalid-human-decision');
   assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [] }) })).status, 'needs-agreement');
   assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [issue], humanDecision: issue }),
     confirmHuman: () => ({ humanDecision: issue }),
@@ -421,7 +425,9 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   pull.body = body + '\nChanged acceptance criteria';
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
   pull.body = null;
-  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
+  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
+  const reopened = await open();
+  await assert.rejects(reopened.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
   assert.equal(created, 1);
 });
 

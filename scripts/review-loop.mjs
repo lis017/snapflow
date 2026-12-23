@@ -115,7 +115,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     if (issue && (!otherBlockers.length || (issue.id !== 'sensitive-change' && !editableOthers.length))) {
       if (issue.id === 'sensitive-change') {
         if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
-        if (!candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
+        if (candidate.sensitive?.[0] !== issue.path || issue.line !== 1 || issue.severity !== 1) {
+          return outcome('invalid-human-decision');
+        }
       }
       const confirmation = confirmHuman?.(candidate, issue, pr.findings, pull);
       if (sameFinding(issue, confirmation?.humanDecision) && issue.id === confirmation.humanDecision.id) {
