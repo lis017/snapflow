@@ -180,8 +180,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
-    return { status: 'manual-merge-observed', sha: pull.merge_commit_sha,
-      reviewedTreeMatches: reviewed.data.tree.sha === landed.data.tree.sha };
+    const reviewedTreeMatches = reviewed.data.tree.sha === landed.data.tree.sha;
+    return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
+      sha: pull.merge_commit_sha, reviewedTreeMatches };
   };
   const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head

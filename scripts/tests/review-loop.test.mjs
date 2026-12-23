@@ -298,6 +298,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let protectedFile = true;
   let ready = false;
   let merged = false;
+  let landedTree = 'same-verified-tree';
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let remoteHead = head;
@@ -309,7 +310,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
       state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
-    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
+    if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
     assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
@@ -360,6 +361,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   reviewerId = 123;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
+  landedTree = 'different-tree';
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-mismatch', sha: landed, reviewedTreeMatches: false });
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {
