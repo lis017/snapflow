@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -15,6 +15,37 @@ function save(path, data) {
   const temp = path + '.tmp';
   writeFileSync(temp, JSON.stringify(data, null, 2) + '\n');
   renameSync(temp, path);
+}
+
+function loadTask(queue, folder) {
+  const dir = join(queue, folder);
+  let spec;
+  try {
+    spec = read(join(dir, 'task.json'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    return { folder, reason: 'Cannot read task.json as JSON' };
+  }
+  if (typeof spec?.id !== 'string' || !spec.id) return { folder, reason: 'Missing task ID in task.json' };
+  if (spec.dependsOn !== undefined && !Array.isArray(spec.dependsOn)) {
+    return { folder, spec, reason: 'Invalid dependsOn in task.json' };
+  }
+
+  const state = join(dir, 'queue-state.json');
+  let history;
+  try {
+    history = read(state);
+  } catch (error) {
+    if (error.code !== 'ENOENT') return { folder, spec, reason: 'Cannot read queue-state.json as JSON' };
+    history = { calls: [], spentSeconds: 0 };
+  }
+  if (!Array.isArray(history?.calls) || !Number.isSafeInteger(history.spentSeconds) || history.spentSeconds < 0
+    || !history.calls.every(call => ['implement', 'review'].includes(call?.phase)
+      && ['interrupted', 'finished'].includes(call.status)
+      && (call.tokens === null || (Number.isSafeInteger(call.tokens) && call.tokens >= 0)))) {
+    return { folder, spec, reason: 'Invalid worker history in queue-state.json' };
+  }
+  return { dir, spec, state, history };
 }
 
 function decision(action, dir) {
@@ -77,14 +108,11 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
   writeFileSync(lock, String(process.pid));
   const active = new Map();
   try {
-    const tasks = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory())
-      .map(item => join(queue, item.name)).filter(dir => existsSync(join(dir, 'task.json')))
-      .map(dir => {
-        const spec = read(join(dir, 'task.json'));
-        const state = join(dir, 'queue-state.json');
-        return { dir, spec, state, history: existsSync(state) ? read(state) : { calls: [], spentSeconds: 0 } };
-      });
-    if (new Set(tasks.map(task => task.spec.id)).size !== tasks.length) throw new Error('Duplicate queue task ID');
+    const entries = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory())
+      .map(item => loadTask(queue, item.name)).filter(Boolean);
+    const ids = entries.filter(entry => entry.spec).map(entry => entry.spec.id);
+    if (new Set(ids).size !== ids.length) throw new Error('Duplicate queue task ID');
+    const tasks = entries.filter(entry => !entry.reason);
     const current = task => decision('status', task.dir);
     const remainingRun = () => Math.floor(runSeconds - (performance.now() - start) / 1000);
 
@@ -221,7 +249,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     }
     const statuses = new Map(tasks.map(task => [task.spec.id, current(task)]));
     const rows = tasks.map(task => {
-      const { id, status, reason } = statuses.get(task.spec.id);
+      const id = task.spec.id;
+      const { status, reason } = statuses.get(id);
       const waiting = (task.spec.dependsOn ?? []).filter(dependency => statuses.get(dependency)?.status !== 'ready');
       const calls = task.history.calls;
       return { id, status: errors.has(id) ? 'blocked' : status, reason: errors.get(id) ?? reason,
@@ -229,6 +258,10 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         tokens: calls.length && calls.every(call => Number.isSafeInteger(call.tokens))
           ? calls.reduce((sum, call) => sum + call.tokens, 0) : null };
     });
+    for (const entry of entries.filter(entry => entry.reason)) {
+      rows.push({ id: entry.spec?.id ?? entry.folder, folder: entry.folder, status: 'blocked',
+        reason: entry.reason, waiting: [], workerCalls: null, tokens: null });
+    }
     const calls = tasks.flatMap(task => task.history.calls);
     const reported = calls.filter(call => Number.isSafeInteger(call.tokens));
     const report = {
