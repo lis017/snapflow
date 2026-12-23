@@ -97,7 +97,10 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     record({ head: candidate.head, team, pr });
     if (pr.humanDecision) {
       const issue = pr.humanDecision;
-      if (issue.id === 'sensitive-change' && !candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
+      if (issue.id === 'sensitive-change') {
+        if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
+        if (!candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
+      }
       if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
         || !pr.findings.some(finding => sameFinding(issue, finding))) return outcome('invalid-human-decision');
       const confirmation = confirmHuman?.(candidate, issue, pr.findings);

@@ -38,7 +38,7 @@ function gitPush(cwd, repo, branch, head, previous) {
 export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush } = {}) {
   const { repo, recipient, target = 'main', title, body } = spec;
   let number = spec.pr;
-  if (!repository.test(repo) || !ref.test(target) || !sha.test(base) || worktree.base !== base
+  if (!repository.test(repo) || target !== 'main' || !sha.test(base) || worktree.base !== base
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)
     || (number !== undefined && (!Number.isSafeInteger(number) || number < 1))) throw new Error('Invalid delivery configuration or stale base');
   const api = '/repos/' + repo;

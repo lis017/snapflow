@@ -267,6 +267,10 @@ test('independent review cannot approve a protected file without matched approva
   assert.equal((await runReviewLoop({ ...flow, verify: () => false,
     review: () => assert.fail('A failed candidate cannot reach the PR bot'),
   })).status, 'verification-failed');
+  assert.equal((await runReviewLoop({ ...flow, verify: () => false,
+    diagnose: () => ({ findings: [issue], humanDecision: issue }),
+    confirmHuman: () => assert.fail('A failed candidate cannot request routine sensitive-change approval'),
+  })).status, 'verification-failed');
 });
 
 test('merge waits for both workflows, rejects sensitive renames and sends the exact reviewed SHA', async () => {
@@ -560,4 +564,11 @@ test('a team blocker outside edit scope can reach independent owner confirmation
     review: () => assert.fail('The normal PR review has no published candidate'),
   });
   assert.equal(result.status, 'needs-human');
+});
+
+test('a non-main delivery is rejected before any GitHub requests', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const base = 'a'.repeat(40);
+  await assert.rejects(openDelivery({ repo: 'owner/repo', recipient: 'owner', target: 'release' },
+    { base }, base, { request: () => assert.fail('Unsupported target must fail before networking') }), /Invalid delivery/);
 });
