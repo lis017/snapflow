@@ -27,6 +27,37 @@ class SchedulerApplicationTests {
     @Autowired JdbcClient jdbc;
 
     @Test
+    void staleCampaignEditCannotReplaceAnEarlierSave() throws Exception {
+        var owner = signUpAndLogin("edit-version@example.test");
+        var second = login("edit-version@example.test", PASSWORD);
+        var original = "{\"name\":\"Shared edit\",\"status\":\"APPLIED\",\"visitDate\":\"2027-02-01\"}";
+        var created = json.readTree(mvc.perform(write(post("/api/campaigns"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(original))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        var id = created.get("id").asLong();
+        var stale = json.readTree(mvc.perform(get("/api/campaigns").session(second))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get(0);
+        var revision = "\"" + stale.path("version").asLong() + "\"";
+        var firstEdit = "{\"name\":\"Shared edit\",\"status\":\"SELECTED\",\"visitDate\":\"2027-02-02\"}";
+        var secondEdit = "{\"name\":\"Renamed from old tab\",\"status\":\"APPLIED\",\"visitDate\":\"2027-02-01\"}";
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner).header("If-Match", revision)
+                .contentType(MediaType.APPLICATION_JSON).content(firstEdit)).andExpect(status().isOk());
+        var result = mvc.perform(write(put("/api/campaigns/{id}", id), second).header("If-Match", revision)
+                .contentType(MediaType.APPLICATION_JSON).content(secondEdit)).andReturn().getResponse();
+        var stored = json.readTree(mvc.perform(get("/api/campaigns").session(owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get(0);
+        var auditCount = jdbc.sql("SELECT COUNT(*) FROM campaign_audit WHERE campaign_id = :id")
+                .param("id", id).query(Integer.class).single();
+        boolean baseline = Boolean.getBoolean("campaign.stale.baseline");
+        assertEquals(baseline ? 200 : 412, result.getStatus());
+        assertEquals(baseline ? "APPLIED" : "SELECTED", stored.get("status").asText());
+        assertEquals(baseline ? "2027-02-01" : "2027-02-02", stored.get("visitDate").asText());
+        assertEquals(baseline ? 3 : 2, auditCount);
+        System.out.printf("STALE_EDIT_RESULT baseline=%s status=%d lostFields=%d auditEvents=%d%n",
+                baseline, result.getStatus(), baseline ? 2 : 0, auditCount);
+    }
+
+    @Test
     void sessionAndCsrfAreRequiredAndLogoutRevokesAccess() throws Exception {
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/campaigns")).andExpect(status().isUnauthorized());

@@ -12,7 +12,8 @@ public record Campaign(
         Status status,
         LocalDate visitDate,
         LocalDate reviewDueDate,
-        LocalDate reapplyDate
+        LocalDate reapplyDate,
+        long version
 ) {
     public enum Status {
         APPLIED, SELECTED, VISITED, REVIEW_COMPLETED
@@ -25,8 +26,8 @@ public record Campaign(
             LocalDate reviewDueDate,
             LocalDate reapplyDate
     ) {
-        Campaign toCampaign(long id) {
-            return new Campaign(id, name.strip(), status, visitDate, reviewDueDate, reapplyDate);
+        Campaign toCampaign(long id, long version) {
+            return new Campaign(id, name.strip(), status, visitDate, reviewDueDate, reapplyDate, version);
         }
     }
 }

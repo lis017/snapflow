@@ -13,7 +13,7 @@ export type CampaignInput = {
   reviewDueDate: string | null;
   reapplyDate: string | null;
 };
-export type Campaign = CampaignInput & { id: number };
+export type Campaign = CampaignInput & { id: number; version: number };
 export type DraftField<T = string> = { value: T | null; evidence: string | null };
 export type Draft = {
   name: DraftField;

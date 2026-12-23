@@ -1,5 +1,6 @@
 package com.aiworkscheduler.reminder;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
@@ -10,8 +11,33 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReminderLifecycleTests extends ReminderIntegrationSupport {
+
+    @Test
+    void staleCampaignEditDoesNotRescheduleAnEnabledReminder() throws Exception {
+        var owner = account();
+        preference(owner, true);
+        long id = create(owner, campaign("visitDate", "2026-12-14", "SELECTED"));
+        change(owner, id, campaign("visitDate", "2026-12-16", "SELECTED"));
+
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner.session()).header("If-Match", "\"0\"")
+                .content(body(campaign("visitDate", "2026-12-14", "SELECTED"))))
+                .andExpect(status().isPreconditionFailed());
+
+        at("2026-12-13T00:00:00Z");
+        scheduler.sendDue();
+        verify(mail, never()).send(any());
+        at("2026-12-15T00:00:00Z");
+        when(mail.send(any())).thenReturn(ResendMail.Result.ACCEPTED);
+        scheduler.sendDue();
+        var delivered = ArgumentCaptor.forClass(ReminderJobs.Job.class);
+        verify(mail).send(delivered.capture());
+        assertEquals(owner.email(), delivered.getValue().recipient());
+        assertEquals(LocalDate.parse("2026-12-16"), delivered.getValue().eventDate());
+    }
 
     @ParameterizedTest(name = "{0}: reschedule, cancel, retry, one email")
     @CsvSource({
