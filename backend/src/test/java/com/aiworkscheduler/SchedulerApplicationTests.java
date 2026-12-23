@@ -61,6 +61,7 @@ class SchedulerApplicationTests {
     void sessionAndCsrfAreRequiredAndLogoutRevokesAccess() throws Exception {
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/campaigns")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns/extract/availability")).andExpect(status().isUnauthorized());
         mvc.perform(write(multipart("/api/campaigns/extract").param("text", "synthetic"), new MockHttpSession()))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)

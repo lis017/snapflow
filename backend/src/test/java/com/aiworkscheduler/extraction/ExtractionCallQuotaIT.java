@@ -58,10 +58,15 @@ class ExtractionCallQuotaIT {
                     }
                     assertEquals(3, allowed);
                     assertEquals(3, calls(db, 41L));
+                    assertFalse(secondQuota.hasCapacity(41L));
+                    assertTrue(secondQuota.hasCapacity(42L));
+                    assertEquals(0, db.sql("SELECT COUNT(*) FROM extraction_call_quota WHERE account_id = 42").query(Integer.class).single());
                     assertTrue(admitted(secondQuota, 42L));
                     assertEquals(1, calls(db, 42L));
 
+                    assertTrue(tomorrow.getBean(ExtractionCallQuota.class).hasCapacity(41L));
                     assertTrue(admitted(tomorrow.getBean(ExtractionCallQuota.class), 41L));
+                    assertFalse(firstQuota.hasCapacity(41L));
                     assertFalse(admitted(firstQuota, 41L));
                     assertEquals(1, calls(db, 41L));
                     assertEquals("2026-12-24", db.sql("SELECT usage_day FROM extraction_call_quota WHERE account_id = 41")
