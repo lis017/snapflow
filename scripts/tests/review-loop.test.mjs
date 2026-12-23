@@ -586,7 +586,7 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
     if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
     if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] };
     if (path.includes('/pulls?')) return { data: [] };
-    if (input) return { data: { number: 24 } };
+    if (input) return { data: { number: 24, head: { sha: remote }, base: { sha: base } } };
     return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
   };
@@ -888,6 +888,35 @@ test('a new PR is not opened when main advances during the branch push', async (
   await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
 
+test('a changed branch cannot leave a new PR open at an unreviewed head', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), moved = 'c'.repeat(40);
+  const repo = 'owner/repo', branch = 'feat/test';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 검수한 기준을 다시 확인하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = head;
+  const writes = [];
+  const request = async (path, input, method) => {
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
+    if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] };
+    if (path.includes('/pulls?')) return { data: [] };
+    writes.push({ path, input, method });
+    return { data: { number: 24, head: { sha: moved }, base: { sha: base } } };
+  };
+  const delivery = await openDelivery({ repo, recipient: 'owner', branch, title: 'Test', body },
+    { base, initial: { head } }, base, { request: ownerRequests(request) });
+  const findings = { head, findings: [], blocked: false };
+  remote = moved;
+  await assert.rejects(delivery.publish({ head }, findings), CandidateMoved);
+  assert.equal(writes.length, 0);
+  remote = head;
+  await assert.rejects(delivery.publish({ head }, findings), CandidateMoved);
+  assert.deepEqual(writes.at(-1), { path: '/repos/owner/repo/pulls/24', input: { state: 'closed' }, method: 'PATCH' });
+  assert.equal(delivery.number, undefined);
+});
 test('a posted review cannot yield a verified receipt after main advances or its state cannot be confirmed', async () => {
   const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';

@@ -170,7 +170,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       if (!number) {
         await baseCurrent();
+        if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
+        if (!Number.isSafeInteger(data.number) || data.number < 1) throw new Error('GitHub did not return the created PR');
+        if (data.head?.sha !== previous || data.base?.sha !== base) {
+          // GitHub creates from branch names. Close only the new PR returned by our own request.
+          await request(api + '/pulls/' + data.number, { state: 'closed' }, 'PATCH');
+          throw new CandidateMoved('GitHub opened the PR at a different head or base');
+        }
         number = data.number;
         pin.pr = number;
       }
