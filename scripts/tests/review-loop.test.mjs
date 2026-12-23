@@ -662,3 +662,23 @@ test('a body-only re-review cannot restore a remote commit that the maintainer r
   await assert.rejects(openDelivery(spec, worktree, base,
     { request, pin, push: () => assert.fail('A rolled-back PR must never be restored by a review retry') }), CandidateMoved);
 });
+
+test('owner-decision confirmation receives the exact published PR evidence', async () => {
+  const issue = { id: 'conflicting-date-rule', severity: 1, path: 'frontend/src/page.ts', line: 5 };
+  const initial = { head: 'head', tree: 'tree' };
+  const team = { blocked: false, findings: [] };
+  const pull = { number: 8, body: 'Both candidate dates must be preserved' };
+  const result = await runReviewLoop({
+    initial, teamCheck: () => team, verify: () => true,
+    publish: candidate => ({ candidate, pull }),
+    review: () => ({ team, pr: { findings: [issue], humanDecision: issue } }),
+    confirmHuman: (candidate, proposed, findings, evidence) => {
+      assert.equal(candidate, initial);
+      assert.equal(proposed, issue);
+      assert.deepEqual(findings, [issue]);
+      assert.equal(evidence, pull);
+      return { humanDecision: issue };
+    },
+  });
+  assert.equal(result.status, 'needs-human');
+});
