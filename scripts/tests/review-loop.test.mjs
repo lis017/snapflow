@@ -64,10 +64,11 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   const comments = [];
   let head = 'original';
   let body = 'reviewed requirements';
-  const request = async (path, input) => {
+  const request = async (path, input, method) => {
     if (path === '/user') return { data: { id: 11 } };
     if (path === '/repos/owner/repo/pulls/21') return { data: { state: 'open', head: { sha: head }, body } };
-    if (input) comments.push({ user: { id: 11 }, body: input.body });
+    if (method === 'PATCH') { comments[0].body = input.body; return { data: comments[0] }; }
+    if (input) comments.push({ id: 9, user: { id: 11 }, body: input.body });
     return { data: comments };
   };
   await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue), /requires the reviewed candidate/);
@@ -81,10 +82,11 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
   }), /owner alert evidence changed/);
   await postReviewAlert(request, spec, 'original', 'original', issue);
-  assert.equal(comments.length, 2);
+  assert.equal(comments.length, 1);
+  assert.doesNotMatch(comments[0].body, /@maintainer/);
   head = 'new-candidate';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue), /has moved/);
-  assert.equal(comments.length, 2);
+  assert.equal(comments.length, 1);
 });
 
 test('both bots send only blockers to repair in severity order and review the new tree', async () => {

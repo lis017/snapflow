@@ -52,15 +52,24 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   };
   const reviewed = await requireCurrent();
   const digest = createHash('sha256').update(reviewed.body ?? '').digest('hex');
-  const marker = ['<!-- snapflow-review', originalHead, reviewed.base?.sha ?? '', digest, finding.id,
-    finding.path, finding.line].join(':') + ' -->';
+  const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
+  const evidence = '기준 ' + (reviewed.base?.sha ?? '') + ' · PR 본문 지문 ' + digest;
+  const details = '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line;
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
-    const { data, more } = await request(`${comments}?per_page=100&page=${page}`);
-    if (data.some(comment => comment.user?.id === author.id && comment.body?.includes(marker))) return;
+    const { data, more } = await request(comments + '?per_page=100&page=' + page);
+    const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
+    if (previous) {
+      if (previous.body.includes(evidence)) return;
+      await requireCurrent();
+      await request('/repos/' + repo + '/issues/comments/' + previous.id, {
+        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence,
+      }, 'PATCH');
+      return;
+    }
     if (!more) break;
   }
   await requireCurrent();
-  await request(comments, { body: `${marker}\n@${recipient} 두 봇이 같은 P${finding.severity} 건에 담당자 판단이 필요하다고 확인했습니다.\n\n`
-    + `후보 \`${candidate}\` · \`${finding.path}:${finding.line}\` · \`${finding.id}\`` });
+  await request(comments, { body: marker + '\n@' + recipient + ' 두 봇이 같은 P' + finding.severity
+    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence });
 }
