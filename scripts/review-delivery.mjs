@@ -80,7 +80,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const pull = await inspect(head);
       if (evidenceHash(pull) !== reviewedEvidence) throw new Error('PR evidence changed after review');
       await request(api + '/pulls/' + number + '/reviews', {
-        commit_id: head, event: 'COMMENT', body: '팀 규칙·독립 PR 검수·수용 검증 통과 · ' + head,
+        commit_id: head, event: 'COMMENT', body: '팀 규칙·독립 PR 검수·수용 검증 통과 · ' + head + '\n검수 본문 SHA-256 · ' + reviewedEvidence,
       });
       return reviewedEvidence;
     },
@@ -121,6 +121,14 @@ export async function mergeReviewed({ repo, pr, base, head, evidence }, request 
   if (!runs.every(run => run?.conclusion === 'success') || (await current()).mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
+  // A head precondition alone cannot enforce the base at merge time.
+  const { data: protection } = await request(api + '/branches/main/protection');
+  const checks = protection.required_status_checks;
+  if (!protection.enforce_admins?.enabled || !checks?.strict
+    || !['review', 'verify'].every(name => checks.contexts?.includes(name))) {
+    return { status: 'strict-protection-required' };
+  }
+  await current();
   const { data: merge } = await request(path + '/merge', { sha: head, merge_method: 'squash' }, 'PUT');
   if (!merge.merged || !sha.test(merge.sha)) throw new Error('GitHub did not merge the reviewed SHA');
   const { data: merged } = await request(path);

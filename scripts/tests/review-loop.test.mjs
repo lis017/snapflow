@@ -256,8 +256,11 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   const head = 'a'.repeat(40), base = 'b'.repeat(40), landed = 'c'.repeat(40), repo = 'owner/repo';
   let protectedFile = true;
   let ready = false;
+  let strict = false;
   let writes = 0;
   const request = async (path, body) => {
+    if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
+      required_status_checks: { strict, contexts: ['review', 'verify'] } } };
     if (path.endsWith('/merge')) {
       writes++;
       assert.equal(body.sha, head);
@@ -282,6 +285,24 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
   assert.equal(writes, 0);
   ready = true;
+  assert.equal((await mergeReviewed(receipt, request)).status, 'strict-protection-required');
+  assert.equal(writes, 0);
+  strict = true;
   assert.deepEqual(await mergeReviewed(receipt, request), { status: 'merged', sha: landed });
   assert.equal(writes, 1);
+});
+
+test('a severe product decision outside protected files still needs two matching findings', async () => {
+  const issue = { id: 'incompatible-contract', path: 'frontend/src/date.ts', line: 4, severity: 1 };
+  let calls = 0;
+  const result = await runReviewLoop({
+    initial: { head: 'candidate', tree: 'tree' },
+    sensitive: () => false,
+    review: () => ({ team: { findings: [] }, pr: { findings: [issue], humanDecision: issue } }),
+    confirmHuman() { calls++; return { humanDecision: issue }; },
+    verify: () => assert.fail('Owner decision is pending'),
+    repair: () => assert.fail('An ambiguous contract cannot be guessed'),
+  });
+  assert.equal(result.status, 'needs-human');
+  assert.equal(calls, 1);
 });
