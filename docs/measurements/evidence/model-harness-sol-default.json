@@ -1,0 +1,112 @@
+{
+  "model": "gpt-6.2-sol",
+  "reasoning": "medium",
+  "cliVersion": "codex-cli 0.179.0",
+  "full": false,
+  "state": "completed",
+  "decision": "inspect-quality-failure",
+  "expectedCases": 6,
+  "calls": 3,
+  "firstFailureCalls": 3,
+  "totals": {
+    "lean": {
+      "tokens": 16146,
+      "uncached": 7698,
+      "elapsedMs": 8169,
+      "exact": 0
+    },
+    "guarded": {
+      "tokens": 32584,
+      "uncached": 15688,
+      "elapsedMs": 17090,
+      "exact": 0
+    }
+  },
+  "results": [
+    {
+      "fixture": "compact-visit",
+      "imageSha256": "ba9f9b75272854be5d4b008cdef3292b6475d579a89e8c23477f22edefeec64d",
+      "lean": {
+        "correct": 25,
+        "total": 28,
+        "exact": false,
+        "differences": [
+          {
+            "row": 4,
+            "column": 0
+          },
+          {
+            "row": 5,
+            "column": 0
+          },
+          {
+            "row": 6,
+            "column": 0
+          }
+        ],
+        "calls": [
+          {
+            "model": "gpt-6.2-sol",
+            "usage": {
+              "input_tokens": 15963,
+              "cached_input_tokens": 8448,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 183,
+              "reasoning_output_tokens": 54
+            },
+            "elapsedMs": 8169,
+            "promptBytes": 209,
+            "promptSha256": "411adf9f7b534f128b1fd3be03fcb945fbc07ad2ac4e1d67dd5b77f979b79918"
+          }
+        ]
+      },
+      "guarded": {
+        "correct": 25,
+        "total": 28,
+        "exact": false,
+        "differences": [
+          {
+            "row": 4,
+            "column": 0
+          },
+          {
+            "row": 5,
+            "column": 0
+          },
+          {
+            "row": 6,
+            "column": 0
+          }
+        ],
+        "calls": [
+          {
+            "model": "gpt-6.2-sol",
+            "usage": {
+              "input_tokens": 16018,
+              "cached_input_tokens": 8448,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 239,
+              "reasoning_output_tokens": 110
+            },
+            "elapsedMs": 9498,
+            "promptBytes": 478,
+            "promptSha256": "6c54eea4aded5570edb5bbb51e5597d0029139de51fa9a2b42f907f6a3f825d6"
+          },
+          {
+            "model": "gpt-6.2-sol",
+            "usage": {
+              "input_tokens": 16168,
+              "cached_input_tokens": 8448,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 159,
+              "reasoning_output_tokens": 30
+            },
+            "elapsedMs": 7592,
+            "promptBytes": 928,
+            "promptSha256": "2d977cf1e32f0229e05751017b617a8d10161c362c5e275fcc17e07ef0b980a6"
+          }
+        ]
+      }
+    }
+  ]
+}

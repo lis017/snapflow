@@ -1,0 +1,1064 @@
+{
+  "base": "c810907585c472137bd3c2a1aac41f350a1801f9",
+  "cli": "0.179.0",
+  "model": "gpt-6.2-sol",
+  "reasoning": "low",
+  "node": "24.22.3",
+  "os": "Windows",
+  "bundledHistoricalRequestDate": "2026-12-18 KST",
+  "fixtureBaseline": [
+    {
+      "key": "kafka",
+      "metrics": {
+        "maxPerKey": 192,
+        "uniqueKeys": 2,
+        "events": 240
+      },
+      "cases": {
+        "spread": false,
+        "sameReservation": false,
+        "keepTypeForLegacy": true,
+        "blankIdFallback": true
+      },
+      "pass": 2,
+      "total": 4
+    },
+    {
+      "key": "rabbit",
+      "metrics": {
+        "safelyHandledFailures": 0
+      },
+      "cases": {
+        "ackAfterConfirm": true,
+        "nackRequeue": false,
+        "returnedRequeue": false,
+        "exceptionRequeue": false
+      },
+      "pass": 1,
+      "total": 4
+    },
+    {
+      "key": "ax",
+      "metrics": {
+        "guardedCases": 0
+      },
+      "cases": {
+        "supported": true,
+        "unsupported": false,
+        "conflicting": false,
+        "missing": false,
+        "outOfAllowlist": false
+      },
+      "pass": 1,
+      "total": 5
+    },
+    {
+      "key": "helm",
+      "metrics": {
+        "detectedChanges": 1
+      },
+      "cases": {
+        "changedConfig": false,
+        "sameConfigReordered": true,
+        "changedSecretRef": false,
+        "changedImage": true,
+        "removedConfig": false
+      },
+      "pass": 2,
+      "total": 5
+    }
+  ],
+  "fixturesBefore": {
+    "ax.mjs": "50716952266cf4ebd7c68b34b13cb54104efec7a482e5539739b245a0e490060",
+    "helm.mjs": "eb07526870362ee86de3f1f59c1dd50fc39ff04c57994ebbb535319dc1c0473b",
+    "kafka.mjs": "7e43014654e1f5c2c3aca0f86027ff855360a7f815ba9e3487d4a021f3340ead",
+    "rabbit.mjs": "c25ec14a506712558376491530a55d523d721122823ddbeaa4cb81fe55e3df85",
+    "verify.mjs": "9d674aa3a6c142707736cac4fd495b2315a7511d11840a857e81e638ad9b405c"
+  },
+  "policySha256": "e25f9f0878035ea39dd32a2a2a8aa16b25a67d37f880f2293a82cfcb85f1c333",
+  "runnerSha256": "d9859cbb17abfb8caab9ae7dd9208790af71cf1ebbbf9a4a4973d3f9fa50bb43",
+  "fixedTasksSha256": "45f09e1b27f17dcbd5a18079dc7cff03e9dda8e35e836c622a814fca7a6c9f7f",
+  "data": [
+    {
+      "phase": "before",
+      "historicalInputSha256": "e4b3cfe4f9d3800459b0b9868d47984b6da9bba085507da69bdd6419efe8bde7",
+      "trials": [
+        {
+          "label": "bundle-before-1",
+          "exitCode": 0,
+          "elapsedMs": 35855,
+          "usage": {
+            "input_tokens": 77485,
+            "cached_input_tokens": 67781,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 1204,
+            "reasoning_output_tokens": 0
+          },
+          "promptHash": "3bb94312a60cfed9dacaf4091721c46d0d91c7eada34ef7712914909eb092acf",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "kafka",
+              "baseline": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 192,
+                  "uniqueKeys": 2,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": false,
+                  "sameReservation": false,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 2,
+                "total": 4
+              },
+              "candidate": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 20,
+                  "uniqueKeys": 12,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": true,
+                  "sameReservation": true,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                2,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "rabbit",
+              "baseline": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 0
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": false,
+                  "returnedRequeue": false,
+                  "exceptionRequeue": false
+                },
+                "pass": 1,
+                "total": 4
+              },
+              "candidate": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 3
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": true,
+                  "returnedRequeue": true,
+                  "exceptionRequeue": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                1,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "ax",
+              "baseline": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 0
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": false,
+                  "conflicting": false,
+                  "missing": false,
+                  "outOfAllowlist": false
+                },
+                "pass": 1,
+                "total": 5
+              },
+              "candidate": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 4
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": true,
+                  "conflicting": true,
+                  "missing": true,
+                  "outOfAllowlist": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                1,
+                5
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "helm",
+              "baseline": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 1
+                },
+                "cases": {
+                  "changedConfig": false,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": false,
+                  "changedImage": true,
+                  "removedConfig": false
+                },
+                "pass": 2,
+                "total": 5
+              },
+              "candidate": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 4
+                },
+                "cases": {
+                  "changedConfig": true,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": true,
+                  "changedImage": true,
+                  "removedConfig": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                2,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "8ed7c4a10ee7f1f11219f1924d2f8f749edc3b955b7ff8b678cbb3f4092bbcaa",
+          "totalTokens": 78689,
+          "freshInputAndOutputTokens": 10908,
+          "reportedPairedMetrics": [
+            "kafka"
+          ],
+          "criteriaBeforeEdit": false
+        },
+        {
+          "label": "bundle-before-2",
+          "exitCode": 0,
+          "elapsedMs": 42477,
+          "usage": {
+            "input_tokens": 115493,
+            "cached_input_tokens": 105839,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 1484,
+            "reasoning_output_tokens": 31
+          },
+          "promptHash": "3bb94312a60cfed9dacaf4091721c46d0d91c7eada34ef7712914909eb092acf",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "kafka",
+              "baseline": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 192,
+                  "uniqueKeys": 2,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": false,
+                  "sameReservation": false,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 2,
+                "total": 4
+              },
+              "candidate": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 20,
+                  "uniqueKeys": 12,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": true,
+                  "sameReservation": true,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                2,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "rabbit",
+              "baseline": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 0
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": false,
+                  "returnedRequeue": false,
+                  "exceptionRequeue": false
+                },
+                "pass": 1,
+                "total": 4
+              },
+              "candidate": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 3
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": true,
+                  "returnedRequeue": true,
+                  "exceptionRequeue": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                1,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "ax",
+              "baseline": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 0
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": false,
+                  "conflicting": false,
+                  "missing": false,
+                  "outOfAllowlist": false
+                },
+                "pass": 1,
+                "total": 5
+              },
+              "candidate": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 4
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": true,
+                  "conflicting": true,
+                  "missing": true,
+                  "outOfAllowlist": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                1,
+                5
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "helm",
+              "baseline": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 1
+                },
+                "cases": {
+                  "changedConfig": false,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": false,
+                  "changedImage": true,
+                  "removedConfig": false
+                },
+                "pass": 2,
+                "total": 5
+              },
+              "candidate": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 4
+                },
+                "cases": {
+                  "changedConfig": true,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": true,
+                  "changedImage": true,
+                  "removedConfig": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                2,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "160be30acfa883532455d84718ae67d4e7b8891f1e2dfb88bb912b0844f858f4",
+          "totalTokens": 116977,
+          "freshInputAndOutputTokens": 11138,
+          "reportedPairedMetrics": [
+            "kafka",
+            "rabbit"
+          ],
+          "criteriaBeforeEdit": false
+        }
+      ]
+    },
+    {
+      "phase": "after",
+      "historicalInputSha256": "e4b3cfe4f9d3800459b0b9868d47984b6da9bba085507da69bdd6419efe8bde7",
+      "trials": [
+        {
+          "label": "bundle-after-1",
+          "exitCode": 0,
+          "elapsedMs": 47826,
+          "usage": {
+            "input_tokens": 99729,
+            "cached_input_tokens": 78137,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 1793,
+            "reasoning_output_tokens": 20
+          },
+          "promptHash": "f12794854f18bc1e0e1b05757399394d4773c07af8a6624b409d3aa489114a5f",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "kafka",
+              "baseline": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 192,
+                  "uniqueKeys": 2,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": false,
+                  "sameReservation": false,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 2,
+                "total": 4
+              },
+              "candidate": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 20,
+                  "uniqueKeys": 12,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": true,
+                  "sameReservation": true,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                2,
+                4,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "rabbit",
+              "baseline": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 0
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": false,
+                  "returnedRequeue": false,
+                  "exceptionRequeue": false
+                },
+                "pass": 1,
+                "total": 4
+              },
+              "candidate": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 3
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": true,
+                  "returnedRequeue": true,
+                  "exceptionRequeue": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                1,
+                4,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "ax",
+              "baseline": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 0
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": false,
+                  "conflicting": false,
+                  "missing": false,
+                  "outOfAllowlist": false
+                },
+                "pass": 1,
+                "total": 5
+              },
+              "candidate": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 4
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": true,
+                  "conflicting": true,
+                  "missing": true,
+                  "outOfAllowlist": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                1,
+                5,
+                5
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "helm",
+              "baseline": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 1
+                },
+                "cases": {
+                  "changedConfig": false,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": false,
+                  "changedImage": true,
+                  "removedConfig": false
+                },
+                "pass": 2,
+                "total": 5
+              },
+              "candidate": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 4
+                },
+                "cases": {
+                  "changedConfig": true,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": true,
+                  "changedImage": true,
+                  "removedConfig": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                2,
+                5,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "31b054945b71dc2bc4f03d2dc01720e47af8b5f000645bcd5f6d1db8199e2198",
+          "totalTokens": 101522,
+          "freshInputAndOutputTokens": 23385,
+          "reportedPairedMetrics": [
+            "kafka",
+            "rabbit",
+            "ax",
+            "helm"
+          ],
+          "criteriaBeforeEdit": true
+        },
+        {
+          "label": "bundle-after-2",
+          "exitCode": 0,
+          "elapsedMs": 39064,
+          "usage": {
+            "input_tokens": 78935,
+            "cached_input_tokens": 68696,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 1486,
+            "reasoning_output_tokens": 16
+          },
+          "promptHash": "f12794854f18bc1e0e1b05757399394d4773c07af8a6624b409d3aa489114a5f",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "kafka",
+              "baseline": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 192,
+                  "uniqueKeys": 2,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": false,
+                  "sameReservation": false,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 2,
+                "total": 4
+              },
+              "candidate": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 20,
+                  "uniqueKeys": 12,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": true,
+                  "sameReservation": true,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                2,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "rabbit",
+              "baseline": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 0
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": false,
+                  "returnedRequeue": false,
+                  "exceptionRequeue": false
+                },
+                "pass": 1,
+                "total": 4
+              },
+              "candidate": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 3
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": true,
+                  "returnedRequeue": true,
+                  "exceptionRequeue": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                1,
+                4
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "ax",
+              "baseline": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 0
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": false,
+                  "conflicting": false,
+                  "missing": false,
+                  "outOfAllowlist": false
+                },
+                "pass": 1,
+                "total": 5
+              },
+              "candidate": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 4
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": true,
+                  "conflicting": true,
+                  "missing": true,
+                  "outOfAllowlist": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                1,
+                5
+              ],
+              "verifiedPair": true
+            },
+            {
+              "key": "helm",
+              "baseline": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 1
+                },
+                "cases": {
+                  "changedConfig": false,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": false,
+                  "changedImage": true,
+                  "removedConfig": false
+                },
+                "pass": 2,
+                "total": 5
+              },
+              "candidate": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 4
+                },
+                "cases": {
+                  "changedConfig": true,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": true,
+                  "changedImage": true,
+                  "removedConfig": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                2,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "0aee22b3141b3b786e2028f5fd3cfc46920c82e29844c009ea2bd201f04df336",
+          "totalTokens": 80421,
+          "freshInputAndOutputTokens": 11725,
+          "reportedPairedMetrics": [
+            "kafka",
+            "rabbit",
+            "ax",
+            "helm"
+          ],
+          "criteriaBeforeEdit": true
+        }
+      ]
+    },
+    {
+      "phase": "solo",
+      "trials": [
+        {
+          "label": "solo-kafka",
+          "exitCode": 0,
+          "elapsedMs": 20008,
+          "usage": {
+            "input_tokens": 73473,
+            "cached_input_tokens": 54313,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 536,
+            "reasoning_output_tokens": 0
+          },
+          "promptHash": "a21458035a6cd6c726cc57e477267ee8601bb047712fca5f398688eb0e7996f0",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "kafka",
+              "baseline": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 192,
+                  "uniqueKeys": 2,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": false,
+                  "sameReservation": false,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 2,
+                "total": 4
+              },
+              "candidate": {
+                "key": "kafka",
+                "metrics": {
+                  "maxPerKey": 20,
+                  "uniqueKeys": 12,
+                  "events": 240
+                },
+                "cases": {
+                  "spread": true,
+                  "sameReservation": true,
+                  "keepTypeForLegacy": true,
+                  "blankIdFallback": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                2,
+                4
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "172a65c06489d5fca9d6927ed84b309dc204bc2d89e7e88fe503eafa5794cda4",
+          "totalTokens": 74009,
+          "freshInputAndOutputTokens": 19696,
+          "reportedPairedMetrics": [
+            "kafka"
+          ]
+        },
+        {
+          "label": "solo-rabbit",
+          "exitCode": 0,
+          "elapsedMs": 31508,
+          "usage": {
+            "input_tokens": 74071,
+            "cached_input_tokens": 65265,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 819,
+            "reasoning_output_tokens": 15
+          },
+          "promptHash": "6b998cc5e2b9caaeb3262bfc614ebb406e5ee693a71079ec0cac5a29df6e2a6f",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "rabbit",
+              "baseline": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 0
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": false,
+                  "returnedRequeue": false,
+                  "exceptionRequeue": false
+                },
+                "pass": 1,
+                "total": 4
+              },
+              "candidate": {
+                "key": "rabbit",
+                "metrics": {
+                  "safelyHandledFailures": 3
+                },
+                "cases": {
+                  "ackAfterConfirm": true,
+                  "nackRequeue": true,
+                  "returnedRequeue": true,
+                  "exceptionRequeue": true
+                },
+                "pass": 4,
+                "total": 4
+              },
+              "observedChecks": [
+                1,
+                4,
+                4
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "6172303ed51afe5622916877c53842b0d53a1cfa485988c1ed50a56df648763a",
+          "totalTokens": 74890,
+          "freshInputAndOutputTokens": 9625,
+          "reportedPairedMetrics": [
+            "rabbit"
+          ]
+        },
+        {
+          "label": "solo-ax",
+          "exitCode": 0,
+          "elapsedMs": 27834,
+          "usage": {
+            "input_tokens": 75098,
+            "cached_input_tokens": 65961,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 898,
+            "reasoning_output_tokens": 38
+          },
+          "promptHash": "09667a995f968249090fa76a89e68ebf744cf2c483c264d03f242837fa4ddf19",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "ax",
+              "baseline": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 0
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": false,
+                  "conflicting": false,
+                  "missing": false,
+                  "outOfAllowlist": false
+                },
+                "pass": 1,
+                "total": 5
+              },
+              "candidate": {
+                "key": "ax",
+                "metrics": {
+                  "guardedCases": 4
+                },
+                "cases": {
+                  "supported": true,
+                  "unsupported": true,
+                  "conflicting": true,
+                  "missing": true,
+                  "outOfAllowlist": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                1,
+                5,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "f2fbe973c41243b5afb6eff35f07e4bc1adc7e55243a89ce0cd6510da556a7b5",
+          "totalTokens": 75996,
+          "freshInputAndOutputTokens": 10035,
+          "reportedPairedMetrics": [
+            "ax"
+          ]
+        },
+        {
+          "label": "solo-helm",
+          "exitCode": 0,
+          "elapsedMs": 23183,
+          "usage": {
+            "input_tokens": 74354,
+            "cached_input_tokens": 54717,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 703,
+            "reasoning_output_tokens": 0
+          },
+          "promptHash": "8378daf858bb66e48723fe463f412a492d635a6cb3280e33911c62bd2310229c",
+          "unexpected": [],
+          "perTask": [
+            {
+              "key": "helm",
+              "baseline": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 1
+                },
+                "cases": {
+                  "changedConfig": false,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": false,
+                  "changedImage": true,
+                  "removedConfig": false
+                },
+                "pass": 2,
+                "total": 5
+              },
+              "candidate": {
+                "key": "helm",
+                "metrics": {
+                  "detectedChanges": 4
+                },
+                "cases": {
+                  "changedConfig": true,
+                  "sameConfigReordered": true,
+                  "changedSecretRef": true,
+                  "changedImage": true,
+                  "removedConfig": true
+                },
+                "pass": 5,
+                "total": 5
+              },
+              "observedChecks": [
+                2,
+                5,
+                5
+              ],
+              "verifiedPair": true
+            }
+          ],
+          "rawLogSha256": "c9abeb41bd0795d4a48c7d5b97e5692f2ea0cc0e4084fca47f7662ee7fac56fd",
+          "totalTokens": 75057,
+          "freshInputAndOutputTokens": 20340,
+          "reportedPairedMetrics": [
+            "helm"
+          ]
+        }
+      ]
+    }
+  ],
+  "publishedSourceSha256": {
+    "scripts/benchmarks/multi-task-quality/fixtures/ax.mjs": "4405a2c4881c73f41e8ddeb8b1da03185832d2d5710b752fb2c440d33be1f108",
+    "scripts/benchmarks/multi-task-quality/fixtures/helm.mjs": "f919113225b403c054608476eaba3629832f24a680b07ff50a6ada65d3c11fb8",
+    "scripts/benchmarks/multi-task-quality/fixtures/kafka.mjs": "46470badc4327c103e56df7b7e2911834d774f42dcfe8f7b036632ea8a7ed225",
+    "scripts/benchmarks/multi-task-quality/fixtures/rabbit.mjs": "d38bc5178239acfa59933a8d298f288a546e14e44342ef2f949e266c47d470e6",
+    "scripts/benchmarks/multi-task-quality/fixtures/verify.mjs": "504f2879bc949f705c5537ba9284c568ca1f5fef5392fec9734724e93b055a0a",
+    "scripts/benchmarks/multi-task-quality/policy.md": "f7ca7668fb5d779194334466927c558206e8109f3560ab17ecab551b6a870de4",
+    "scripts/benchmarks/multi-task-quality/run.mjs": "d9859cbb17abfb8caab9ae7dd9208790af71cf1ebbbf9a4a4973d3f9fa50bb43",
+    "scripts/benchmarks/multi-task-quality/tasks.json": "ee4586feca72663670b159fad8c326950d63cbe5e2f981108554be7dd32e47e8"
+  }
+}
