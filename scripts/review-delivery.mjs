@@ -108,7 +108,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.draft || current.base.ref !== target || current.base.sha !== base
+        if (current.state !== 'open' || current.draft || current.head.sha !== candidate
+          || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
         }

@@ -420,6 +420,8 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   const alert = await first.alertHead(head);
   assert.equal(alert.head, head);
   assert.doesNotThrow(() => alert.assertEvidence(pull));
+  assert.throws(() => alert.assertEvidence({ ...pull, head: { ...pull.head, sha: 'd'.repeat(40) } }),
+    /target SHA changed/);
   assert.throws(() => alert.assertEvidence({ ...pull, base: { ...pull.base, sha: 'c'.repeat(40) } }),
     /target SHA changed/);
   const retry = await open();

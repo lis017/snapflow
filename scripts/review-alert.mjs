@@ -46,8 +46,8 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const comments = `/repos/${repo}/issues/${pr}/comments`;
   const requireCurrent = async () => {
     const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
-    if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
     assertEvidence?.(pull);
+    if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
   };
   await requireCurrent();
   const { data: author } = await request('/user');
