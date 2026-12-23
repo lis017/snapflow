@@ -337,6 +337,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
+  liveBody = 'edited before manual merge';
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
+  liveBody = 'reviewed acceptance';
+  reviewerId = 123;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {

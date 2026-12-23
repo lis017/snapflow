@@ -160,9 +160,15 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
   }
+  const hasReviewRecord = async () => {
+    const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
+    return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
+      && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence);
+  };
   const confirmMerged = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
+    if (evidenceHash(pull) !== evidence || !await hasReviewRecord()) return { status: 'merged-unverified' };
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
     return { status: 'merged', sha: pull.merge_commit_sha };
@@ -181,11 +187,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const initialStatus = refreshStatus(initial);
   if (initialStatus) return { status: initialStatus };
   const pull = initial;
-  const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
-  if (posted.data.user?.id !== reviewer.data.id || posted.data.commit_id !== head
-    || posted.data.state !== 'COMMENTED' || posted.data.body !== reviewRecord(head, base, evidence)) {
-    return { status: 'review-record-required' };
-  }
+  if (!await hasReviewRecord()) return { status: 'review-record-required' };
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
