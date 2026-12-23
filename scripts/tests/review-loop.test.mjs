@@ -814,12 +814,20 @@ test('a posted review cannot yield a verified receipt after main advances', asyn
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
   const initial = { head, tree: 'tree' };
   let remoteBase = base;
-  const request = async (path, input) => {
+  let superseded = false;
+  const request = async (path, input, method) => {
     if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    if (method === 'PUT') {
+      assert.match(path, /reviews\/12$/);
+      assert.match(input.body, /효력을 잃었습니다/);
+      superseded = true;
+      return { data: { id: 12 } };
+    }
     if (input) { remoteBase = 'c'.repeat(40); return { data: { id: 12 } }; }
     return { data: { number: 24, state: 'open', body: 'Acceptance evidence',
       base: { ref: 'main', sha: base, repo: { full_name: repo } }, head: { ref: 'feat/test', sha: head, repo: { full_name: repo } } } };
   };
   const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request });
   await assert.rejects(flow.receipt(head), CandidateMoved);
+  assert.equal(superseded, true);
 });

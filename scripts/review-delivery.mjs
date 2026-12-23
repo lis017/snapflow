@@ -180,9 +180,17 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         commit_id: head, event: 'COMMENT', body: reviewRecord(head, base, reviewedEvidence),
       });
       if (!Number.isSafeInteger(data.id) || data.id < 1) throw new Error('GitHub did not record the two-bot review');
-      await baseCurrent();
-      const recorded = await inspect(head);
-      if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
+      try {
+        await baseCurrent();
+        const recorded = await inspect(head);
+        if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
+      } catch (error) {
+        if (error instanceof CandidateMoved || error instanceof StaleEvidence) {
+          await request(api + '/pulls/' + number + '/reviews/' + data.id,
+            { body: '이 검수 기록은 후보 또는 PR 본문이 바뀌어 효력을 잃었습니다. 최신 후보를 다시 검수합니다.' }, 'PUT');
+        }
+        throw error;
+      }
       return { evidence: reviewedEvidence, review: data.id };
     },
   };
