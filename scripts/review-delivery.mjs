@@ -205,6 +205,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (!runs.every(run => run?.conclusion === 'success') || pull.mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
+  const evidenceRun = runs[1];
+  const { data: artifacts } = await request(api + '/actions/runs/' + evidenceRun.id + '/artifacts');
+  if (!artifacts.artifacts.some(artifact => !artifact.expired && artifact.name === 'snapflow-evidence-' + evidence)) {
+    return { status: 'checks-pending' };
+  }
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };

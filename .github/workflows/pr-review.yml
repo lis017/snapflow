@@ -43,7 +43,25 @@ jobs:
           merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
           node scripts/team-review.mjs team "$merge_base" "$HEAD_SHA"
       - name: Review the PR evidence packet
+        id: packet
         if: always() && steps.team.outcome != 'skipped' && steps.team.outcome != 'cancelled'
         env:
           TEAM_REVIEW_RESULT: ${{ runner.temp }}/snapflow-team-review.json
-        run: node scripts/team-review.mjs packet "$GITHUB_EVENT_PATH" "$TEAM_REVIEW_RESULT"
+        run: |
+          node scripts/team-review.mjs packet "$GITHUB_EVENT_PATH" "$TEAM_REVIEW_RESULT"
+          node --input-type=module - <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const evidence = createHash('sha256').update(event.pull_request.body ?? '').digest('hex');
+          appendFileSync(process.env.GITHUB_OUTPUT, 'evidence=' + evidence + '\n');
+          writeFileSync(join(process.env.RUNNER_TEMP, 'snapflow-pr-evidence.txt'), evidence + '\n');
+          NODE
+      - name: Attach the PR body fingerprint
+        uses: actions/upload-artifact@v6
+        with:
+          name: snapflow-evidence-${{ steps.packet.outputs.evidence }}
+          path: ${{ runner.temp }}/snapflow-pr-evidence.txt
+          if-no-files-found: error
+          retention-days: 7
