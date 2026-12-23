@@ -23,6 +23,7 @@ processors:
 exporters:
   debug:
     verbosity: detailed
+    use_internal_logger: false
 service:
   pipelines:
     traces:
