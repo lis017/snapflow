@@ -15,7 +15,9 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) {
       const fixture = {
         '/api/auth/me': { email: 'fixture@example.test' },
-        '/api/campaigns': [{ id: 1, name: '합성 카드', status: 'APPLIED', visitDate: null, reviewDueDate: null, reapplyDate: null }],
+        '/api/campaigns/page': { items: [
+          { id: 1, version: 0, name: '합성 카드', status: 'APPLIED', visitDate: null, reviewDueDate: null, reapplyDate: null }
+        ], nextBefore: null },
         '/api/campaigns/email-reminders': { enabled: false },
       };
       const body = fixture[url.pathname];
