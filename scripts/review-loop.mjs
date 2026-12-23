@@ -145,7 +145,11 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       }
       const confirmation = confirmHuman?.(candidate, issue, pr.findings, pull);
       if (sameFinding(issue, confirmation?.humanDecision) && issue.id === confirmation.humanDecision.id) {
-        return { ...outcome('needs-human'), issue };
+        const finding = pr.findings.find(row => row.id === issue.id && sameFinding(issue, row));
+        const fields = ['message', 'impact', 'reproduction'];
+        return { ...outcome('needs-human'), issue,
+          ...(fields.every(key => typeof finding[key] === 'string')
+            && { description: Object.fromEntries(fields.map(key => [key, finding[key]])) }) };
       }
       if (objection) return outcome('needs-agreement');
       objection = confirmation?.reason || 'The second bot did not confirm the same issue needs an owner decision.';
