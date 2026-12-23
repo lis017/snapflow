@@ -1,0 +1,49 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const repository = fileURLToPath(new URL('../', import.meta.url));
+
+export async function notifyReviewAlert(spec, originalHead, candidate, finding) {
+  const { repo, pr, recipient } = spec;
+  if (!/^[a-zA-Z0-9-]+\/[\w][\w.-]*$/.test(repo) || !Number.isSafeInteger(pr) || pr < 1
+    || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)) throw new Error('Invalid GitHub alert destination');
+  if (!/^[\w./-]+$/.test(finding.path) || !/^[a-z0-9-]{1,80}$/.test(finding.id)
+    || ![0, 1].includes(finding.severity) || !Number.isSafeInteger(finding.line) || finding.line < 1) {
+    throw new Error('Invalid GitHub alert finding');
+  }
+  const credentials = process.env.GH_TOKEN || execFileSync('git', ['credential', 'fill'], {
+    cwd: repository, encoding: 'utf8', input: 'protocol=https\nhost=github.com\n\n',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15_000,
+  }).match(/^password=(.+)$/m)?.[1].trim();
+  if (!credentials) throw new Error('GitHub credential unavailable');
+  const request = async (path, body) => {
+    const response = await fetch(`https://api.github.com${path}`, {
+      headers: { Authorization: `Bearer ${credentials}`, Accept: 'application/vnd.github+json',
+        'User-Agent': 'snapflow-two-bot-review', ...(body && { 'Content-Type': 'application/json' }) },
+      ...(body && { method: 'POST', body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`GitHub notification request failed (${response.status})`);
+    return { data: await response.json(), more: response.headers.get('link')?.includes('rel="next"') };
+  };
+  await postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding);
+}
+
+export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding) {
+  const marker = `<!-- snapflow-review:${originalHead}:${finding.id}:${finding.path}:${finding.line} -->`;
+  const comments = `/repos/${repo}/issues/${pr}/comments`;
+  const requireCurrent = async () => {
+    const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
+    if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
+  };
+  await requireCurrent();
+  const { data: author } = await request('/user');
+  for (let page = 1; ; page++) {
+    const { data, more } = await request(`${comments}?per_page=100&page=${page}`);
+    if (data.some(comment => comment.user?.id === author.id && comment.body?.includes(marker))) return;
+    if (!more) break;
+  }
+  await requireCurrent();
+  await request(comments, { body: `${marker}\n@${recipient} 두 봇이 같은 P${finding.severity} 건에 담당자 판단이 필요하다고 확인했습니다.\n\n`
+    + `후보 \`${candidate}\` · \`${finding.path}:${finding.line}\` · \`${finding.id}\`` });
+}
