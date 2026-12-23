@@ -178,7 +178,11 @@ export function openReviewWorktree(workspace, baseRef) {
   function assertCandidate(expected) {
     if (snapshot().tree !== expected.tree) throw new Error('검수 중 후보 내용이 변경됐습니다.');
   }
-  const hasLocation = (head, issue) => issue.line <= git('show', `${head}:${issue.path}`).split(/\r?\n/).length;
+  const hasLocation = (head, issue) => {
+    if (!changed(head).has(issue.path)) return false;
+    const source = [head, base].find(ref => git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path));
+    return !!source && issue.line <= git('show', source + ':' + issue.path).split(/\r?\n/).length;
+  };
   function materialize(expected) {
     assertCandidate(expected);
     // Chain the verified tree to the current local anchor, including the most recent published repair.

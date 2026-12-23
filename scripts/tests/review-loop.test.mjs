@@ -223,6 +223,12 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     writeFileSync(join(linked, source), 'export const value = 4;\n');
     git(linked, 'add', '--', source);
     assert.throws(() => worktree.snapshot(), /허용 범위/);
+    git(main, 'rm', 'README.md');
+    git(main, 'commit', '-qm', 'Remove previously tracked file');
+    const deletion = git(main, 'rev-parse', 'HEAD');
+    assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 1 }), true);
+    assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 9 }), false);
+    assert.equal(worktree.hasLocation(deletion, { path: 'absent.md', line: 1 }), false);
   } finally {
     rmSync(scratch, { force: true, recursive: true });
   }
