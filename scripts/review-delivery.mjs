@@ -79,7 +79,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
       if (candidate.head !== previous) {
-        const parent = previous ?? worktree.initial.head;
+        // Retain the up-to-date local base when the remote PR is an older ancestor.
+        const initial = worktree.initial.head;
+        const parent = !previous || previous === initial || worktree.contains(previous, initial) ? initial : previous;
         const published = candidate.head === worktree.initial.head
           && (parent === candidate.head || worktree.contains(parent, candidate.head))
           ? candidate : worktree.materialize(candidate, parent);

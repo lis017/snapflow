@@ -419,3 +419,26 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
   assert.equal((await flow.publish(initial, { head, findings: [], blocked: false })).candidate.head, head);
   assert.equal(pushes, 1);
 });
+
+test('prepublication repair retains a newer base already merged into the local candidate', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const previous = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo', branch = 'feat/current-base';
+  const initial = { head, tree: 'base-included-tree' };
+  const fixed = { head: 'd'.repeat(40), tree: 'fixed-tree' };
+  const published = { ...fixed, head: 'e'.repeat(40) };
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 최신 기준의 조상을 유지하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = previous;
+  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
+  const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 },
+    { initial, base, contains: (ancestor, descendant) => ancestor === previous && descendant === head,
+      materialize(candidate, parent) { assert.equal(candidate, fixed); assert.equal(parent, head); return published; },
+      acceptPublished: candidate => assert.equal(candidate, published) },
+    base, { request, push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
+  assert.equal((await flow.publish(fixed, { head: fixed.head, findings: [], blocked: false })).candidate.head, published.head);
+});
