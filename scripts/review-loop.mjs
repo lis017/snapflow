@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
 import { notifyReviewAlert } from './review-alert.mjs';
-import { isSensitive, openDelivery } from './review-delivery.mjs';
+import { isSensitive, openDelivery, resumeMerge } from './review-delivery.mjs';
 
 const maxRepairs = 2;
 const maxInputBytes = 160_000;
@@ -170,7 +170,8 @@ export function openReviewWorktree(workspace, baseRef) {
     assertCandidate(published);
   }
   const contains = (ancestor, head) => git('merge-base', ancestor, head).trim() === ancestor;
-  return { cwd, base, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  const receiptPath = pr => git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-verified-pr-' + pr + '.json').trim();
+  return { cwd, base, receiptPath, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
@@ -284,7 +285,11 @@ async function run(baseRef, workspace, alertSpec) {
     });
     if (result.status === 'verified' && delivery) {
       const evidence = await delivery.receipt(result.head);
-      return { ...result, pr: delivery.number, base: baseRef, evidence };
+      const receipt = { ...result, repo: alertSpec.repo, pr: delivery.number, base: baseRef, evidence };
+      const output = worktree.receiptPath(delivery.number);
+      writeFileSync(output, JSON.stringify(receipt), { mode: 0o600 });
+      if (alertSpec.deferMerge === true) return receipt;
+      return { ...receipt, ...await resumeMerge(receipt), receipt: output };
     }
     if (result.status !== 'needs-human') return result;
     if (!alertSpec) return { ...result, status: 'alert-unconfigured' };
@@ -303,7 +308,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
     const result = await run(base, workspace, alert);
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
-    if (result.status !== 'verified') process.exitCode = 1;
+    if (!['verified', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

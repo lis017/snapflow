@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { githubRequest } from './review-alert.mjs';
@@ -179,4 +183,28 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
   const { data: merged } = await request(path);
   if (merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');
   return confirmMerged(merged);
+}
+
+export async function resumeMerge(receipt, { merge = mergeReviewed, delay = wait, attempts = 24 } = {}) {
+  if (receipt.status !== 'verified') throw new Error('A verified two-bot receipt is required');
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const result = await merge(receipt);
+    if (result.status !== 'checks-pending') return result;
+    if (attempt + 1 < attempts) await delay(15_000);
+  }
+  return { status: 'checks-pending' };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [receiptFile, ...extra] = process.argv.slice(2);
+  try {
+    if (!receiptFile || extra.length) throw new Error('Usage: node scripts/review-delivery.mjs VERIFIED_RECEIPT.json');
+    const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
+    const result = await resumeMerge(receipt);
+    console.log(JSON.stringify(result));
+    if (result.status !== 'merged') process.exitCode = 1;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

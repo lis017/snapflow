@@ -447,3 +447,25 @@ test('prepublication repair retains a newer base already merged into the local c
     base, { request, push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
   assert.equal((await flow.publish(fixed, { head: fixed.head, findings: [], blocked: false })).candidate.head, published.head);
 });
+
+test('production merge polling uses a saved receipt and surfaces blocked results', async () => {
+  const { resumeMerge } = await import('../review-delivery.mjs');
+  const receipt = { status: 'verified', head: 'head', evidence: 'evidence' };
+  let attempts = 0;
+  let waits = 0;
+  const result = await resumeMerge(receipt, {
+    attempts: 3,
+    merge: async saved => {
+      assert.equal(saved, receipt);
+      attempts++;
+      return { status: attempts === 2 ? 'merged' : 'checks-pending' };
+    },
+    delay: async interval => { assert.equal(interval, 15_000); waits++; },
+  });
+  assert.deepEqual(result, { status: 'merged' });
+  assert.deepEqual([attempts, waits], [2, 1]);
+  assert.deepEqual(await resumeMerge(receipt, {
+    merge: async () => ({ status: 'ci-failed' }), delay: () => assert.fail('A failed check is terminal for this call'),
+  }), { status: 'ci-failed' });
+  await assert.rejects(resumeMerge({ status: 'needs-human' }), /verified two-bot/);
+});
