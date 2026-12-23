@@ -107,6 +107,37 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.equal(comments.length, 1);
 });
 
+test('a first-bot domain violation is fixed before publication and bot two sees the repaired PR', async () => {
+  const before = { head: 'before', tree: 'one' };
+  const after = { head: 'after', tree: 'two' };
+  const policyFinding = { path: 'frontend/src/confirm.ts', line: 5, severity: 1 };
+  const order = [];
+  const result = await runReviewLoop({
+    initial: before,
+    teamCheck: () => ({ findings: [], blocked: false }),
+    verify: () => true,
+    policyReview(candidate) {
+      order.push('policy:' + candidate.head);
+      return { findings: candidate === before ? [policyFinding] : [] };
+    },
+    repair(candidate, [finding]) {
+      order.push('repair:' + candidate.head);
+      assert.equal(finding.path, policyFinding.path);
+      return after;
+    },
+    publish(candidate) {
+      order.push('publish:' + candidate.head);
+      return { candidate, pull: { number: 20 } };
+    },
+    review(candidate, _, team, pull) {
+      order.push('pr:' + candidate.head);
+      assert.equal(pull.number, 20);
+      return { team, pr: { findings: [] } };
+    },
+  });
+  assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
+  assert.equal(result.status, 'verified');
+});
 test('both bots send only blockers to repair in severity order and review the new tree', async () => {
   const original = { head: 'before', tree: '1' };
   const fixed = { head: 'after', tree: '2' };
