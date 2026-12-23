@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -118,11 +118,19 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
 
-  const inFlight = useRef(false);
+  const pending = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pending.current?.abort(), []);
+
+  function leave(action: () => void) {
+    pending.current?.abort();
+    action();
+  }
 
   async function extract(data: FormData, photo?: File | HTMLCanvasElement) {
-    if (inFlight.current) return;
-    inFlight.current = true;
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
     setBusy(true);
     setError('');
     try {
@@ -131,10 +139,11 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         if (photo instanceof File) {
           const bitmap = await createImageBitmap(photo).catch(() => null);
           if (!bitmap) {
-            setError('이미지를 열 수 없습니다.');
+            if (!request.signal.aborted) setError('이미지를 열 수 없습니다.');
             return;
           }
           try {
+            if (request.signal.aborted) return;
             image = document.createElement('canvas');
             drawScreenshot(image, bitmap);
           } finally {
@@ -144,20 +153,25 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           image = photo;
         }
         let blob = await encodeImage(image, 'image/png');
+        if (request.signal.aborted) return;
         if (blob.size > MAX_FILE_BYTES) blob = await encodeImage(image, 'image/jpeg');
+        if (request.signal.aborted) return;
         if (blob.size > MAX_FILE_BYTES) {
           setError('전송할 이미지가 너무 큽니다. 필요한 영역만 잘라 다시 선택해 주세요.');
           return;
         }
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
-      onDraft(await api<Draft>('/campaigns/extract', { method: 'POST', body: data }));
+      if (request.signal.aborted) return;
+      const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
+      if (!request.signal.aborted) onDraft(draft);
     } catch (cause) {
+      if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError(errorMessage(cause));
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      pending.current = null;
+      if (!request.signal.aborted) setBusy(false);
     }
   }
 
@@ -224,8 +238,8 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           {mode !== 'photo' && <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
             {busy ? '분석 중…' : '분석하고 검토하기'}
           </button>}
-          <button type="button" disabled={busy} onClick={onManual}>직접 등록</button>
-          <button type="button" disabled={busy} onClick={onCancel}>취소</button>
+          <button type="button" onClick={() => leave(onManual)}>직접 등록</button>
+          <button type="button" onClick={() => leave(onCancel)}>취소</button>
         </div>
       </form>
     </section>
