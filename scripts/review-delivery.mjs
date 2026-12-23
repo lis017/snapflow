@@ -234,21 +234,21 @@ async function requiredCI(request, api, pull, base, head, evidence) {
     return { status: 'checks-pending' };
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
-  let unidentifiedFailure = false;
   for (const run of evidenceRuns) {
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
     const steps = jobs.jobs.find(job => job.name === 'review')?.steps ?? [];
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
     if (!fingerprint) {
       if (run.status !== 'completed') return { status: 'checks-pending' };
-      unidentifiedFailure ||= run.conclusion !== 'success';
+      // An older success cannot establish whether this newer failure used the current PR body.
+      if (run.conclusion !== 'success') return { status: 'ci-evidence-missing' };
       continue;
     }
     if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
     if (run.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
-  return { status: unidentifiedFailure ? 'ci-evidence-missing' : 'checks-pending' };
+  return { status: 'checks-pending' };
 }
 
 export async function checkMergeReadiness({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
