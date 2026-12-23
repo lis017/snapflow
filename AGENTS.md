@@ -1,5 +1,7 @@
 # 프로젝트 작업 지침
 
+- UI 동작을 조사할 때 [격리 브라우저 작업 환경](docs/measurements/local-browser-workspace.md)을 사용한다. `serve`가 출력한 루프백 주소를 직접 확인하거나 `smoke`로 실제 모바일 가입·등록을 반복한다. 실패 시 실행 결과와 화면, 서버 로그를 먼저 확인한다.
+
 - 등록 사용자 흐름을 변경할 때 먼저 수용 기준을 확인하고 `node scripts/verify-registration.mjs fast`로 반복검증한다. 실패 시 보고서의 실패 조건부터 확인하고 수정한다. 최종 검증은 `node scripts/verify-registration.mjs final`로 전체 빌드·회귀 테스트와 해당 브라우저 수용 검증을 실행한다.
 
 - 등록 흐름의 PR 검수는 `node scripts/verify.mjs --registration-review`로 공통 검증과 모바일 수용 결과를 같은 후보에서 확인한다. 검토자는 첫 실패와 기준별 결과를 본다. [검수 절차와 재현](docs/measurements/registration-ci-review.md)

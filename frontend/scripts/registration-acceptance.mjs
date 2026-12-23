@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-export async function verifyRegistration(page, month) {
+export async function verifyRegistration(page, month, {
+  ticket = process.env.REGISTRATION_TICKET,
+  screenshot = process.env.REGISTRATION_SCREENSHOT,
+} = {}) {
   const endpoint = '/api/campaigns';
   const routePattern = '**' + endpoint;
   const name = '브라우저 검증 체험단';
@@ -16,7 +19,7 @@ export async function verifyRegistration(page, month) {
   await page.getByRole('button', { name: '내 체험단', exact: true }).click();
   await page.getByRole('button', { name: '체험단 등록', exact: true }).click();
   const nameInput = page.getByLabel('체험단 이름', { exact: true });
-  if (process.env.REGISTRATION_TICKET === 'name-autocomplete-off') {
+  if (ticket === 'name-autocomplete-off') {
     const off = await nameInput.getAttribute('autocomplete') === 'off';
     console.log('REGISTRATION_TICKET_CHECK ' + (off ? 'passed' : 'failed'));
     assert.equal(off, true, '체험단 이름의 자동완성 속성은 off여야 함');
@@ -87,8 +90,8 @@ export async function verifyRegistration(page, month) {
   assert.equal(await event.locator('time').getAttribute('datetime'), updatedDate);
   console.log('PASS 일정: 변경된 방문일에만 해당 체험단 1건 표시');
 
-  if (process.env.REGISTRATION_SCREENSHOT) {
-    await page.screenshot({ path: process.env.REGISTRATION_SCREENSHOT, fullPage: true });
+  if (screenshot) {
+    await page.screenshot({ path: screenshot, fullPage: true });
   }
   console.log('Registration acceptance: 5/5');
 }
