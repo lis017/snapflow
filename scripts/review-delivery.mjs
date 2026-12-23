@@ -9,6 +9,7 @@ import { reviewPacket } from './team-review.mjs';
 
 const reviewRecord = (head, base, evidence) => ['SnapFlow two-bot review', head, base, evidence].join('\n');
 const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest('hex');
+const waitingCI = status => ['checks-pending', 'ci-evidence-missing'].includes(status);
 const sha = /^[a-f0-9]{40}$/;
 const repository = /^[\w.-]+\/[\w.-]+$/;
 const ref = /^[\w.-]+(?:\/[\w.-]+)*$/;
@@ -179,15 +180,17 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       return { candidate: { ...candidate, head: previous }, pull };
     },
     async protectedCI(head) {
+      let last = 'checks-pending';
       for (let attempt = 0; attempt < 24; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
         if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
-        if (status.status !== 'checks-pending') return status.status;
+        last = status.status;
+        if (!waitingCI(last)) return last;
         if (attempt < 23) await wait(15_000);
       }
-      return 'checks-pending';
+      return last;
     },
     async receipt(head) {
       await baseCurrent();
@@ -247,7 +250,7 @@ async function requiredCI(request, api, pull, base, head, evidence) {
     if (run.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
-  return { status: setupFailed ? 'ci-failed' : 'checks-pending' };
+  return { status: setupFailed ? 'ci-evidence-missing' : 'checks-pending' };
 }
 
 export async function checkMergeReadiness({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
@@ -314,12 +317,13 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
 
 export async function resumeMerge(receipt, { merge = checkMergeReadiness, delay = wait, attempts = 24 } = {}) {
   if (receipt.status !== 'verified') throw new Error('A verified two-bot receipt is required');
+  let result = { status: 'checks-pending' };
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const result = await merge(receipt);
-    if (result.status !== 'checks-pending') return result;
+    result = await merge(receipt);
+    if (!waitingCI(result.status)) return result;
     if (attempt + 1 < attempts) await delay(15_000);
   }
-  return { status: 'checks-pending' };
+  return result;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

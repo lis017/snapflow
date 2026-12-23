@@ -391,7 +391,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   latestState = 'failure';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   evidenceMatches = false;
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   evidenceMatches = true;
   latestState = 'cancelled';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
@@ -597,7 +597,7 @@ test('production merge polling uses a saved receipt and surfaces blocked results
     merge: async saved => {
       assert.equal(saved, receipt);
       attempts++;
-      return { status: attempts === 2 ? 'merged' : 'checks-pending' };
+      return { status: attempts === 2 ? 'merged' : 'ci-evidence-missing' };
     },
     delay: async interval => { assert.equal(interval, 15_000); waits++; },
   });
