@@ -20,6 +20,7 @@ async function fixture(enabled, firstOptionsFailure = null) {
       optionsRequests++;
       if (optionsRequests === 1 && firstOptionsFailure === 'http') return route.fulfill({ status: 503 });
       if (optionsRequests === 1 && firstOptionsFailure === 'network') return route.abort('failed');
+      if (optionsRequests === 1 && firstOptionsFailure === 'empty') return route.fulfill({ status: 204 });
       return route.fulfill({ json: { registrationEnabled: false, kakaoEnabled: enabled } });
     }
     if (url.pathname.endsWith('/auth/csrf')) {
@@ -84,10 +85,15 @@ async function verifyExistingEntry() {
 
 async function verifyOptionsRecovery() {
   const invite = 'L'.repeat(43);
-  for (const { path, failure } of [{ path: '', failure: 'http' }, { path: '#kakao-link=' + invite, failure: 'network' }]) {
+  const scenarios = [
+    { path: '', failure: 'http' },
+    { path: '#kakao-link=' + invite, failure: 'network' },
+    { path: '#kakao-link=' + invite, failure: 'empty' },
+  ];
+  for (const { path, failure } of scenarios) {
     const entry = await fixture(true, failure);
     const { page } = entry;
-    const firstFailure = page.waitForEvent(failure === 'http' ? 'response' : 'requestfailed', {
+    const firstFailure = page.waitForEvent(failure === 'network' ? 'requestfailed' : 'response', {
       predicate: event => event.url().endsWith('/api/auth/options'),
     });
     await page.goto(base.href + path);
@@ -130,8 +136,8 @@ async function verifyOptionsRecovery() {
     assert.deepEqual(entry.request(), { remember: !path, linkCode: path ? invite : null });
     assert.equal(new URL(page.url()).hash, '');
   }
-  console.log(JSON.stringify({ mode, viewport: 390, testedFailures: 2,
-    recoveredWithoutReload: mode === 'options-recovery' ? 2 : 0 }));
+  console.log(JSON.stringify({ mode, viewport: 390, testedFailures: scenarios.length,
+    recoveredWithoutReload: mode === 'options-recovery' ? scenarios.length : 0 }));
 }
 
 try {

@@ -24,9 +24,14 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
 
   useEffect(() => {
     const request = new AbortController();
-    api<LoginOptions>('/auth/options', { signal: request.signal })
+    api<LoginOptions | null>('/auth/options', { signal: request.signal })
       .then((options) => {
-        if (!request.signal.aborted) setLoginOptions({ state: 'ready', options });
+        if (request.signal.aborted) return;
+        if (typeof options?.registrationEnabled !== 'boolean' || typeof options.kakaoEnabled !== 'boolean') {
+          setLoginOptions({ state: 'failed' });
+          return;
+        }
+        setLoginOptions({ state: 'ready', options });
       })
       .catch(() => {
         if (!request.signal.aborted) setLoginOptions({ state: 'failed' });
