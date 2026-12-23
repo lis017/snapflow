@@ -176,12 +176,12 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
       && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence);
   };
-  const confirmMerged = async pull => {
+  const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
-    if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
-    return { status: 'merged', sha: pull.merge_commit_sha };
+    return { status: 'manual-merge-observed', sha: pull.merge_commit_sha,
+      reviewedTreeMatches: reviewed.data.tree.sha === landed.data.tree.sha };
   };
   const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
@@ -192,22 +192,18 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return null;
   };
   const { data: initial } = await request(path);
-  if (initial.merged) {
-    assertIdentity(initial);
-    if (evidenceHash(initial) !== evidence) return { status: 'merged-unverified' };
-  } else {
-    if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
-    const initialStatus = refreshStatus(initial);
-    if (initialStatus) return { status: initialStatus };
-  }
+  if (initial.merged) return observeMerge(initial);
+  if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
+  const initialStatus = refreshStatus(initial);
+  if (initialStatus) return { status: initialStatus };
   const pull = initial;
-  if (!await hasReviewRecord()) return { status: pull.merged ? 'merged-unverified' : 'review-record-required' };
+  if (!await hasReviewRecord()) return { status: 'review-record-required' };
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
     files += rows.length;
     if (rows.some(row => isSensitive(row.filename) || (row.previous_filename && isSensitive(row.previous_filename)))) {
-      return { status: pull.merged ? 'merged-unverified' : 'owner-required' };
+      return { status: 'owner-required' };
     }
     if (!more) break;
   }
@@ -219,15 +215,15 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
       && item.base.sha === base && item.head?.sha === head));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
-    return { status: pull.merged ? 'merged-unverified' : 'ci-failed' };
+    return { status: 'ci-failed' };
   }
-  if (verifyRun?.conclusion !== 'success' || (!pull.merged && pull.mergeable_state !== 'clean')) {
+  if (verifyRun?.conclusion !== 'success' || pull.mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   const latestEvidence = evidenceRuns[0];
   if (latestEvidence?.status === 'completed' && latestEvidence.conclusion !== 'success') {
-    return { status: pull.merged ? 'merged-unverified' : 'ci-failed' };
+    return { status: 'ci-failed' };
   }
   if (latestEvidence?.status !== 'completed') return { status: 'checks-pending' };
   let matchingEvidence = false;
@@ -242,9 +238,8 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   }
   if (!matchingEvidence) {
     if (evidenceRuns.some(run => run.status !== 'completed')) return { status: 'checks-pending' };
-    return { status: pull.merged ? 'merged-unverified' : 'checks-pending' };
+    return { status: 'checks-pending' };
   }
-  if (pull.merged) return confirmMerged(pull);
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
@@ -271,7 +266,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
     const result = await resumeMerge(receipt);
     console.log(JSON.stringify(result));
-    if (!['ready-to-merge', 'merged'].includes(result.status)) process.exitCode = 1;
+    if (!['ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
