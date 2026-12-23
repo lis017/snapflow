@@ -116,7 +116,9 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
     initial: before,
     teamCheck: () => ({ findings: [], blocked: false }),
     verify: () => true,
-    policyReview(candidate) {
+    readProposal: () => ({ number: null, body: 'Keep the extracted suggestion unsaved until confirmation' }),
+    policyReview(candidate, _, __, proposed) {
+      assert.equal(proposed.body, 'Keep the extracted suggestion unsaved until confirmation');
       order.push('policy:' + candidate.head);
       return { findings: candidate === before ? [policyFinding] : [] };
     },
@@ -146,7 +148,7 @@ test('both owner-decision reviewers receive the body for an already-published po
     initial,
     teamCheck: () => ({ findings: [], blocked: false }),
     verify: () => true,
-    readPublished(head) { assert.equal(head, initial.head); return currentPR; },
+    readProposal: () => currentPR,
     policyReview(_, __, ___, pull) {
       assert.equal(pull, currentPR);
       return { findings: [issue], humanDecision: issue };
@@ -545,6 +547,7 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     { base, initial }, base, { request: ownerRequests(request), pin, push: () => assert.fail('The exact candidate branch is already published') });
   const pin = {};
   const first = await open(pin);
+  assert.deepEqual(await first.readProposal(), { number: null, body });
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   const alert = await first.alertHead(head);
   assert.equal(alert.head, head);
