@@ -857,14 +857,18 @@ test('a new PR is not opened when main advances during the branch push', async (
   await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
 
-test('a posted review cannot yield a verified receipt after main advances', async () => {
+test('a posted review cannot yield a verified receipt after main advances or its state cannot be confirmed', async () => {
   const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
   const initial = { head, tree: 'tree' };
   let remoteBase = base;
   let superseded = false;
+  let unavailableAfterPosting = false;
   const request = async (path, input, method) => {
-    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    if (path.includes('/git/ref/heads/main')) {
+      if (unavailableAfterPosting && remoteBase !== base) throw new Error('GitHub request failed (503)');
+      return { data: { object: { sha: remoteBase } } };
+    }
     if (method === 'PUT') {
       assert.match(path, /reviews\/12$/);
       assert.match(input.body, /효력을 잃었습니다/);
@@ -877,6 +881,11 @@ test('a posted review cannot yield a verified receipt after main advances', asyn
   };
   const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
   await assert.rejects(flow.receipt(head), CandidateMoved);
+  assert.equal(superseded, true);
+  remoteBase = base;
+  superseded = false;
+  unavailableAfterPosting = true;
+  await assert.rejects(flow.receipt(head), /503/);
   assert.equal(superseded, true);
 });
 
