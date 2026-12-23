@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -17,32 +17,36 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
   }
   const request = githubRequest();
   await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
-    originalHead, candidate, finding, assertEvidence));
+    originalHead, candidate, finding, assertEvidence), undefined, repo + '/' + pr);
 }
 
-export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow-owner-alert-lock.sqlite')) {
+export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow-owner-alert-lock.sqlite'), key = 'default') {
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(file, { timeout: 100 });
+  const db = new DatabaseSync(file, { timeout: 1000 });
+  const token = randomUUID();
+  let acquired = false;
   try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        db.exec('BEGIN IMMEDIATE');
-        break;
-      } catch (error) {
-        if (error.errcode !== 5 || attempt >= 119) throw error;
-        await wait(250);
+    db.exec('CREATE TABLE IF NOT EXISTS alert_claims (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, token TEXT NOT NULL)');
+    const read = db.prepare('SELECT pid, token FROM alert_claims WHERE key = ?');
+    const remove = db.prepare('DELETE FROM alert_claims WHERE key = ? AND token = ?');
+    const claim = db.prepare('INSERT OR IGNORE INTO alert_claims VALUES (?, ?, ?)');
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const previous = read.get(key);
+      if (previous) {
+        try { process.kill(previous.pid, 0); }
+        catch (error) { if (error.code === 'ESRCH') remove.run(key, previous.token); }
       }
+      acquired = claim.run(key, process.pid, token).changes === 1;
+      if (acquired) return await action();
+      if (attempt < 119) await wait(250);
     }
-    // SQLite releases the write lock when this process exits, including after an interruption.
-    try {
-      return await action();
-    } finally {
-      db.exec('ROLLBACK');
-    }
+    throw new Error('Another local run is posting this PR owner alert');
   } finally {
+    if (acquired) db.prepare('DELETE FROM alert_claims WHERE key = ? AND token = ?').run(key, token);
     db.close();
   }
 }
+
 export function githubRequest() {
   const credentials = process.env.GH_TOKEN || execFileSync('git', ['credential', 'fill'], {
     cwd: repository, encoding: 'utf8', input: 'protocol=https\nhost=github.com\n\n',
@@ -83,6 +87,18 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
   const evidence = '기준 ' + (reviewed.base?.sha ?? '') + ' · PR 본문 지문 ' + digest;
   const details = '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line;
+  async function verifyWrite(comment) {
+    try {
+      await requireCurrent();
+    } catch (error) {
+      if (Number.isSafeInteger(comment.id) && comment.id > 0) {
+        await request('/repos/' + repo + '/issues/comments/' + comment.id, {
+          body: marker + '\n검수 이후 PR이 바뀌어 이 판단 요청은 효력을 잃었습니다.',
+        }, 'PATCH');
+      }
+      throw error;
+    }
+  }
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
     const { data, more } = await request(comments + '?per_page=100&page=' + page);
@@ -90,14 +106,16 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     if (previous) {
       if (previous.body.includes(evidence)) return;
       await requireCurrent();
-      await request('/repos/' + repo + '/issues/comments/' + previous.id, {
+      const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
         body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence,
       }, 'PATCH');
+      await verifyWrite(refreshed);
       return;
     }
     if (!more) break;
   }
   await requireCurrent();
-  await request(comments, { body: marker + '\n@' + recipient + ' 두 봇이 같은 P' + finding.severity
+  const { data: posted } = await request(comments, { body: marker + '\n@' + recipient + ' 두 봇이 같은 P' + finding.severity
     + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence });
+  await verifyWrite(posted);
 }

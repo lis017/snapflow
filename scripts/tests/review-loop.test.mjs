@@ -867,3 +867,20 @@ test('overlapping Windows and direct alerts serialize their GitHub lookup and wr
   assert.equal(observations, 2);
   assert.equal(comments.length, 1);
 });
+
+test('an alert made obsolete during the GitHub write is marked superseded', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  let head = 'old';
+  let lastBody;
+  const request = async (path, payload, method) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: head }, body: 'evidence' } };
+    if (method === 'PATCH') { lastBody = payload.body; return { data: { id: 17, body: lastBody } }; }
+    if (payload) { head = 'new'; return { data: { id: 17 } }; }
+    return { data: [] };
+  };
+  await assert.rejects(postReviewAlert(request, spec, 'old', 'old', issue), /has moved/);
+  assert.match(lastBody, /효력을 잃었습니다/);
+  assert.doesNotMatch(lastBody, /@owner/);
+});
