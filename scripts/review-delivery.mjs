@@ -160,6 +160,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         pin.head = previous;
       }
       if (!number) {
+        await baseCurrent();
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
         number = data.number;
       }

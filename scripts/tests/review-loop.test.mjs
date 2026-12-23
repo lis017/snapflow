@@ -779,3 +779,22 @@ test('a base move during a PR-branch push retains the candidate without approvin
   assert.equal(writes, 1);
   await assert.rejects(delivery.receipt(head), CandidateMoved);
 });
+
+test('a new PR is not opened when main advances during the branch push', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
+  const initial = { head, tree: 'tree' };
+  let remoteBase = base;
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 검수한 기준을 다시 확인하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  const request = async (path, input) => {
+    assert.equal(input, undefined, 'A stale main cannot receive a new pull request');
+    return { data: path.includes('/git/ref/heads/main') ? { object: { sha: remoteBase } } : [] };
+  };
+  const delivery = await openDelivery({ repo, recipient: 'owner', branch: 'feat/test', title: 'Test', body },
+    { base, initial, acceptPublished: () => {} }, base, { request, push() { remoteBase = 'c'.repeat(40); } });
+  await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+});
