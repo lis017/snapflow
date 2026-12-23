@@ -422,9 +422,10 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     return { data: pull };
   };
   const initial = { head, tree: 'tree' };
-  const open = () => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
-    { base, initial }, base, { request, push: () => assert.fail('The exact candidate branch is already published') });
-  const first = await open();
+  const open = (pin = {}) => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
+    { base, initial }, base, { request, pin, push: () => assert.fail('The exact candidate branch is already published') });
+  const pin = {};
+  const first = await open(pin);
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   const alert = await first.alertHead(head);
   assert.equal(alert.head, head);
@@ -442,6 +443,9 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
   const reopened = await open();
   await assert.rejects(reopened.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
+  pull.state = 'closed';
+  hasPull = false;
+  await assert.rejects(open(pin), /PR is closed or draft/);
   assert.equal(created, 1);
 });
 

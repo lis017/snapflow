@@ -38,7 +38,7 @@ function gitPush(cwd, repo, branch, head, previous) {
 
 export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush, pin = {} } = {}) {
   const { repo, recipient, target = 'main', title, body } = spec;
-  let number = spec.pr;
+  let number = spec.pr ?? pin.pr;
   if (!repository.test(repo) || target !== 'main' || !sha.test(base) || worktree.base !== base
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)
     || (number !== undefined && (!Number.isSafeInteger(number) || number < 1))) throw new Error('Invalid delivery configuration or stale base');
@@ -60,7 +60,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || pull.draft || pull.base.repo.full_name !== repo || pull.base.ref !== target
+    if (pull.state !== 'open' || pull.draft) throw new CandidateMoved('PR is closed or draft');
+    if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
     if (pull.base.sha !== base || (expected && pull.head.sha !== expected)) throw new CandidateMoved('PR head or base changed');
     return pull;
@@ -97,6 +98,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     reviewedEvidence = evidenceHash(pull);
   }
   pin.head = previous;
+  pin.pr = number;
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
@@ -163,6 +165,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         await baseCurrent();
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
         number = data.number;
+        pin.pr = number;
       }
       const pull = await inspect(previous);
       if (pull.body !== reviewedBody) throw new StaleEvidence('PR evidence changed during publication');
