@@ -21,21 +21,20 @@ AST의 호출, 트랜잭션 선언, 수신 객체 선언을 변경 라인과 대
 
 ## 자동 수정과 재검증
 
-Codex CLI에 로그인한 환경에서 커밋된 PR 후보가 있는 깨끗한 전용 worktree를 지정한다. Git diff는 실행기가 읽어 PR 리뷰 봇에 전달한다. AI 수정기는 지적된 소스에 대한 텍스트 교체를 제안하며, 실행기는 후보가 이미 변경한 파일에서 위치가 하나로 확인될 때만 적용한다. 두 봇은 수정 내용을 새 후보로 다시 검토한다. 남은 판정이 P2/P3이면 `node scripts/verify.mjs`로 확인하고 `verified`를 반환한다. AI 수정은 한 실행에서 최대 두 번이며 반복된 내용, 허용 범위 이탈, 실행 실패 또는 검증 실패에서 통과하지 않는다. `REVIEW_ROUND`에 각 후보와 봇별 판정이 남는다.
+신뢰한 제어 체크아웃에서 작업한다. 시작 전에 현재 main을 포함하는 커밋을 제품 후보의 깨끗한 linked worktree에 준비한다. 제어 체크아웃과 후보 체크아웃은 분리한다. 자동 실행기는 소유자가 확인한 같은 저장소 후보에 적용한다.
 
-GitHub Actions는 후보 SHA별 팀 정책과 PR 본문의 판단·비교·검증 증거를 검사한다. PR 본문에 필요한 기록이 빠진 경우 P1로 표시한다. AI 호출과 소스 수정은 신뢰한 로컬 worktree에서 실행하며, PR 본문의 판단이나 검증 결과는 확인된 근거로 기록한다. 자동 수정 결과의 커밋·푸시는 PR 작업자가 처리한다.
+- 1번 봇은 P0/P1을 먼저 수정하고 팀 규칙과 수용 검증을 다시 실행한다. 이 검증이 통과하면 GitHub에 PR을 열거나 기존 PR의 후보를 갱신한다.
+- 2번 봇은 GitHub에서 다시 읽은 PR 본문과 해당 SHA의 diff로 독립 리뷰한다. P0/P1은 기존 변경 안의 허용 소스에서만 고친다. 새 트리를 검증하고 같은 PR에 올린 뒤 2번 봇이 다시 확인한다. 전체 수정 한도는 두 번이다.
+- CI·검수 코드, 의존성, 배포 설정, 인증·보안, DB 마이그레이션 등 보호 경로는 자동 수정과 자동 병합 대상에서 제외한다. 두 봇이 같은 위치에 승인 필요 판정을 내리면 최신 SHA의 PR에 한 번 보고한다. GitHub에서 담당자가 승인하고 병합할 때까지 유지한다.
+- Windows 예약 작업은 일반 PR의 검수 결과를 저장하고 최신 SHA와 본문이 유지되는 동안 Verify와 PR review evidence 통과 여부를 확인한다. 양쪽이 통과하고 GitHub가 병합 가능한 상태이면 검수 SHA를 지정해 squash merge한다. CI 실패, 본문 수정, 새 커밋, 대상 브랜치 변경은 기존 결과로 병합할 수 없다.
 
-소유자 판단이 필요한 P0/P1은 첫 리뷰 봇이 근거와 위치를 제시하고, 별도 읽기 전용 봇이 안전하게 수정할 수 있는지도 확인한다. 같은 결함 ID·등급·경로·줄에 합의하면 PR에서 담당자를 멘션한다. 반론이 들어오면 첫 봇이 같은 후보를 한 번 더 검토한다. 불일치가 남으면 `needs-agreement`이며 후보를 통과시키거나 알림을 보내지 않는다. 수용 검증 실패와 실행 오류도 자동 멘션 경로에 포함되지 않는다.
+기존 PR은 JSON에 { "repo": "lis017/snapflow", "pr": 8, "recipient": "lis017" } 형식으로 지정한다. 새 PR은 pr 대신 branch, title, body를 넣는다. body는 저장소 PR 템플릿의 판단·비교·수용 기준 및 재현 결과를 채운 문자열이다. BASE_SHA에는 최신 대상 커밋의 전체 SHA를 사용한다.
 
-알림 설정은 선택 인자인 `ALERT_JSON`의 `repo`, `pr`, `recipient`에 입력한다. GitHub Credential Manager 또는 `GH_TOKEN`은 예외 합의 후에만 사용한다. 원격 PR이 시작 SHA와 일치할 때만 댓글을 남기며 같은 결함을 재실행하면 기존 댓글을 확인한다. 두 봇의 예외 합의가 있었으나 설정이 없으면 `alert-unconfigured` 상태다.
+    node scripts/review-loop.mjs BASE_SHA /path/to/candidate-worktree DELIVERY_JSON
+    node --test scripts/tests/review-loop.test.mjs
+    node scripts/benchmarks/team-review-replay.mjs guarded
 
-```sh
-node scripts/review-loop.mjs origin/main /path/to/pr-worktree ALERT_JSON
-node --test scripts/tests/review-loop.test.mjs
-node scripts/team-review.mjs team BASE HEAD
-node scripts/benchmarks/team-review-replay.mjs baseline
-node scripts/benchmarks/team-review-replay.mjs guarded
-```
+ChatGPT에 로그인한 Codex CLI와 Git Credential Manager를 사용한다. Windows 예약 작업은 로그인 시와 15분 간격으로 확인한다. PC가 꺼져 있으면 예약 검수도 대기한다. 자동 검수 성공과 자동 병합 성공은 각각 기록한다.
 
 ## 실측
 

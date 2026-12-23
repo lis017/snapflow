@@ -29,7 +29,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
-          if ! git diff --quiet "$merge_base" "$HEAD_SHA" -- scripts/TransactionPolicy.java scripts/team-review.mjs scripts/review-severity.mjs scripts/review-loop.mjs scripts/tests/review-loop.test.mjs scripts/benchmarks/team-review-replay.mjs .github/workflows/pr-review.yml; then
+          if ! git diff --quiet "$merge_base" "$HEAD_SHA" -- scripts/TransactionPolicy.java scripts/team-review.mjs scripts/review-severity.mjs scripts/review-loop.mjs scripts/review-delivery.mjs scripts/review-alert.mjs scripts/tests/review-loop.test.mjs scripts/benchmarks/team-review-replay.mjs .github/workflows/pr-review.yml; then
             node --test scripts/tests/review-loop.test.mjs
             node scripts/benchmarks/team-review-replay.mjs guarded
           fi

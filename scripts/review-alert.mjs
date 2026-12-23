@@ -11,22 +11,25 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding) 
     || ![0, 1].includes(finding.severity) || !Number.isSafeInteger(finding.line) || finding.line < 1) {
     throw new Error('Invalid GitHub alert finding');
   }
+  await postReviewAlert(githubRequest(), { repo, pr, recipient }, originalHead, candidate, finding);
+}
+
+export function githubRequest() {
   const credentials = process.env.GH_TOKEN || execFileSync('git', ['credential', 'fill'], {
     cwd: repository, encoding: 'utf8', input: 'protocol=https\nhost=github.com\n\n',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15_000,
   }).match(/^password=(.+)$/m)?.[1].trim();
   if (!credentials) throw new Error('GitHub credential unavailable');
-  const request = async (path, body) => {
+  return async (path, body, method = 'POST') => {
     const response = await fetch(`https://api.github.com${path}`, {
       headers: { Authorization: `Bearer ${credentials}`, Accept: 'application/vnd.github+json',
         'User-Agent': 'snapflow-two-bot-review', ...(body && { 'Content-Type': 'application/json' }) },
-      ...(body && { method: 'POST', body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(15_000),
+      ...(body && { method, body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
-    if (!response.ok) throw new Error(`GitHub notification request failed (${response.status})`);
+    if (!response.ok) throw new Error(`GitHub request failed (${response.status})`);
     return { data: await response.json(), more: response.headers.get('link')?.includes('rel="next"') };
   };
-  await postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding);
 }
 
 export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding) {

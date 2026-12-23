@@ -20,7 +20,7 @@ test('four levels use the most urgent finding, with advice and pass both non-blo
   assert.equal(reviewPacket({ head }, { head, blocked: false }).severity, 1);
 });
 
-test('the same evidenced issue must be endorsed by both bots for a person to be alerted', () => {
+test('the same evidenced issue must be endorsed by both bots for a person to be alerted', async () => {
   const initial = { head: 'current', tree: 'tree' };
   const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
   const repair = () => assert.fail('A pending owner decision must not be fixed by guessing');
@@ -29,25 +29,25 @@ test('the same evidenced issue must be endorsed by both bots for a person to be 
     if (objection) assert.equal(objection, 'Different requirement conflict');
     return { team: { findings: [] }, pr: { findings: [issue], humanDecision: issue } };
   };
-  assert.deepEqual(runReviewLoop({ initial, review, repair, verify, confirmHuman: (candidate, proposal) => {
+  assert.deepEqual(await runReviewLoop({ initial, review, repair, verify, confirmHuman: (candidate, proposal) => {
     assert.deepEqual(candidate, initial);
     return { humanDecision: proposal };
   } }), { status: 'needs-human', head: 'current', repairs: 0, issue });
   let replies = 0;
-  const disagree = runReviewLoop({ initial, review, repair, verify, confirmHuman: () => {
+  const disagree = await runReviewLoop({ initial, review, repair, verify, confirmHuman: () => {
     replies++;
     return { humanDecision: { ...issue, id: 'another-conflict' }, reason: 'Different requirement conflict' };
   } });
   assert.equal(disagree.status, 'needs-agreement');
   assert.equal(replies, 2);
-  assert.equal(runReviewLoop({ initial, repair, verify, review: () => ({
+  assert.equal((await runReviewLoop({ initial, repair, verify, review: () => ({
     team: { findings: [] }, pr: { findings: [], humanDecision: issue },
-  }) }).status, 'invalid-human-decision');
+  }) })).status, 'invalid-human-decision');
 });
 
-test('the second bot can rebut an escalation and the first can withdraw it without notifying anyone', () => {
+test('the second bot can rebut an escalation and the first can withdraw it without notifying anyone', async () => {
   const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
-  const result = runReviewLoop({
+  const result = await runReviewLoop({
     initial: { head: 'candidate', tree: 'tree' },
     review: (_, objection) => ({ team: { findings: [] }, pr: objection === 'source confirms a single contract'
       ? { findings: [] } : { findings: [issue], humanDecision: issue } }),
@@ -78,14 +78,14 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.equal(comments.length, 1);
 });
 
-test('both bots send only blockers to repair in severity order and review the new tree', () => {
+test('both bots send only blockers to repair in severity order and review the new tree', async () => {
   const original = { head: 'before', tree: '1' };
   const fixed = { head: 'after', tree: '2' };
   for (const [teamSeverity, prSeverity] of [[0, 1], [1, 0], [2, 1], [1, 2], [2, 2], [3, 3]]) {
     const calls = [];
     const findings = severity => severity === 3 ? [] : [{ severity }];
     const lowers = [teamSeverity, prSeverity].filter(value => value < 2).sort();
-    const end = runReviewLoop({
+    const end = await runReviewLoop({
       initial: original,
       review(candidate) {
         calls.push(`review:${candidate.head}`);
@@ -116,7 +116,7 @@ test('both bots send only blockers to repair in severity order and review the ne
   }
 });
 
-test('unresolved, out-of-scope and repeated repairs cannot pass; failed verification stays blocking', () => {
+test('unresolved, out-of-scope and repeated repairs cannot pass; failed verification stays blocking', async () => {
   const initial = { head: 'initial', tree: 'initial' };
   const blocked = () => ({ team: { findings: [{ severity: 1 }] }, pr: { findings: [] } });
   const verify = () => assert.fail('Unresolved candidates must not pass to verification');
@@ -126,12 +126,12 @@ test('unresolved, out-of-scope and repeated repairs cannot pass; failed verifica
     [(_, __, number) => ({ head: String(number), tree: String(number) }), 'repair-limit', 2],
     [(_, __, number) => number === 1 ? { head: 'changed', tree: 'changed' } : initial, 'no-progress', 2],
   ]) {
-    const result = runReviewLoop({ initial, review: blocked, verify, repair });
+    const result = await runReviewLoop({ initial, review: blocked, verify, repair });
     assert.equal(result.status, status);
     assert.equal(result.repairs, repairs);
   }
   const clean = () => ({ team: { findings: [] }, pr: { findings: [] } });
-  const result = runReviewLoop({ initial, review: clean, verify: () => false, repair: () => assert.fail() });
+  const result = await runReviewLoop({ initial, review: clean, verify: () => false, repair: () => assert.fail() });
   assert.equal(result.status, 'verification-failed');
 });
 
@@ -196,4 +196,92 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
   } finally {
     rmSync(scratch, { force: true, recursive: true });
   }
+});
+
+test('stage one repairs before publication and stage two reviews each published repair SHA', async () => {
+  const calls = [];
+  const result = await runReviewLoop({
+    initial: { head: 'first', tree: 'first' },
+    teamCheck(candidate) {
+      calls.push('team:' + candidate.head);
+      const blocked = candidate.head === 'first';
+      return { blocked, findings: blocked ? [{ severity: 0 }] : [] };
+    },
+    verify(candidate) { calls.push('verify:' + candidate.head); return true; },
+    publish(candidate) {
+      calls.push('publish:' + candidate.head);
+      return { candidate: { ...candidate, head: 'remote-' + candidate.head }, pull: { number: 8 } };
+    },
+    review(candidate, _, team, pull) {
+      calls.push('peer:' + candidate.head);
+      assert.equal(pull.number, 8);
+      return { team, pr: { findings: candidate.head === 'remote-team-fix' ? [{ severity: 1 }] : [] } };
+    },
+    repair(_, blockers) {
+      const head = blockers[0].bot + '-fix';
+      calls.push(head);
+      return { head, tree: head };
+    },
+  });
+  assert.deepEqual(calls, [
+    'team:first', 'team-fix', 'team:team-fix', 'verify:team-fix', 'publish:team-fix', 'peer:remote-team-fix',
+    'pr-fix', 'team:pr-fix', 'verify:pr-fix', 'publish:pr-fix', 'peer:remote-pr-fix',
+  ]);
+  assert.deepEqual(result, { status: 'verified', head: 'remote-pr-fix', repairs: 2 });
+});
+
+test('independent review cannot approve a protected file without matched approval routing', async () => {
+  const path = '.github/workflows/verify.yml';
+  const issue = { id: 'sensitive-change', path, line: 1, severity: 1 };
+  const flow = {
+    initial: { head: 'head', tree: 'tree', sensitive: [path] },
+    sensitive: file => file === path,
+    teamCheck: () => ({ blocked: false, findings: [] }),
+    verify: () => true,
+    publish: candidate => ({ candidate, pull: { number: 8 } }),
+    repair: () => assert.fail('No edit expected'),
+  };
+  const review = pr => (_, __, team) => ({ team, pr });
+  assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [] }) })).status, 'needs-agreement');
+  assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [issue], humanDecision: issue }),
+    confirmHuman: () => ({ humanDecision: issue }),
+  })).status, 'needs-human');
+  assert.equal((await runReviewLoop({ ...flow, verify: () => false,
+    review: () => assert.fail('A failed candidate cannot reach the PR bot'),
+  })).status, 'verification-failed');
+});
+
+test('merge waits for both workflows, rejects sensitive renames and sends the exact reviewed SHA', async () => {
+  const { mergeReviewed } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), landed = 'c'.repeat(40), repo = 'owner/repo';
+  let protectedFile = true;
+  let ready = false;
+  let writes = 0;
+  const request = async (path, body) => {
+    if (path.endsWith('/merge')) {
+      writes++;
+      assert.equal(body.sha, head);
+      return { data: { merged: true, sha: landed } };
+    }
+    if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
+      previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
+    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', 'pr-review'] : ['verify']).map(name => ({
+      path: '.github/workflows/' + name + '.yml', head_sha: head, head_branch: 'feat/demo',
+      pull_requests: [{ number: 8 }], status: 'completed', conclusion: 'success',
+    })) } };
+    return { data: { state: 'open', mergeable_state: 'clean', changed_files: 1,
+      merged: !!writes, merge_commit_sha: landed,
+      head: { sha: head, ref: 'feat/demo', repo: { full_name: repo } },
+      base: { sha: base, ref: 'main', repo: { full_name: repo } },
+    } };
+  };
+  const { createHash } = await import('node:crypto');
+  const receipt = { repo, pr: 8, base, head, evidence: createHash('sha256').update('').digest('hex') };
+  assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
+  protectedFile = false;
+  assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
+  assert.equal(writes, 0);
+  ready = true;
+  assert.deepEqual(await mergeReviewed(receipt, request), { status: 'merged', sha: landed });
+  assert.equal(writes, 1);
 });
