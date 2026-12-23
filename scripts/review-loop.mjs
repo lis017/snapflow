@@ -215,7 +215,13 @@ export function openReviewWorktree(workspace, baseRef) {
     assertCandidate(root);
   }
   const current = () => anchor;
-  const preflight = head => git('diff', '--check', base, head, '--');
+  const preflight = head => {
+    const result = spawnSync('git', ['diff', '--check', base, head, '--'], {
+      cwd, encoding: 'utf8', windowsHide: true,
+    });
+    if (result.error) throw result.error;
+    return { passed: result.status === 0, output: (result.stdout + '\n' + result.stderr).trim() };
+  };
   return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
@@ -342,8 +348,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       verify(candidate) {
         worktree.assertCandidate(candidate);
         if (candidate.sensitive?.length) {
-          worktree.preflight(candidate.head);
-          return true;
+          const check = worktree.preflight(candidate.head);
+          failureOutput = check.output;
+          return check.passed;
         }
         const result = spawnSync(process.execPath, ['scripts/verify.mjs'], {
           cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 12 * 1024 * 1024,

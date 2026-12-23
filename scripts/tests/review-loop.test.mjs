@@ -241,6 +241,12 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     git(main, 'rm', 'README.md');
     git(main, 'commit', '-qm', 'Remove previously tracked file');
     const deletion = git(main, 'rev-parse', 'HEAD');
+    assert.equal(worktree.preflight(deletion).passed, true);
+    writeFileSync(join(main, source), 'export const value = 4;  \n');
+    git(main, 'commit', '-qam', 'Add trailing whitespace');
+    const whitespace = worktree.preflight(git(main, 'rev-parse', 'HEAD'));
+    assert.equal(whitespace.passed, false);
+    assert.match(whitespace.output, /trailing whitespace/);
     assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 1 }), true);
     assert.equal(worktree.hasLocation(deletion, { path: 'README.md', line: 9 }), false);
     assert.equal(worktree.hasLocation(deletion, { path: 'absent.md', line: 1 }), false);

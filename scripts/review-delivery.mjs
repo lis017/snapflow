@@ -302,11 +302,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
   const ci = await requiredCI(request, api, pull, base, head, evidence);
   if (ci.status !== 'ci-passed') return ci;
+  if (!await hasReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
   if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  if (!await hasReviewRecord()) return { status: 'review-record-required' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
