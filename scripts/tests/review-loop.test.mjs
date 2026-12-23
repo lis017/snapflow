@@ -949,9 +949,10 @@ test('a matching prior owner record is rechecked before returning from deduplica
   const comments = [];
   let evidence = 'reviewed';
   let changeDuringLookup = false;
-  const request = async (path, input) => {
+  const request = async (path, input, method) => {
     if (path === '/user') return { data: { id: 1 } };
     if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: evidence } };
+    if (method === 'PATCH') { comments[0].body = input.body; return { data: comments[0] }; }
     if (input) {
       const comment = { id: 2, user: { id: 1 }, body: input.body };
       comments.push(comment);
@@ -966,6 +967,7 @@ test('a matching prior owner record is rechecked before returning from deduplica
     if (pull.body !== 'reviewed') throw new Error('candidate evidence changed');
   }), /candidate evidence changed/);
   assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /효력을 잃었습니다/);
 });
 
 test('same-repository PRs opened by collaborators cannot enter automatic delivery', async () => {
