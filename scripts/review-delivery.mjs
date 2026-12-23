@@ -12,7 +12,7 @@ const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest
 const sha = /^[a-f0-9]{40}$/;
 const repository = /^[\w.-]+\/[\w.-]+$/;
 const ref = /^[\w.-]+(?:\/[\w.-]+)*$/;
-const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/|gradle\/|\.mvn\/)|(?:^|\/)(?:db\/migration|auth|security)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:mvnw|gradlew)(?:\.cmd|\.bat)?|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
+const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/)|(?:^|\/)(?:db\/migration|auth|security|gradle|\.mvn)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:mvnw|gradlew)(?:\.cmd|\.bat)?|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
 export class StaleEvidence extends Error {}
 export class CandidateMoved extends Error {}
 
