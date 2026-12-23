@@ -522,3 +522,40 @@ test('an evidence retry shares the original two-edit limit', async () => {
   assert.equal(result.repairs, 2);
   assert.equal(launches, 2);
 });
+
+test('a reproducible prepublication failure is repaired before the PR is updated', async () => {
+  const initial = { head: 'bad', tree: 'bad' };
+  const fixed = { head: 'fixed', tree: 'fixed' };
+  const team = { blocked: false, findings: [] };
+  const calls = [];
+  const result = await runReviewLoop({
+    initial,
+    teamCheck: () => team,
+    verify: candidate => candidate === fixed,
+    publish(candidate) {
+      assert.equal(candidate, fixed);
+      calls.push('publish');
+      return { candidate, pull: { number: 8 } };
+    },
+    diagnose: () => ({ findings: [{ severity: 1, path: 'frontend/src/app.ts' }] }),
+    review: () => ({ team, pr: { findings: [] } }),
+    repair: () => { calls.push('repair'); return fixed; },
+  });
+  assert.deepEqual(calls, ['repair', 'publish']);
+  assert.equal(result.status, 'verified');
+});
+
+test('a team blocker outside edit scope can reach independent owner confirmation', async () => {
+  const issue = { id: 'protected-contract', severity: 0, path: 'backend/src/main/java/security/App.java', line: 8 };
+  const result = await runReviewLoop({
+    initial: { head: 'head', tree: 'tree', sensitive: [issue.path] },
+    teamCheck: () => ({ blocked: true, findings: [issue] }),
+    canRepair: () => false,
+    publish: () => assert.fail('A failing team rule must not be published'),
+    diagnose: () => ({ findings: [issue], humanDecision: issue }),
+    confirmHuman: () => ({ humanDecision: issue }),
+    repair: () => assert.fail('A protected source edit cannot be automatic'),
+    review: () => assert.fail('The normal PR review has no published candidate'),
+  });
+  assert.equal(result.status, 'needs-human');
+});
