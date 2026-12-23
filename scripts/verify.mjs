@@ -41,7 +41,7 @@ function run(directory, command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (scope === 'all') run('scripts', 'node', ['--test', 'tests/registration-review-policy.test.mjs', 'tests/diagnose-reminders.test.mjs', 'tests/screenshot-table.test.mjs', 'tests/task-queue-isolation.test.mjs']);
+if (scope === 'all') run('scripts', 'node', ['--test', 'tests/registration-review-policy.test.mjs', 'tests/diagnose-reminders.test.mjs', 'tests/screenshot-table.test.mjs', 'tests/task-queue-isolation.test.mjs', 'benchmarks/screenshot-table/release-check.test.mjs']);
 
 if (scope !== 'frontend') {
   const mavenArgs = ['--batch-mode', '--no-transfer-progress'];
