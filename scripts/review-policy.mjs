@@ -27,7 +27,7 @@ export function selectReviewRules(paths) {
 
 export function policyInstructions(role) {
   const scope = role === 'team'
-    ? 'Act as the pre-publication team reviewer. Report only violations of a supplied rule. Never propose an owner decision.'
+    ? 'Act as the pre-publication team reviewer. Report only violations of a supplied rule. Never request routine approval for a protected file.'
     : 'Act as the independent PR reviewer. Derive findings from the diff and contracts independently. You may report concrete defects outside the catalog.';
   return [
     scope,

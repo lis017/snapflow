@@ -26,7 +26,9 @@ export async function recheckEvidence(run) {
   }
 }
 
-export const isSensitive = path => sensitive.test(path);
+const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
+const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
@@ -170,7 +172,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       if (!number) {
         await baseCurrent();
+        if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
+        if (!Number.isSafeInteger(data.number) || data.number < 1) throw new Error('GitHub did not return the created PR');
+        if (data.head?.sha !== previous || data.base?.sha !== base) {
+          // GitHub creates from branch names. Close only the new PR returned by our own request.
+          await request(api + '/pulls/' + data.number, { state: 'closed' }, 'PATCH');
+          throw new CandidateMoved('GitHub opened the PR at a different head or base');
+        }
         number = data.number;
         pin.pr = number;
       }

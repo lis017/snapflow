@@ -89,7 +89,10 @@ export function reviewWithPolicy({ role, candidate, base, changed, diff, context
     ].join('\n'),
   });
   if (report?.reviewed !== true) throw new Error(role + ' review did not complete.');
-  if (role === 'team' && report.humanDecision !== null) throw new Error('Team policy cannot request owner approval.');
+  if (role === 'team' && report.humanDecision !== null
+    && (!context.data.pull || report.humanDecision?.id === 'sensitive-change')) {
+    throw new Error('Team policy cannot request owner approval without matching PR evidence or for a sensitive-change.');
+  }
   const findings = readFindings(report, changed);
   validatePolicyFindings(findings, rules, role);
   if (findings.some(finding => !finding.id || !hasLocation(finding))) {
@@ -112,11 +115,16 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     let pull;
     let failedCheck = false;
     let policy;
+    let passedPolicy;
     if (publish && !teamResult?.blocked) {
       failedCheck = !verify(candidate);
       if (!failedCheck) {
-        policy = await policyReview?.(candidate, objection, teamResult);
+        if (policyReview) {
+          pull = await readPublished?.(candidate.head);
+          policy = await policyReview(candidate, objection, teamResult, pull);
+        }
         if (!policy?.findings.some(row => row.severity <= 1)) {
+          if (policy) passedPolicy = { ...policy, head: candidate.head };
           ({ candidate, pull } = await publish(candidate, teamResult));
           policy = undefined;
         }
@@ -129,7 +137,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
         : policy ? { team: teamResult, pr: policy } : await review(candidate, objection, teamResult, pull);
-    record({ head: candidate.head, team, pr });
+    record({ head: candidate.head, team, pr, ...(passedPolicy && { policy: passedPolicy }) });
     let blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
       ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
       .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
@@ -334,10 +342,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       initial: { ...worktree.initial, sensitive: protectedFiles },
       teamCheck(candidate) {
         worktree.assertCandidate(candidate);
-        const deterministic = teamReview(cwd, base, candidate.head);
-        const team = inspectPolicy('team', candidate, { instructions: [], data: {} });
-        const findings = [...deterministic.findings, ...team.findings];
-        return { ...deterministic, findings, policyRules: team.policyRules, ...reviewDecision(findings) };
+        return teamReview(cwd, base, candidate.head);
       },
       async publish(candidate, team) {
         const published = await delivery.publish(candidate, team);
@@ -348,6 +353,18 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       readPublished: head => delivery.readPublished(head),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
         modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
+      policyReview(candidate, objection, team, pull) {
+        return inspectPolicy('team', candidate, {
+          instructions: [
+            'Only propose an owner decision for an evidenced P0/P1 catalog violation outside safe repair scope and with a supplied PR. Match the finding ID, path, line and severity.',
+            'Evaluate previousObjection if present before repeating a proposed owner decision.',
+          ],
+          data: {
+            pull: pull && { number: pull.number, body: pull.body },
+            repairPaths: editable, previousObjection: objection ?? null,
+          },
+        });
+      },
       review: modelReview,
       confirmHuman(candidate, issue, findings, pull) {
         worktree.assertCandidate(candidate);
@@ -437,7 +454,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
-      { ...result.issue, ...result.description }, alert.assertEvidence, candidateDefinesCI);
+      result.issue, alert.assertEvidence, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);

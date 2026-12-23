@@ -87,20 +87,31 @@ test('fails closed on missing evidence, wrong policy scope, severity inflation a
   ]) assert.throws(() => review('team', response(finding)));
   assert.throws(() => review('pr', { ...empty, reviewed: false }), /did not complete/);
   assert.throws(() => review('team', { ...empty, humanDecision: stale }), /cannot request owner approval/);
+  const context = { instructions: [], data: { pull: { number: 1 } } };
+  const decision = { id: stale.id, severity: stale.severity, path: stale.path, line: stale.line };
+  assert.deepEqual(review('team', { ...response(stale), humanDecision: decision }, { context }).humanDecision, decision);
+  assert.throws(() => review('team', { ...response(stale), humanDecision: { ...decision, id: 'sensitive-change' } },
+    { context }), /cannot request owner approval/);
 });
 
 test('pre-PR domain blocker must be repaired before publication and an independent second finding reopens repair', async () => {
   const events = [];
+  const reports = [];
   const stages = [
     { head: 'old', tree: 'a' }, { head: 'version-fixed', tree: 'b' }, { head: 'confirmed-date', tree: 'c' },
   ];
   const blankDate = { ...stale, id: 'guessed-relative-date', ruleId: 'relative-anchor', path: extraction };
   const result = await runReviewLoop({
     initial: stages[0],
-    teamCheck(candidate) {
-      events.push('team:' + candidate.head);
-      const { findings } = review('team', candidate === stages[0] ? response(stale) : empty);
-      return { findings, ...reviewDecision(findings) };
+    teamCheck: () => ({ findings: [] }),
+    readPublished(head) {
+      events.push('read:' + head);
+      return null;
+    },
+    policyReview(candidate, objection, team, pull) {
+      assert.equal(pull, null);
+      events.push('policy:' + candidate.head);
+      return review('team', candidate === stages[0] ? response(stale) : empty);
     },
     publish(candidate) {
       events.push('publish:' + candidate.head);
@@ -117,9 +128,11 @@ test('pre-PR domain blocker must be repaired before publication and an independe
       assert.equal(blockers[0].ruleId, attempt === 1 ? stale.ruleId : blankDate.ruleId);
       return stages[attempt];
     },
+    record: report => reports.push(report),
   });
-  assert.deepEqual(events, ['team:old', 'team:version-fixed', 'publish:version-fixed', 'pr:version-fixed',
-    'team:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
+  assert.deepEqual(events, ['read:old', 'policy:old', 'read:version-fixed', 'policy:version-fixed', 'publish:version-fixed',
+    'pr:version-fixed', 'read:confirmed-date', 'policy:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
+  assert.ok(reports[2].policy.policyRules.includes('campaign-stale-edit'));
   assert.deepEqual(result, { status: 'verified', head: 'confirmed-date', repairs: 2 });
 });
 
