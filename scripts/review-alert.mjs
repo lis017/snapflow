@@ -76,12 +76,13 @@ export function githubRequest() {
 export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence, candidateDefinesCI = false) {
   if (candidate !== originalHead) throw new Error('Owner alert requires the reviewed candidate on the PR');
   const comments = `/repos/${repo}/issues/${pr}/comments`;
-  const requireCurrent = async () => {
-    const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
+  const readPull = async () => (await request('/repos/' + repo + '/pulls/' + pr)).data;
+  const assertCurrent = pull => {
     assertEvidence?.(pull);
     if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
     return pull;
   };
+  const requireCurrent = async () => assertCurrent(await readPull());
   const reviewed = await requireCurrent();
   const digest = createHash('sha256').update(reviewed.body ?? '').digest('hex');
   const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
@@ -91,8 +92,9 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
     : '';
   async function verifyWrite(comment) {
+    const current = await readPull();
     try {
-      await requireCurrent();
+      assertCurrent(current);
     } catch (error) {
       if (Number.isSafeInteger(comment.id) && comment.id > 0) {
         await request('/repos/' + repo + '/issues/comments/' + comment.id, {

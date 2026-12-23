@@ -373,7 +373,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   unknownFingerprint = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   latestState = 'failure';
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  evidenceMatches = false;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  evidenceMatches = true;
   latestState = 'cancelled';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   unknownFingerprint = false;
@@ -894,4 +897,22 @@ test('an alert made obsolete during the GitHub write is marked superseded', asyn
   await assert.rejects(postReviewAlert(request, spec, 'old', 'old', issue), /has moved/);
   assert.match(lastBody, /효력을 잃었습니다/);
   assert.doesNotMatch(lastBody, /@owner/);
+});
+
+test('a transient read failure after notification does not retract an owner request', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  let posted = false;
+  const request = async (path, payload, method) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) {
+      if (posted) throw new Error('GitHub HTTP 503');
+      return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
+    }
+    assert.notEqual(method, 'PATCH');
+    if (payload) { posted = true; return { data: { id: 17 } }; }
+    return { data: [] };
+  };
+  await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue), /503/);
+  assert.equal(posted, true);
 });
