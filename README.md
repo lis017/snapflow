@@ -1,10 +1,23 @@
 # AI 업무·일정 자동화
 
+SnapFlow는 체험단 안내 문자나 사진에서 일정 초안을 만들고, 사용자가 확정한 일정과 알림을 관리하는 Java 21·Spring Boot·MySQL·React 프로젝트다.
+
 등록 화면의 반복 검증은 `node scripts/verify-registration.mjs fast`, 최종 확인은 `node scripts/verify-registration.mjs final`을 사용한다. [속도 비교 및 수용 보고서](docs/measurements/fast-acceptance.md)
 
 [MVP 설계](MVP-설계.md) · [1단계 측정](docs/measurements/mvp-step-1.md) · [AI 등록과 Harness 측정](docs/measurements/mvp-step-2.md) · [이메일 알림과 비교 실측](docs/measurements/mvp-step-3.md).
 
 [AI-Native 이력서·포트폴리오 문안](docs/portfolio-ai-native.md) · [통계 기능 전후 실측 및 Git 재현](docs/measurements/stats-benchmark.md).
+
+## 대표 사례와 재현
+
+| 사례 | 결정과 확인 결과 | 재현 |
+| --- | --- | --- |
+| 일정 변경과 알림 발송 | 외부 메일 호출을 DB 트랜잭션과 분리했다. 같은 MySQL 8.4 합성 시나리오에서 발송 응답을 보류해도 일정 완료가 먼저 끝난 횟수가 0/3→3/3이었다. | [트랜잭션 경계와 재현](docs/measurements/reminder-provider-transaction.md) |
+| 모바일 목록 조회 | 기본 화면을 커서 API에 연결했다. 390px Chromium과 합성 이력 240건에서 최초 JSON 본문은 30,756→6,478B였다. 다음 페이지 실패 후 재시도로 240건을 중복 없이 확인했다. | [커서·브라우저 실측](docs/measurements/campaign-pagination-load.md) |
+| AI 코드 검수 | Spring 트랜잭션 팀 규칙을 적용했다. 합성 PR 후보 17개 중 차단 대상 탐지는 0/9→9/9, 나머지 8개에서 오차단은 0건이었다. | [판정·제한된 수정과 재검증](docs/measurements/two-pass-pr-review.md) |
+| 로컬 추출 모델 평가 | Qwen3-0.6B CPU 평가에서 스키마 속성 순서를 고정했다. 별도 JVM 두 번의 합성 텍스트 13건에서 입력·스키마·응답 지문이 일치했다. 완전 일치 0/13으로 채택을 보류했다. | [실모델 검증과 순서 통제](docs/measurements/local-model-extraction.md) |
+
+위 수치는 각 문서에 적힌 합성·격리 환경의 관찰값이다. 운영 트래픽, 실사용 응답과 외부 공급자 청구액은 이 비교의 측정 범위에 포함되지 않는다.
 
 ## 로컬 실행
 
