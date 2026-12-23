@@ -180,7 +180,13 @@ export function openReviewWorktree(workspace, baseRef) {
     anchor = published.head;
     assertCandidate(published);
   }
-  const contains = (ancestor, head) => git('merge-base', ancestor, head).trim() === ancestor;
+  const contains = (ancestor, head) => {
+    const check = spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], {
+      cwd, stdio: 'ignore', windowsHide: true,
+    });
+    if (check.error) throw check.error;
+    return check.status === 0;
+  };
   const receiptPath = pr => git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-verified-pr-' + pr + '.json').trim();
   const current = () => anchor;
   return { cwd, base, receiptPath, contains, current, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };

@@ -199,6 +199,7 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     worktree.acceptPublished(published);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), published.head);
     assert.equal(worktree.current(), published.head);
+    assert.equal(worktree.contains('f'.repeat(40), published.head), false);
     assert.equal(git(linked, 'status', '--porcelain'), '');
     const restarted = openReviewWorktree(linked, 'main');
     assert.equal(restarted.initial.head, published.head);
@@ -629,7 +630,7 @@ test('a body-only re-review cannot restore a remote commit that the maintainer r
     : { data: { number: 24, state: 'open', body: 'PR evidence', base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: 'feat/demo', sha: remote, repo: { full_name: repo } } } };
   const pin = {};
-  const worktree = { base, initial, contains: () => true };
+  const worktree = { base, initial, contains: () => assert.fail('Compare the pinned SHA before inspecting unfetched ancestry') };
   const spec = { repo, recipient: 'owner', pr: 24 };
   await openDelivery(spec, worktree, base, { request, pin });
   remote = 'c'.repeat(40);

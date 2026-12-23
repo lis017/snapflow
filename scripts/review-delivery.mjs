@@ -50,6 +50,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   let branch = spec.branch;
   let previous;
   let reviewedEvidence;
+  const assertPin = head => {
+    if (Object.hasOwn(pin, 'head') && pin.head !== head) throw new CandidateMoved('PR branch changed during re-review');
+  };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft || pull.base.repo.full_name !== repo || pull.base.ref !== target
@@ -71,6 +74,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const refPath = 'heads/' + branch.split('/').map(encodeURIComponent).join('/');
       const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
       const remote = refs.find(entry => entry.ref === 'refs/heads/' + branch);
+      assertPin(remote?.object.sha);
       if (remote) {
         if (remote.object.sha !== worktree.initial.head && !worktree.contains(remote.object.sha, worktree.initial.head)) {
           throw new Error('Existing delivery branch is outside the reviewed candidate history');
@@ -81,6 +85,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   }
   if (number) {
     const pull = await inspect();
+    assertPin(pull.head.sha);
     if (pull.head.sha !== worktree.initial.head && !worktree.contains(pull.head.sha, worktree.initial.head)) {
       throw new CandidateMoved('Existing PR head is outside the reviewed candidate history');
     }
@@ -88,7 +93,6 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     previous = pull.head.sha;
     reviewedEvidence = evidenceHash(pull);
   }
-  if (Object.hasOwn(pin, 'head') && pin.head !== previous) throw new CandidateMoved('PR branch changed during re-review');
   pin.head = previous;
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
