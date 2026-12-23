@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { fromEvent, labSuites, select } from './verification-impact.mjs';
+import { checkPublicDocs, fromEvent, labSuites, select } from './verification-impact.mjs';
 
 const incident = 'scripts/ops-incident/exercise.mjs';
 const trace = 'scripts/benchmarks/otel-retention/fixture.mjs';
@@ -94,8 +94,58 @@ test('actual Git rename and deletion ranges and unavailable CI bases', () => {
       env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: eventPath,
         GITHUB_OUTPUT: output } });
     assert.equal(readFileSync(output, 'utf8'),
-      'incident=false\notel=true\nopensearch=false\nelastic=false\nregistration=false\n');
+      'incident=false\notel=true\nopensearch=false\nelastic=false\nregistration=false\npublic_docs=false\n');
     console.log(JSON.stringify({ case: 'git-events-and-outputs', assertionsPassed: 7 }));
+
+    write('README.md', '# Initial documentation\n');
+    const added = commit('add README');
+    assert.equal(fromEvent('push', { before: deleted }, repo).publicDocs, undefined);
+    const document = '# Public project\n[Measurement](<proof area/report.md#case>)\n'
+      + '[Repository directory](proof%20area/)\n[Section](#public-project) [External](https://example.invalid)\n'
+      + '```md\n[Code sample](nonexistent.md)\n```\n';
+    write('proof area/report.md', '# Case\n');
+    const linkedBase = commit('add measurement file');
+    write('README.md', document);
+    const edited = commit('edit README');
+    const narrowed = fromEvent('push', { before: linkedBase }, repo);
+    assert.deepEqual(narrowed.publicDocs, { base: linkedBase, head: edited, paths: ['README.md'] });
+    assert.deepEqual(narrowed.suites, []);
+    assert.equal(narrowed.registration, false);
+    assert.equal(checkPublicDocs(narrowed.publicDocs, repo), 2);
+    assert.equal(checkPublicDocs(fromEvent('pull_request', { pull_request: { base: { sha: linkedBase } } }, repo)
+      .publicDocs, repo), 2);
+    assert.equal(fromEvent('pull_request', { pull_request: { base: { sha: target } } }, repo).publicDocs, undefined);
+
+    write('README.md', document + '[Missing file](missing.md)\n');
+    const broken = commit('add broken repository link');
+    assert.throws(() => checkPublicDocs(fromEvent('push', { before: edited }, repo).publicDocs, repo), /untracked inline link/);
+
+    write('README.md', document + 'Trailing whitespace  \n');
+    const malformed = commit('add trailing whitespace');
+    assert.throws(() => checkPublicDocs(fromEvent('push', { before: broken }, repo).publicDocs, repo), /Git command failed: diff/);
+    write('README.md', document);
+    write('backend/pom.xml', 'app configuration change\n');
+    const mixed = commit('change README and app files');
+    const regular = fromEvent('push', { before: malformed }, repo);
+    assert.equal(regular.publicDocs, undefined);
+    assert.equal(regular.registration, true);
+    assert.deepEqual(regular.suites, order);
+
+    git('update-index', '--chmod=+x', 'README.md');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'commit.gpgsign=false', 'commit', '-m', 'change README mode');
+    const executable = git('rev-parse', 'HEAD');
+    assert.equal(fromEvent('push', { before: mixed }, repo).publicDocs, undefined);
+
+    write('docs/portfolio-ai-native.md', document);
+    rmSync(join(repo, 'README.md'));
+    const moved = commit('move README');
+    assert.equal(fromEvent('push', { before: executable }, repo).publicDocs, undefined);
+    rmSync(join(repo, 'docs/portfolio-ai-native.md'));
+    commit('remove portfolio');
+    assert.equal(fromEvent('push', { before: moved }, repo).publicDocs, undefined);
+    console.log(JSON.stringify({ case: 'public-docs-policy', verifiedLinks: 2, defaultFallback: true }));
+
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
