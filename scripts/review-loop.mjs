@@ -153,10 +153,10 @@ export function openReviewWorktree(workspace, baseRef) {
     if (snapshot().tree !== expected.tree) throw new Error('검수 중 후보 내용이 변경됐습니다.');
   }
   const hasLocation = (head, issue) => issue.line <= git('show', `${head}:${issue.path}`).split(/\r?\n/).length;
-  function materialize(expected, parent) {
+  function materialize(expected) {
     assertCandidate(expected);
-    // Use the already verified tree and chain it to the last published commit.
-    const head = git('-c', 'commit.gpgsign=false', 'commit-tree', expected.tree, '-p', parent,
+    // Chain the verified tree to the current local anchor, including the most recent published repair.
+    const head = git('-c', 'commit.gpgsign=false', 'commit-tree', expected.tree, '-p', anchor,
       '-m', 'fix: apply verified review repair').trim();
     return candidate(head);
   }

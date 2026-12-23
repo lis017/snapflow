@@ -188,17 +188,22 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     assert.throws(() => worktree.assertCandidate(worktree.initial), /후보 내용/);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), worktree.initial.head);
     assert.match(git(linked, 'show', fixed.head + ':' + source), /value = 2/);
-    const published = worktree.materialize(fixed, worktree.initial.head);
+    const published = worktree.materialize(fixed);
     worktree.acceptPublished(published);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), published.head);
     assert.equal(git(linked, 'status', '--porcelain'), '');
     const restarted = openReviewWorktree(linked, 'main');
     assert.equal(restarted.initial.head, published.head);
     assert.equal(restarted.initial.tree, fixed.tree);
+    writeFileSync(join(linked, source), 'export const value = 3;\n');
+    const second = worktree.materialize(worktree.snapshot());
+    assert.equal(git(linked, 'rev-parse', second.head + '^'), published.head);
+    assert.equal(worktree.contains(worktree.initial.head, second.head), true);
+    worktree.acceptPublished(second);
     writeFileSync(join(linked, 'README.md'), 'outside\n');
     assert.throws(() => worktree.snapshot(), /허용 범위/);
     writeFileSync(join(linked, 'README.md'), 'base\n');
-    writeFileSync(join(linked, source), 'export const value = 3;\n');
+    writeFileSync(join(linked, source), 'export const value = 4;\n');
     git(linked, 'add', '--', source);
     assert.throws(() => worktree.snapshot(), /허용 범위/);
   } finally {
@@ -451,8 +456,8 @@ test('prepublication repair retains a newer base already merged into the local c
     : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
   const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 },
-    { initial, base, contains: (ancestor, descendant) => ancestor === previous && descendant === head,
-      materialize(candidate, parent) { assert.equal(candidate, fixed); assert.equal(parent, head); return published; },
+    { initial, base, contains: (ancestor, descendant) => ancestor === previous && [head, published.head].includes(descendant),
+      materialize(candidate) { assert.equal(candidate, fixed); return published; },
       acceptPublished: candidate => assert.equal(candidate, published) },
     base, { request, push(_, __, ___, commit, expected) { assert.equal(expected, previous); remote = commit; } });
   assert.equal((await flow.publish(fixed, { head: fixed.head, findings: [], blocked: false })).candidate.head, published.head);
