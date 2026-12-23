@@ -1,0 +1,63 @@
+{
+  "general": [
+    {"id":"candidate-evidence","maxSeverity":2,"check":"A changed behavior should have reproducible acceptance evidence for the normal path and its affected failure or boundary. Do not infer missing evidence from a diff alone.","evidence":"AGENTS.md"},
+    {"id":"user-input-boundary","maxSeverity":1,"check":"Accept only text and images supplied by the user. Do not introduce external crawling or arbitrary remote input retrieval.","evidence":"MVP-설계.md"},
+    {"id":"private-evidence","maxSeverity":1,"check":"Keep original user text and screenshots, full live model responses, personal data and credentials out of fixtures, logs and client-visible errors.","evidence":"MVP-설계.md"},
+    {"id":"scope-preservation","maxSeverity":1,"check":"A change or automated repair must preserve behavior outside its stated scope. Cite the actual changed caller and behavior before blocking.","evidence":"AGENTS.md"},
+    {"id":"request-failure","maxSeverity":2,"check":"Prefer explicit timeout and failure behavior for external requests. Check retry amplification and recovery evidence when a dependency changes.","evidence":"AGENTS.md"},
+    {"id":"replay-fixtures","maxSeverity":2,"check":"When changing an integration, prefer one synthetic contract replay for both normal and failure paths, separate from live evaluation.","evidence":"AGENTS.md"}
+  ],
+  "persistence": [
+    {"id":"broker-commit","maxSeverity":0,"check":"A durable broker message must not escape an uncommitted database change. Use the committed outbox where reliable eventual publication is required.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderEventContractTests.java"},
+    {"id":"remote-in-transaction","maxSeverity":1,"check":"Do not execute blocking remote HTTP calls inside an active database transaction. Inspect actual execution rather than a request builder.","evidence":"MVP-설계.md"},
+    {"id":"cache-in-transaction","maxSeverity":1,"check":"Do not execute remote cache reads or writes inside an active database transaction. Verify the receiver and actual execution boundary.","evidence":"MVP-설계.md"},
+    {"id":"audit-atomicity","maxSeverity":1,"check":"Keep campaign changes and their audit writes in one transaction. An audit write failure must roll back the change.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"migration-compatibility","maxSeverity":1,"check":"Preserve Flyway history and compatibility with existing rows. Changes to a required field must define how existing records satisfy the contract.","evidence":"MVP-설계.md"},
+    {"id":"database-access-shape","maxSeverity":2,"check":"For new list queries or migration indexes, check the owner and sort shape against the index and test representative data before claiming performance.","evidence":"backend/src/main/resources/db/migration/V6__campaign_schedule_indexes.sql"}
+  ],
+  "campaign": [
+    {"id":"campaign-stale-edit","maxSeverity":1,"check":"Require the matching persisted version on edits. A stale edit must not replace campaign dates or change reminder reservations.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"registration-replay","maxSeverity":1,"check":"A duplicate registration request with the same owner and key must produce one campaign and one reminder reservation per kind.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"campaign-status","maxSeverity":1,"check":"Support late registration at the current status and explicit user correction. Do not silently derive status from an unrelated date.","evidence":"MVP-설계.md"},
+    {"id":"campaign-duplicates","maxSeverity":1,"check":"Present likely duplicate campaigns for comparison before confirmation and preserve the ability to choose the correct campaign.","evidence":"MVP-설계.md"},
+    {"id":"campaign-cursor","maxSeverity":1,"check":"Paginated campaign lists must stay within the owner and preserve cursor continuity when new rows are inserted.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"campaign-audit-history","maxSeverity":1,"check":"Campaign lifecycle evidence must remain reconstructable after a campaign deletion without exposing another user's data.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"schedule-date-only","maxSeverity":1,"check":"Keep date-only visit, review and reapply values as calendar dates. Do not convert them through UTC instants that can shift the shown day.","evidence":"MVP-설계.md"},
+    {"id":"statistics-seoul-month","maxSeverity":1,"check":"Group registered campaigns by Asia/Seoul month using the registration timestamp. Keep unknown registration dates out of monthly counts.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"statistics-status-snapshot","maxSeverity":1,"check":"Current status counts are a snapshot for the authenticated owner. Do not reuse a monthly registration filter for those counts.","evidence":"MVP-설계.md"}
+  ],
+  "identity": [
+    {"id":"server-owner","maxSeverity":0,"check":"Enforce ownership from the authenticated account at the server for read, edit, delete and queries. UI filters and request-supplied owner IDs cannot provide that boundary.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"session-csrf","maxSeverity":1,"check":"Keep session and CSRF protections on user mutations. Logout must revoke the active session.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"},
+    {"id":"account-revocation","maxSeverity":1,"check":"Password change or account deletion must invalidate other sessions and remembered-device reentry as applicable.","evidence":"backend/src/test/java/com/aiworkscheduler/account/PilotAccountTests.java"},
+    {"id":"pilot-account-link","maxSeverity":1,"check":"A pilot invitation or provider link must transfer access to the existing account and preserve schedule IDs. Provider profile email or nickname cannot identify the account.","evidence":"backend/src/test/java/com/aiworkscheduler/account/KakaoPilotLoginTests.java"},
+    {"id":"provider-state","maxSeverity":1,"check":"Kakao callbacks must verify the matching flow state and preserve the one-time account linking contract.","evidence":"backend/src/test/java/com/aiworkscheduler/account/KakaoPilotLoginTests.java"},
+    {"id":"remembered-device","maxSeverity":1,"check":"Create persistent device access only after explicit opt-in. Expiry and logout must prevent reentry.","evidence":"backend/src/test/java/com/aiworkscheduler/account/PilotAccountTests.java"},
+    {"id":"removal-cascade","maxSeverity":1,"check":"Account deletion must remove the owner's campaign/reminder data and revoke access through existing authorization paths.","evidence":"backend/src/test/java/com/aiworkscheduler/SchedulerApplicationTests.java"}
+  ],
+  "extraction": [
+    {"id":"draft-confirmation","maxSeverity":1,"check":"Treat model output as a draft. Require server validation and user confirmation before persisting any extracted data or triggering reminders.","evidence":"MVP-설계.md"},
+    {"id":"sourced-date-role","maxSeverity":1,"check":"A proposed date must be supported for the same field role in the source. Isolated date matches do not justify moving dates between visit, review and reapplication.","evidence":"MVP-설계.md"},
+    {"id":"relative-anchor","maxSeverity":1,"check":"Leave a relative date blank when no reference date is established. Do not substitute processing time for an unknown source date.","evidence":"backend/src/test/java/com/aiworkscheduler/extraction/DraftDatesTests.java"},
+    {"id":"provider-input-validation","maxSeverity":1,"check":"Reject invalid text or image requests before calling the extraction provider.","evidence":"backend/src/test/java/com/aiworkscheduler/extraction/ExtractionContractTests.java"},
+    {"id":"manual-fallback","maxSeverity":1,"check":"On extraction refusal, failure or ambiguity, preserve manual entry and user correction.","evidence":"backend/src/test/java/com/aiworkscheduler/extraction/ExtractionContractTests.java"},
+    {"id":"upstream-error-redaction","maxSeverity":1,"check":"Return a sanitized extraction error while preserving distinct failure handling. Never echo the upstream response body.","evidence":"backend/src/test/java/com/aiworkscheduler/extraction/ExtractionContractTests.java"},
+    {"id":"model-fallback-budget","maxSeverity":1,"check":"Do not issue a second model request for upstream rate limits or explicit refusals. Check the allowed fallback reasons and usage accounting when routing changes.","evidence":"backend/src/test/java/com/aiworkscheduler/extraction/ModelRoutingReplayTests.java"}
+  ],
+  "reminder": [
+    {"id":"confirmed-reminder-date","maxSeverity":1,"check":"Reserve reminders only for confirmed dates and the applicable user preference. Visit and review reminders are one day before, reapply is on the eligible date.","evidence":"MVP-설계.md"},
+    {"id":"reminder-reschedule-atomicity","maxSeverity":1,"check":"Persist a campaign edit and its reminder update atomically; rejected stale edits must keep the existing reservation.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderLifecycleTests.java"},
+    {"id":"reminder-completion-cancel","maxSeverity":1,"check":"Completing a visit or review must stop that kind's reminder; review completion must leave the independent reapply reminder eligible.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderReliabilityTests.java"},
+    {"id":"reminder-send-recheck","maxSeverity":1,"check":"Before sending, recheck the latest date, campaign state and opt-in. Do not send expired or no-longer-approved jobs.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderReliabilityTests.java"},
+    {"id":"reminder-worker-claim","maxSeverity":1,"check":"Concurrent workers must not both send the same reservation. Preserve the database claim and stable provider idempotency key under retries.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderReliabilityTests.java"},
+    {"id":"reminder-provider-replay","maxSeverity":1,"check":"On an ambiguous provider outcome, replay with the same idempotency key and request body. Never generate a fresh key for that same send.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ResendMailTests.java"},
+    {"id":"reminder-retry-bound","maxSeverity":1,"check":"Retries must be bounded and limited to retryable failures. Preserve terminal and expired behavior.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderReliabilityTests.java"},
+    {"id":"reminder-outcome-evidence","maxSeverity":1,"check":"Distinguish provider acceptance, scheduled retry and an unknown delivery outcome. Scope inquiry evidence to the owner and current date.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderInquiryTests.java"}
+  ],
+  "operations": [
+    {"id":"ops-source-of-truth","maxSeverity":1,"check":"Reminder search is an operational projection. A projection outage must not obstruct product writes or become the source of truth for sends.","evidence":"ops-search/src/test/java/com/aiworkscheduler/ops/SearchBulkheadIT.java"},
+    {"id":"ops-event-contract","maxSeverity":1,"check":"Keep reminder outcome producer and consumer fields aligned. Test a real serialized contract when modifying either side.","evidence":"backend/src/test/java/com/aiworkscheduler/reminder/ReminderEventContractTests.java"},
+    {"id":"pwa-private-cache","maxSeverity":1,"check":"Service-worker caching is for static shell resources. Preserve private account and schedule data isolation on shared devices.","evidence":"MVP-설계.md"},
+    {"id":"observability-evidence","maxSeverity":2,"check":"When adding logs or traces, verify which path emits each event, the redacted payload, and the sampling conditions before claiming coverage.","evidence":"docs/measurements/operations-depth.md"}
+  ]
+}

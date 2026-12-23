@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { openReviewWorktree, reviewWithPolicy, runReviewLoop } from '../review-loop.mjs';
+import { selectReviewRules } from '../review-policy.mjs';
+import { reviewDecision } from '../review-severity.mjs';
+
+const campaign = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignStore.java';
+const extraction = 'backend/src/main/java/com/aiworkscheduler/extraction/DraftDates.java';
+const reminder = 'backend/src/main/java/com/aiworkscheduler/reminder/ReminderJobs.java';
+const changed = new Set([campaign, extraction, reminder]);
+const stale = { id: 'loses-version-check', ruleId: 'campaign-stale-edit', severity: 1, path: campaign,
+  line: 12, message: 'The update no longer checks the submitted version.',
+  impact: 'An earlier edit can replace a later save.', reproduction: 'Submit two edits using the same loaded version.' };
+const empty = { reviewed: true, humanDecision: null, findings: [] };
+const response = finding => ({ ...empty, findings: [finding] });
+function review(role, report, opts = {}) {
+  return reviewWithPolicy({
+    role, candidate: 'synthetic-head', base: 'synthetic-base', changed, diff: 'synthetic diff',
+    context: { instructions: [], data: {} }, model: () => report, hasLocation: row => row.line <= 12, ...opts,
+  });
+}
+
+test('the 47 policy rules have distinct IDs and existing evidence files', () => {
+  const rules = selectReviewRules(['MVP-설계.md']);
+  assert.equal(rules.length, 47);
+  assert.equal(new Set(rules.map(rule => rule.id)).size, rules.length);
+  for (const { id, check, maxSeverity, evidence } of rules) {
+    assert.match(id, /^[a-z]+(?:-[a-z]+)*$/);
+    assert.ok(check.trim().length > 25, id);
+    assert.ok([0, 1, 2].includes(maxSeverity), id);
+    assert.ok(existsSync(new URL('../../' + evidence, import.meta.url)), evidence);
+  }
+});
+
+test('selects related domain rules and preserves shared-API and no-change coverage', () => {
+  const ids = paths => selectReviewRules(paths).map(rule => rule.id);
+  assert.deepEqual(ids([]), []);
+  assert.ok(ids([campaign]).includes('reminder-reschedule-atomicity'));
+  assert.ok(ids([campaign]).includes('server-owner'));
+  assert.ok(!ids([campaign]).includes('relative-anchor'));
+  assert.ok(ids([extraction]).includes('relative-anchor'));
+  assert.ok(ids(['frontend/src/api.ts']).includes('draft-confirmation'));
+  assert.ok(ids(['ops-search/src/main/java/example.java']).includes('ops-event-contract'));
+  assert.ok(!ids(['docs/report.md']).includes('campaign-stale-edit'));
+});
+
+test('both real prompt entry points receive identical selected policy and use separate roles', () => {
+  const seen = [];
+  for (const role of ['team', 'pr']) {
+    const report = review(role, empty, { model: ({ prompt, schema }) => {
+      const body = JSON.parse(prompt.split('\n').at(-1));
+      seen.push(body.reviewRules);
+      assert.ok(schema.properties.findings.items.required.includes('ruleId'));
+      assert.match(prompt, role === 'team' ? /pre-publication team reviewer/ : /independent PR reviewer/);
+      return empty;
+    } });
+    assert.ok(report.policyRules.includes('campaign-stale-edit'));
+    assert.ok(report.policyRules.includes('relative-anchor'));
+    assert.ok(report.policyRules.includes('reminder-provider-replay'));
+    assert.equal(reviewDecision(report.findings).severity, 3);
+  }
+  assert.deepEqual(seen[0], seen[1]);
+});
+
+test('accepts evidenced domain findings and retains uncertainty as non-blocking', () => {
+  const mandatory = review('team', response(stale));
+  assert.equal(mandatory.findings[0].ruleId, 'campaign-stale-edit');
+  assert.equal(reviewDecision(mandatory.findings).blocked, true);
+  const advisory = review('pr', response({ ...stale, severity: 2 }));
+  assert.equal(reviewDecision(advisory.findings).severity, 2);
+  assert.equal(reviewDecision(advisory.findings).blocked, false);
+  assert.equal(review('pr', response({ ...stale, ruleId: null })).findings.length, 1);
+});
+
+test('fails closed on missing evidence, wrong policy scope, severity inflation and incomplete review', () => {
+  for (const finding of [
+    { ...stale, ruleId: null },
+    { ...stale, ruleId: 'invented-rule' },
+    { ...stale, ruleId: 'ops-source-of-truth' },
+    { ...stale, severity: 0 },
+    { ...stale, reproduction: '' },
+    { ...stale, line: 13 },
+  ]) assert.throws(() => review('team', response(finding)));
+  assert.throws(() => review('pr', { ...empty, reviewed: false }), /did not complete/);
+  assert.throws(() => review('team', { ...empty, humanDecision: stale }), /cannot request owner approval/);
+});
+
+test('pre-PR domain blocker must be repaired before publication and an independent second finding reopens repair', async () => {
+  const events = [];
+  const stages = [
+    { head: 'old', tree: 'a' }, { head: 'version-fixed', tree: 'b' }, { head: 'confirmed-date', tree: 'c' },
+  ];
+  const blankDate = { ...stale, id: 'guessed-relative-date', ruleId: 'relative-anchor', path: extraction };
+  const result = await runReviewLoop({
+    initial: stages[0],
+    teamCheck(candidate) {
+      events.push('team:' + candidate.head);
+      const { findings } = review('team', candidate === stages[0] ? response(stale) : empty);
+      return { findings, ...reviewDecision(findings) };
+    },
+    publish(candidate) {
+      events.push('publish:' + candidate.head);
+      return { candidate, pull: { number: 1 } };
+    },
+    verify: () => true,
+    review(candidate, objection, team, pull) {
+      assert.equal(pull.number, 1);
+      events.push('pr:' + candidate.head);
+      const pr = review('pr', candidate === stages[1] ? response(blankDate) : empty);
+      return { team, pr };
+    },
+    repair(candidate, blockers, attempt) {
+      assert.equal(blockers[0].ruleId, attempt === 1 ? stale.ruleId : blankDate.ruleId);
+      return stages[attempt];
+    },
+  });
+  assert.deepEqual(events, ['team:old', 'team:version-fixed', 'publish:version-fixed', 'pr:version-fixed',
+    'team:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
+  assert.deepEqual(result, { status: 'verified', head: 'confirmed-date', repairs: 2 });
+});
+
+test('a real git rename selects both policy areas and resolves a removed source line without making it editable', () => {
+  const home = mkdtempSync(join(tmpdir(), 'snapflow-policy-test-'));
+  const repo = join(home, 'repo');
+  const workspace = join(home, 'candidate');
+  mkdirSync(repo);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (root, path) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), 'class ReviewFixture {\n}\n');
+  };
+  try {
+    git(repo, 'init');
+    git(repo, 'config', 'user.email', 'review-fixture@example.test');
+    git(repo, 'config', 'user.name', 'Review Fixture');
+    git(repo, 'config', 'commit.gpgsign', 'false');
+    write(repo, extraction);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'base');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'worktree', 'add', '--detach', workspace, base);
+    write(workspace, reminder);
+    git(workspace, 'rm', extraction);
+    git(workspace, 'add', '-A');
+    git(workspace, 'commit', '-m', 'move fixture');
+    const worktree = openReviewWorktree(workspace, base);
+    const ids = selectReviewRules(worktree.changed(worktree.initial.head)).map(rule => rule.id);
+    assert.ok(ids.includes('relative-anchor'));
+    assert.ok(ids.includes('reminder-worker-claim'));
+    assert.deepEqual(worktree.editable, [reminder]);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 2 }), true);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
