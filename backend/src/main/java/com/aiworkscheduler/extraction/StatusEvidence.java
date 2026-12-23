@@ -10,10 +10,10 @@ enum StatusEvidence {
     REVIEW_COMPLETED("리뷰 완료", "리뷰\\s*(?:완료(?:되었습니다|했습니다)?|를 완료했습니다|작성 완료(?:되었습니다)?)");
 
     private static final Pattern TITLE = Pattern.compile("^\\[[^\\[\\]]+]\\s*");
-    private static final Pattern SENTENCE = Pattern.compile("[.!](?=\\s|$)");
+    private static final Pattern SENTENCE = Pattern.compile("(?<=[.!])\\s+");
     private static final Pattern LABEL = Pattern.compile("^상태\\s*:\\s*");
     private static final Pattern REVERSAL = Pattern.compile(
-            "미선정|미신청|(?:신청|선정|방문 완료|리뷰 완료)(?:이|가|은|는)?\\s*(?:취소|철회|되지\\s*않)");
+            "미선정|미신청|(?:신청|선정|방문 완료|리뷰 완료)(?:이|가|은|는|을|를)?\\s*(?:취소|철회|되지\\s*않)");
 
     private final String label;
     private final Pattern affirmative;

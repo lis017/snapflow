@@ -175,6 +175,7 @@ class ExtractionContractTests {
                 new Scenario("방문 완료", "VISITED", "방문 완료", true),
                 new Scenario("리뷰 작성 완료", "REVIEW_COMPLETED", "리뷰 작성 완료", true),
                 new Scenario("상태: 신청", "APPLIED", "신청", true),
+                new Scenario("[가상 체험단] 선정되었습니다. 방문일은 2026-12-20입니다.", "SELECTED", "선정되었습니다.", true),
                 new Scenario("선정 안내", "APPLIED", "선정", false),
                 new Scenario("신청 안내", "APPLIED", "신청", false),
                 new Scenario("리뷰 완료 예정", "REVIEW_COMPLETED", "리뷰 완료", false),
@@ -182,6 +183,7 @@ class ExtractionContractTests {
                 new Scenario("선정되었습니다?", "SELECTED", "선정되었습니다", false),
                 new Scenario("방문 완료. 리뷰 완료.", "VISITED", "방문 완료", false),
                 new Scenario("선정되었습니다. 이후 선정이 취소되었습니다.", "SELECTED", "선정되었습니다", false),
+                new Scenario("선정되었습니다. 이후 선정을 취소했습니다.", "SELECTED", "선정되었습니다", false),
                 new Scenario("[선정 가상 체험단] 방문일: 2026-12-20", "SELECTED", "선정", false),
                 new Scenario("방문 완료", "VISITED", "완료", false));
         var json = new ObjectMapper();
@@ -204,7 +206,7 @@ class ExtractionContractTests {
                         .andExpect(MockMvcResultMatchers.jsonPath("$.status.evidence").value(scenario.quote()));
             }
         }
-        System.out.printf("TEXT_STATUS_EVIDENCE baseline=%s valid=5/5 unsupported_filled=%d/9%n", baseline, baseline ? 9 : 0);
+        System.out.printf("TEXT_STATUS_EVIDENCE baseline=%s valid=6/6 unsupported_filled=%d/10%n", baseline, baseline ? 10 : 0);
     }
 
     @Test
