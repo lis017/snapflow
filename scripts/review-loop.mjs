@@ -169,7 +169,8 @@ export function openReviewWorktree(workspace, baseRef) {
     anchor = published.head;
     assertCandidate(published);
   }
-  return { cwd, base, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  const contains = (ancestor, head) => git('merge-base', ancestor, head).trim() === ancestor;
+  return { cwd, base, candidate, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {

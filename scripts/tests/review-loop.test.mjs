@@ -269,6 +269,7 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   let ready = false;
   let strict = false;
   let writes = 0;
+  let dropped = false;
   const request = async (path, body) => {
     if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
     if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
@@ -284,7 +285,8 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
       path: '.github/workflows/' + name + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8 }], status: 'completed', conclusion: 'success',
     })) } };
-    return { data: { state: 'open', mergeable_state: 'clean', changed_files: 1,
+    if (writes && !dropped) { dropped = true; throw new Error('lost response after GitHub merged'); }
+    return { data: { state: writes ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1,
       merged: !!writes, merge_commit_sha: landed,
       head: { sha: head, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
@@ -300,7 +302,8 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   assert.equal((await mergeReviewed(receipt, request)).status, 'strict-protection-required');
   assert.equal(writes, 0);
   strict = true;
-  assert.deepEqual(await mergeReviewed(receipt, request), { status: 'merged', sha: landed });
+  await assert.rejects(mergeReviewed(receipt, request), /lost response/);
+  assert.deepEqual(await mergeReviewed({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
   assert.equal(writes, 1);
 });
 
@@ -355,4 +358,33 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   const retry = await open();
   assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   assert.equal(created, 1);
+});
+
+test('publishing a repair saves a clean local head before an ambiguous push result', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), next = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo', branch = 'feat/resume';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 재시도 가능한 SHA를 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = head;
+  let local = head;
+  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
+  const repair = { head: next, tree: 'fixed' };
+  const scope = { base, initial: { head, tree: 'original' }, contains: () => true, materialize: () => repair,
+    acceptPublished(value) { local = value.head; } };
+  const spec = { repo, recipient: 'owner', pr: 24 };
+  const first = await openDelivery(spec, scope, base, { request, push() {
+    assert.equal(local, next);
+    remote = next;
+    throw new Error('network timed out after write');
+  } });
+  const team = { head: next, findings: [], blocked: false };
+  await assert.rejects(first.publish(repair, team), /network timed out/);
+  const retry = await openDelivery(spec, { ...scope, initial: repair }, base,
+    { request, push: () => assert.fail('The repair is already published') });
+  assert.equal((await retry.publish(repair, team)).candidate.head, next);
 });

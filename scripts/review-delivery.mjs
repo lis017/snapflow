@@ -38,7 +38,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft || pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.base.sha !== base || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)
-      || pull.head.sha !== expected) throw new Error('PR does not match the pinned repository, base and head');
+      || (expected && pull.head.sha !== expected)) throw new Error('PR does not match the pinned repository, base and head');
     return pull;
   };
   await baseCurrent();
@@ -63,10 +63,13 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     }
   }
   if (number) {
-    const pull = await inspect(worktree.initial.head);
+    const pull = await inspect();
+    if (pull.head.sha !== worktree.initial.head && !worktree.contains(pull.head.sha, worktree.initial.head)) {
+      throw new Error('Existing PR head is outside the reviewed candidate history');
+    }
     branch = pull.head.ref;
     previous = pull.head.sha;
-    priorTree = worktree.initial.tree;
+    priorTree = previous === worktree.initial.head ? worktree.initial.tree : worktree.candidate(previous).tree;
   }
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
@@ -77,10 +80,13 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
       if (candidate.tree !== priorTree) {
-        const published = previous ? worktree.materialize(candidate, previous)
-          : candidate.tree === worktree.initial.tree ? worktree.initial : worktree.materialize(candidate, worktree.initial.head);
-        push(worktree.cwd, repo, branch, published.head, previous);
+        const parent = previous ?? worktree.initial.head;
+        const published = candidate.head === worktree.initial.head
+          && (parent === candidate.head || worktree.contains(parent, candidate.head))
+          ? candidate : worktree.materialize(candidate, parent);
+        // Keep a clean local repair SHA before an ambiguous network write.
         worktree.acceptPublished(published);
+        push(worktree.cwd, repo, branch, published.head, previous);
         previous = published.head;
         priorTree = published.tree;
       }
@@ -105,22 +111,35 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
 }
 
-export async function mergeReviewed({ repo, pr, base, head, evidence }, request = githubRequest()) {
+export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnly = false }, request = githubRequest()) {
   if (!repository.test(repo) || !Number.isSafeInteger(pr) || pr < 1 || !sha.test(base) || !sha.test(head) || !/^[a-f0-9]{64}$/.test(evidence)) {
     throw new Error('Invalid review receipt');
   }
   const api = '/repos/' + repo;
   const path = api + '/pulls/' + pr;
-  const current = async () => {
-    const { data } = await request(path);
-    if (data.state !== 'open' || data.draft || data.base.repo.full_name !== repo || data.base.ref !== 'main'
-      || data.base.sha !== base || data.head.sha !== head || data.head.repo?.full_name !== repo
-      || evidenceHash(data) !== evidence) {
+  function assertIdentity(data) {
+    if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
+      || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
+  }
+  const confirmMerged = async pull => {
+    assertIdentity(pull);
+    if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
+    const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
+    if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
+    return { status: 'merged', sha: pull.merge_commit_sha };
+  };
+  const assertOpen = data => {
+    assertIdentity(data);
+    if (data.state !== 'open' || data.draft || data.base.sha !== base || evidenceHash(data) !== evidence) {
       throw new Error('Review receipt is stale');
     }
     return data;
   };
-  const pull = await current();
+  const current = async () => assertOpen((await request(path)).data);
+  const { data: initial } = await request(path);
+  if (initial.merged) return confirmMerged(initial);
+  if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
+  const pull = assertOpen(initial);
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
@@ -152,8 +171,6 @@ export async function mergeReviewed({ repo, pr, base, head, evidence }, request 
   const { data: merge } = await request(path + '/merge', { sha: head, merge_method: 'squash' }, 'PUT');
   if (!merge.merged || !sha.test(merge.sha)) throw new Error('GitHub did not merge the reviewed SHA');
   const { data: merged } = await request(path);
-  if (!merged.merged || merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');
-  const [reviewed, landed] = await Promise.all([head, merge.sha].map(sha => request(api + '/git/commits/' + sha)));
-  if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
-  return { status: 'merged', sha: merge.sha };
+  if (merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');
+  return confirmMerged(merged);
 }
