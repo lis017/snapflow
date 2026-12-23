@@ -486,6 +486,19 @@ test('build and dependency metadata require owner approval', async () => {
   assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
 });
 
+test('authentication source remains protected in mixed-purpose directories', async () => {
+  const { isSensitive } = await import('../review-delivery.mjs');
+  for (const path of [
+    'backend/src/main/java/com/example/config/SecurityConfig.java',
+    'backend/src/main/java/com/aiworkscheduler/account/AccountController.java',
+    'backend/src/main/java/com/aiworkscheduler/account/TokenDigest.java',
+    'frontend/src/lib/authClient.ts',
+  ]) {
+    assert.equal(isSensitive(path), true, path);
+  }
+  assert.equal(isSensitive('frontend/src/AccountSettings.tsx'), false);
+  assert.equal(isSensitive('backend/src/main/java/com/aiworkscheduler/schedule/ScheduleService.java'), false);
+});
 test('a new delivery resumes the matching branch or existing PR without rewriting either', async () => {
   const { openDelivery } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo', branch = 'feat/resume';

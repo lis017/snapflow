@@ -26,7 +26,9 @@ export async function recheckEvidence(run) {
   }
 }
 
-export const isSensitive = path => sensitive.test(path);
+const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
+const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
