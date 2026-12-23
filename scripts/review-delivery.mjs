@@ -214,6 +214,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return { status: 'checks-pending' };
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
+  const latestEvidence = evidenceRuns[0];
+  if (latestEvidence?.status === 'completed' && latestEvidence.conclusion !== 'success') {
+    return { status: pull.merged ? 'merged-unverified' : 'ci-failed' };
+  }
+  if (latestEvidence?.status !== 'completed') return { status: 'checks-pending' };
   let matchingEvidence = false;
   for (const run of evidenceRuns) {
     if (run.conclusion !== 'success') continue;

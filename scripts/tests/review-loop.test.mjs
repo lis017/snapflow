@@ -295,6 +295,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let runBase = base;
   let artifactMatches = false;
   let extraBodyRun = false;
+  let latestState = 'success';
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
@@ -307,7 +308,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       name: 'snapflow-evidence-' + (artifactMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] } };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other', 'pr-review'] : ['pr-review'])] : ['verify']).map(name => ({
       id: name === 'other' ? 16 : 15, path: '.github/workflows/' + (name === 'other' ? 'pr-review' : name) + '.yml', head_sha: head, head_branch: 'feat/demo',
-      pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: 'completed', conclusion: 'success',
+      pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
+      conclusion: name === 'other' ? latestState : 'success',
     })) } };
     return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
@@ -336,6 +338,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   artifactMatches = true;
   extraBodyRun = true;
+  latestState = 'in_progress';
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  latestState = 'failure';
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  latestState = 'success';
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   artifactMatches = false;
