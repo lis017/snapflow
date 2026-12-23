@@ -56,5 +56,6 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   }
   await requireCurrent();
   await request(comments, { body: `${marker}\n@${recipient} 두 봇이 같은 P${finding.severity} 건에 담당자 판단이 필요하다고 확인했습니다.\n\n`
+    + (candidate !== originalHead ? '검토한 후보는 로컬에 있고 현재 PR 커밋에는 반영되지 않았습니다.\n\n' : '')
     + `후보 \`${candidate}\` · \`${finding.path}:${finding.line}\` · \`${finding.id}\`` });
 }

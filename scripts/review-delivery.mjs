@@ -89,6 +89,11 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
+    async alertHead() {
+      if (!number) return null;
+      await baseCurrent();
+      return (await inspect(previous)).head.sha;
+    },
     async publish(candidate, team) {
       const active = number ? await inspect(previous) : null;
       const packet = reviewPacket({ head: candidate.head, body: active?.body ?? body }, team);
