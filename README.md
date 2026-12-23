@@ -29,6 +29,8 @@ npm run dev
 
 ## 검증과 작업 기록
 
+AI나 개발자가 UI를 확인할 때는 [격리 브라우저 작업 환경](docs/measurements/local-browser-workspace.md)의 `serve`로 로컬 앱을 열고 `smoke`로 합성 계정 가입과 모바일 등록을 재현할 수 있다.
+
 저장소 루트에서 실행한다. 로컬과 GitHub Actions의 공통 명령은 인자 없는 첫 번째 명령이다. 기본 통합 테스트는 H2 인메모리 DB를 사용한다.
 
 ```sh
