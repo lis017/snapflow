@@ -63,6 +63,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         const published = previous ? worktree.materialize(candidate, previous)
           : candidate.tree === worktree.initial.tree ? worktree.initial : worktree.materialize(candidate, worktree.initial.head);
         push(worktree.cwd, repo, branch, published.head, previous);
+        worktree.acceptPublished(published);
         previous = published.head;
         priorTree = published.tree;
       }
@@ -121,7 +122,9 @@ export async function mergeReviewed({ repo, pr, base, head, evidence }, request 
   if (!runs.every(run => run?.conclusion === 'success') || (await current()).mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
-  // A head precondition alone cannot enforce the base at merge time.
+  // Strict protection makes GitHub reject any current base outside the reviewed head's history.
+  // If main advances to an ancestor inside that history, the squash still yields the reviewed tree.
+  // The receipt approves that tree. It does not promise which already landed commits appear in the squash diff.
   const { data: protection } = await request(api + '/branches/main/protection');
   const checks = protection.required_status_checks;
   if (!protection.enforce_admins?.enabled || !checks?.strict
@@ -133,5 +136,7 @@ export async function mergeReviewed({ repo, pr, base, head, evidence }, request 
   if (!merge.merged || !sha.test(merge.sha)) throw new Error('GitHub did not merge the reviewed SHA');
   const { data: merged } = await request(path);
   if (!merged.merged || merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');
+  const [reviewed, landed] = await Promise.all([head, merge.sha].map(sha => request(api + '/git/commits/' + sha)));
+  if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
   return { status: 'merged', sha: merge.sha };
 }

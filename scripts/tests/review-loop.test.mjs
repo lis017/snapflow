@@ -187,10 +187,18 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     worktree.assertCandidate(fixed);
     assert.throws(() => worktree.assertCandidate(worktree.initial), /후보 내용/);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), worktree.initial.head);
-    assert.match(git(linked, 'show', `${fixed.head}:${source}`), /value = 2/);
+    assert.match(git(linked, 'show', fixed.head + ':' + source), /value = 2/);
+    const published = worktree.materialize(fixed, worktree.initial.head);
+    worktree.acceptPublished(published);
+    assert.equal(git(linked, 'rev-parse', 'HEAD'), published.head);
+    assert.equal(git(linked, 'status', '--porcelain'), '');
+    const restarted = openReviewWorktree(linked, 'main');
+    assert.equal(restarted.initial.head, published.head);
+    assert.equal(restarted.initial.tree, fixed.tree);
     writeFileSync(join(linked, 'README.md'), 'outside\n');
     assert.throws(() => worktree.snapshot(), /허용 범위/);
     writeFileSync(join(linked, 'README.md'), 'base\n');
+    writeFileSync(join(linked, source), 'export const value = 3;\n');
     git(linked, 'add', '--', source);
     assert.throws(() => worktree.snapshot(), /허용 범위/);
   } finally {
@@ -262,6 +270,7 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   let strict = false;
   let writes = 0;
   const request = async (path, body) => {
+    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
     if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
       required_status_checks: { strict, contexts: ['review', 'verify'] } } };
     if (path.endsWith('/merge')) {

@@ -134,6 +134,7 @@ export function openReviewWorktree(workspace, baseRef) {
     throw new Error('자동 검수는 변경 사항이 없는 전용 linked worktree의 루트에서 실행하세요.');
   }
   const original = commit('HEAD');
+  let anchor = original;
   const base = git('merge-base', commit(baseRef), original).trim();
   const changed = head => new Set(splitPaths(git('diff', '--name-only', '--no-renames', '-z', base, head, '--')));
   const diff = head => git('diff', '--no-ext-diff', '--no-textconv', base, head, '--');
@@ -141,13 +142,13 @@ export function openReviewWorktree(workspace, baseRef) {
     && !isSensitive(path) && !/(?:^|\/)(?:__tests__|__mocks__)(?:\/|$)|\.(?:test|spec)\./.test(path));
   const candidate = head => ({ head, tree: git('rev-parse', `${head}^{tree}`).trim() });
   function snapshot() {
-    const modified = splitPaths(git('diff', '--name-only', '--no-renames', '-z', original, '--'));
-    if (commit('HEAD') !== original || git('diff', '--cached', '--name-only', '--')
-      || git('ls-files', '--others', '--exclude-standard', '-z') || git('diff', '--summary', original, '--')
+    const modified = splitPaths(git('diff', '--name-only', '--no-renames', '-z', anchor, '--'));
+    if (commit('HEAD') !== anchor || git('diff', '--cached', '--name-only', '--')
+      || git('ls-files', '--others', '--exclude-standard', '-z') || git('diff', '--summary', anchor, '--')
       || modified.some(path => !editable.includes(path))) {
       throw new Error('검수 중 Git 상태 또는 자동 수정 허용 범위가 변경됐습니다. 작업 내용을 확인하세요.');
     }
-    return candidate(modified.length ? git('stash', 'create').trim() : original);
+    return candidate(modified.length ? git('stash', 'create').trim() : anchor);
   }
   function assertCandidate(expected) {
     if (snapshot().tree !== expected.tree) throw new Error('검수 중 후보 내용이 변경됐습니다.');
@@ -160,7 +161,15 @@ export function openReviewWorktree(workspace, baseRef) {
       '-m', 'fix: apply verified review repair').trim();
     return candidate(head);
   }
-  return { cwd, base, materialize, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  function acceptPublished(published) {
+    assertCandidate(published);
+    if (candidate(published.head).tree !== published.tree) throw new Error('Published SHA and verified tree differ');
+    // Move only the isolated checkout HEAD/index. The verified work files are kept intact.
+    git('reset', '--mixed', published.head);
+    anchor = published.head;
+    assertCandidate(published);
+  }
+  return { cwd, base, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
