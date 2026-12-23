@@ -455,7 +455,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   evidenceMatches = true;
   latestState = 'cancelled';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   unknownFingerprint = false;
   latestState = 'failure';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
@@ -465,6 +465,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   failedSameBody = false;
   paginated = true;
   cancelledVerify = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  cancelledVerify = false;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   removeReviewDuringCI = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'review-record-required');

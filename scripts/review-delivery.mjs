@@ -235,8 +235,7 @@ async function requiredCI(request, api, pull, base, head, evidence) {
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      !(run.status === 'completed' && ['cancelled', 'skipped'].includes(run.conclusion))
-      && run.head_sha === head && run.head_branch === pull.head.ref
+      run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
@@ -255,9 +254,8 @@ async function requiredCI(request, api, pull, base, head, evidence) {
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
     if (!fingerprint) {
       if (run.status !== 'completed') return { status: 'checks-pending' };
-      // An older success cannot establish whether this newer failure used the current PR body.
-      if (run.conclusion !== 'success') return { status: 'ci-evidence-missing' };
-      continue;
+      // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
+      return { status: 'ci-evidence-missing' };
     }
     if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
     if (run.status !== 'completed') return { status: 'checks-pending' };
