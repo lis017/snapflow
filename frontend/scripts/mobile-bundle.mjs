@@ -23,6 +23,7 @@ function fixtureApi(request, response, url) {
       ? send({ email: 'mobile-fixture@example.test' }) : send({}, 401);
   }
   if (url.pathname === '/api/campaigns') return send([campaign]);
+  if (url.pathname === '/api/campaigns/page') return send({ items: [campaign], nextBefore: null });
   if (url.pathname === '/api/campaigns/schedule') return send([]);
   if (url.pathname === '/api/campaigns/email-reminders') return send({ enabled: false });
   if (url.pathname === '/api/campaigns/statistics') return send({
