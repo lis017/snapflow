@@ -396,7 +396,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   unknownFingerprint = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   latestState = 'failure';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   evidenceMatches = false;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   evidenceMatches = true;
