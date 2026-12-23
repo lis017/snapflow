@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -63,6 +64,48 @@ class SchedulerApplicationTests {
         assertEquals(baseline ? 3 : 2, auditCount);
         System.out.printf("STALE_EDIT_RESULT baseline=%s status=%d lostFields=%d auditEvents=%d%n",
                 baseline, result.getStatus(), baseline ? 2 : 0, auditCount);
+    }
+
+    @Test
+    void editTagDetectsLegacyWritesWithoutAVersionChange() throws Exception {
+        var owner = signUpAndLogin("legacy-edit-tag@example.test");
+        var input = """
+                {"name":"Original","status":"SELECTED","visitDate":"2027-03-03"}
+                """;
+        var created = json.readTree(mvc.perform(write(post("/api/campaigns"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        long id = created.path("id").asLong();
+        String originalTag = "\"" + created.path("editTag").asText() + "\"";
+        mvc.perform(get("/api/campaigns/{id}", id).session(owner))
+                .andExpect(header().string("ETag", originalTag));
+        mvc.perform(get("/api/campaigns/page").session(owner))
+                .andExpect(jsonPath("$.items[0].editTag").value(created.path("editTag").asText()));
+
+        // The legacy UPDATE assigns the editable fields and does not touch version.
+        jdbc.sql("UPDATE campaign SET name = :name WHERE id = :id")
+                .param("name", "Renamed\nby legacy").param("id", id).update();
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner).header("If-Match", originalTag)
+                .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isPreconditionFailed());
+        var readAfterRename = mvc.perform(get("/api/campaigns/{id}", id).session(owner))
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.name").value("Renamed\nby legacy"))
+                .andReturn().getResponse();
+        String renamedTag = readAfterRename.getHeader("ETag");
+        assertNotEquals(originalTag, renamedTag);
+
+        jdbc.sql("UPDATE campaign SET visit_date = NULL WHERE id = :id").param("id", id).update();
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner).header("If-Match", renamedTag)
+                .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isPreconditionFailed());
+        var latest = mvc.perform(get("/api/campaigns/{id}", id).session(owner))
+                .andExpect(jsonPath("$.version").value(0)).andExpect(jsonPath("$.visitDate").isEmpty())
+                .andReturn().getResponse();
+        assertNotEquals(renamedTag, latest.getHeader("ETag"));
+        mvc.perform(write(put("/api/campaigns/{id}", id), owner).header("If-Match", latest.getHeader("ETag"))
+                .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
     }
 
     @Test

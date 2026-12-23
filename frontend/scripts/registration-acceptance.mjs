@@ -78,8 +78,10 @@ export async function verifyRegistration(page, month, {
     })
     : null;
   const stalePage = staleContext ? await staleContext.newPage() : null;
+  let beforeEdit;
   if (stalePage) {
     await stalePage.goto(page.url());
+    beforeEdit = await (await stalePage.request.get(endpoint + '/' + replay.ids[0])).json();
     await stalePage.getByRole('button', { name: name + ' 수정', exact: true }).click();
     await stalePage.getByLabel('체험단 이름', { exact: true }).fill('다른 탭에서 수정');
   }
@@ -103,6 +105,15 @@ export async function verifyRegistration(page, month, {
       assert.equal((await response).status(), 412);
       await stalePage.getByRole('alert').filter({ hasText: '다른 화면에서 먼저 저장했습니다.' }).waitFor();
       assert.equal(await stalePage.getByLabel('체험단 이름', { exact: true }).inputValue(), '다른 탭에서 수정');
+      assert.ok(beforeEdit.editTag);
+      assert.notEqual(updated.editTag, beforeEdit.editTag);
+      // The MySQL rollout replay changes values on the old server with the version held.
+      // Give the browser the same response shape while keeping this run on one server.
+      await stalePage.route('**' + endpoint + '/' + replay.ids[0], async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), version: beforeEdit.version } });
+      });
       await stalePage.getByRole('button', { name: '최신 내용 불러오기', exact: true }).click();
       const freshDate = stalePage.getByLabel('방문일', { exact: true });
       await stalePage.waitForFunction((latestDate) =>
