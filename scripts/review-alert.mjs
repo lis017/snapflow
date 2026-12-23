@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -42,14 +43,17 @@ export function githubRequest() {
 
 export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence) {
   if (candidate !== originalHead) throw new Error('Owner alert requires the reviewed candidate on the PR');
-  const marker = `<!-- snapflow-review:${originalHead}:${finding.id}:${finding.path}:${finding.line} -->`;
   const comments = `/repos/${repo}/issues/${pr}/comments`;
   const requireCurrent = async () => {
     const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
     assertEvidence?.(pull);
     if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
+    return pull;
   };
-  await requireCurrent();
+  const reviewed = await requireCurrent();
+  const digest = createHash('sha256').update(reviewed.body ?? '').digest('hex');
+  const marker = ['<!-- snapflow-review', originalHead, reviewed.base?.sha ?? '', digest, finding.id,
+    finding.path, finding.line].join(':') + ' -->';
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
     const { data, more } = await request(`${comments}?per_page=100&page=${page}`);

@@ -80,9 +80,11 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
   }), /owner alert evidence changed/);
+  await postReviewAlert(request, spec, 'original', 'original', issue);
+  assert.equal(comments.length, 2);
   head = 'new-candidate';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue), /has moved/);
-  assert.equal(comments.length, 1);
+  assert.equal(comments.length, 2);
 });
 
 test('both bots send only blockers to repair in severity order and review the new tree', async () => {
