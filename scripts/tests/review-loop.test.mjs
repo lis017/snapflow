@@ -298,7 +298,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let reviewerId = 99;
   let remoteHead = head;
   let runBase = base;
-  let artifactMatches = false;
+  let evidenceMatches = false;
   let extraBodyRun = false;
   let latestState = 'success';
   const request = async (path, body) => {
@@ -309,8 +309,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
-    if (path.endsWith('/artifacts')) return { data: { artifacts: [{ expired: false,
-      name: 'snapflow-evidence-' + (artifactMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] } };
+    if (path.endsWith('/jobs')) return { data: { jobs: [{ name: 'review', conclusion: 'success',
+      steps: [{ conclusion: 'success',
+        name: 'Reviewed PR body ' + (evidenceMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] }] } };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other', 'pr-review'] : ['pr-review'])] : ['verify']).map(name => ({
       id: name === 'other' ? 16 : 15, path: '.github/workflows/' + (name === 'other' ? 'pr-review' : name) + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
@@ -341,7 +342,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   runBase = base;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
-  artifactMatches = true;
+  evidenceMatches = true;
   extraBodyRun = true;
   latestState = 'in_progress';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
@@ -350,9 +351,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   latestState = 'success';
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
-  artifactMatches = false;
+  evidenceMatches = false;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
-  artifactMatches = true;
+  evidenceMatches = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
   liveBody = 'edited before manual merge';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });

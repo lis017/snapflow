@@ -233,8 +233,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   let matchingEvidence = false;
   for (const run of evidenceRuns) {
     if (run.conclusion !== 'success') continue;
-    const { data: artifacts } = await request(api + '/actions/runs/' + run.id + '/artifacts');
-    if (artifacts.artifacts.some(artifact => !artifact.expired && artifact.name === 'snapflow-evidence-' + evidence)) {
+    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
+    if (jobs.jobs.some(job => job.name === 'review' && job.conclusion === 'success'
+      && job.steps?.some(step => step.name === 'Reviewed PR body ' + evidence && step.conclusion === 'success'))) {
       matchingEvidence = true;
       break;
     }
