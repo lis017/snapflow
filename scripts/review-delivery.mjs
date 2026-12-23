@@ -180,6 +180,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         commit_id: head, event: 'COMMENT', body: reviewRecord(head, base, reviewedEvidence),
       });
       if (!Number.isSafeInteger(data.id) || data.id < 1) throw new Error('GitHub did not record the two-bot review');
+      await baseCurrent();
+      const recorded = await inspect(head);
+      if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
       return { evidence: reviewedEvidence, review: data.id };
     },
   };
