@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 
@@ -12,9 +15,34 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
     || ![0, 1].includes(finding.severity) || !Number.isSafeInteger(finding.line) || finding.line < 1) {
     throw new Error('Invalid GitHub alert finding');
   }
-  await postReviewAlert(githubRequest(), { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence);
+  const request = githubRequest();
+  await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
+    originalHead, candidate, finding, assertEvidence));
 }
 
+export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow-owner-alert-lock.sqlite')) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file, { timeout: 100 });
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        break;
+      } catch (error) {
+        if (error.errcode !== 5 || attempt >= 119) throw error;
+        await wait(250);
+      }
+    }
+    // SQLite releases the write lock when this process exits, including after an interruption.
+    try {
+      return await action();
+    } finally {
+      db.exec('ROLLBACK');
+    }
+  } finally {
+    db.close();
+  }
+}
 export function githubRequest() {
   const credentials = process.env.GH_TOKEN || execFileSync('git', ['credential', 'fill'], {
     cwd: repository, encoding: 'utf8', input: 'protocol=https\nhost=github.com\n\n',

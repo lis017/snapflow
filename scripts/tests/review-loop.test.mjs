@@ -842,3 +842,28 @@ test('a posted review cannot yield a verified receipt after main advances', asyn
   await assert.rejects(flow.receipt(head), CandidateMoved);
   assert.equal(superseded, true);
 });
+
+test('overlapping Windows and direct alerts serialize their GitHub lookup and write', async t => {
+  const { withOwnerAlertLock } = await import('../review-alert.mjs');
+  const scratch = mkdtempSync(join(tmpdir(), 'review-alert-lock-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const lock = join(scratch, 'fixture.sqlite');
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'same-exception', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  const comments = [];
+  let observations = 0;
+  const request = async (path, payload) => {
+    if (path === '/user') return { data: { id: 9 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
+    if (payload) comments.push({ id: 7, user: { id: 9 }, body: payload.body });
+    else {
+      observations++;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { data: comments };
+  };
+  const notify = () => withOwnerAlertLock(() => postReviewAlert(request, spec, 'head', 'head', issue), lock);
+  await Promise.all([notify(), notify()]);
+  assert.equal(observations, 2);
+  assert.equal(comments.length, 1);
+});
