@@ -202,18 +202,30 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   }
   if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
   const { data } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head);
-  const runs = ['.github/workflows/verify.yml', '.github/workflows/pr-review.yml'].map(workflow =>
-    data.workflow_runs.find(run => run.path === workflow && run.head_sha === head
-      && run.head_branch === pull.head.ref && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
-        && item.base.sha === base && item.head?.sha === head)));
-  if (runs.some(run => run?.status === 'completed' && run.conclusion !== 'success')) return { status: pull.merged ? 'merged-unverified' : 'ci-failed' };
-  if (!runs.every(run => run?.conclusion === 'success') || (!pull.merged && pull.mergeable_state !== 'clean')) {
+  const applicable = data.workflow_runs.filter(run =>
+    run.head_sha === head && run.head_branch === pull.head.ref
+    && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
+      && item.base.sha === base && item.head?.sha === head));
+  const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
+  if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
+    return { status: pull.merged ? 'merged-unverified' : 'ci-failed' };
+  }
+  if (verifyRun?.conclusion !== 'success' || (!pull.merged && pull.mergeable_state !== 'clean')) {
     return { status: 'checks-pending' };
   }
-  const evidenceRun = runs[1];
-  const { data: artifacts } = await request(api + '/actions/runs/' + evidenceRun.id + '/artifacts');
-  if (!artifacts.artifacts.some(artifact => !artifact.expired && artifact.name === 'snapflow-evidence-' + evidence)) {
-    return { status: 'checks-pending' };
+  const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
+  let matchingEvidence = false;
+  for (const run of evidenceRuns) {
+    if (run.conclusion !== 'success') continue;
+    const { data: artifacts } = await request(api + '/actions/runs/' + run.id + '/artifacts');
+    if (artifacts.artifacts.some(artifact => !artifact.expired && artifact.name === 'snapflow-evidence-' + evidence)) {
+      matchingEvidence = true;
+      break;
+    }
+  }
+  if (!matchingEvidence) {
+    if (evidenceRuns.some(run => run.status !== 'completed')) return { status: 'checks-pending' };
+    return { status: pull.merged ? 'merged-unverified' : 'checks-pending' };
   }
   if (pull.merged) return confirmMerged(pull);
   const { data: snapshot } = await request(path);
