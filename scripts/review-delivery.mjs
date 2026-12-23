@@ -119,7 +119,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     },
     async publish(candidate, team) {
       const active = number ? await inspect(previous) : null;
-      const packet = reviewPacket({ head: candidate.head, body: active?.body ?? body }, team);
+      const reviewedBody = active ? active.body : body;
+      const packet = reviewPacket({ head: candidate.head, body: reviewedBody }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
       if (candidate.head !== previous) {
@@ -139,7 +140,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         number = data.number;
       }
       const pull = await inspect(previous);
-      if (pull.body !== (active?.body ?? body)) throw new StaleEvidence('PR evidence changed during publication');
+      if (pull.body !== reviewedBody) throw new StaleEvidence('PR evidence changed during publication');
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },

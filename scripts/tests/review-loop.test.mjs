@@ -412,6 +412,9 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   const retry = await open();
   assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   assert.equal(created, 1);
+  pull.body = null;
+  await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /PR evidence incomplete/);
+  assert.equal(created, 1);
 });
 
 test('publishing a repair saves a clean local head before an ambiguous push result', async () => {
