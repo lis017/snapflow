@@ -95,14 +95,20 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
         : await review(candidate, objection, teamResult, pull);
     record({ head: candidate.head, team, pr });
-    if (pr.humanDecision) {
-      const issue = pr.humanDecision;
+    let blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
+      ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
+      .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
+    const issue = pr.humanDecision;
+    if (issue) {
+      if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
+        || !pr.findings.some(finding => sameFinding(issue, finding))) return outcome('invalid-human-decision');
+    }
+    const otherBlockers = issue ? blockers.filter(finding => !sameFinding(issue, finding)) : [];
+    if (issue && !otherBlockers.length) {
       if (issue.id === 'sensitive-change') {
         if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
         if (!candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
       }
-      if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
-        || !pr.findings.some(finding => sameFinding(issue, finding))) return outcome('invalid-human-decision');
       const confirmation = confirmHuman?.(candidate, issue, pr.findings);
       if (sameFinding(issue, confirmation?.humanDecision) && issue.id === confirmation.humanDecision.id) {
         return { ...outcome('needs-human'), issue };
@@ -111,9 +117,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       objection = confirmation?.reason || 'The second bot did not confirm the same issue needs an owner decision.';
       continue;
     }
-    const blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
-      ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
-      .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
+    if (otherBlockers.length) blockers = otherBlockers;
     if (!blockers.length) {
       if (failedCheck) return outcome('verification-failed');
       if (candidate.sensitive?.length) return outcome('needs-agreement');

@@ -599,3 +599,30 @@ test('delivery distinguishes a base move during local verification from a transp
   currentBase = 'c'.repeat(40);
   await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
+
+test('a routine protected approval waits until separate confirmed defects are repaired', async () => {
+  const issue = { id: 'sensitive-change', severity: 1, path: '.github/workflows/pr-review.yml', line: 1 };
+  const bug = { severity: 1, path: 'frontend/src/page.ts', line: 3 };
+  const initial = { head: 'first', tree: 'first', sensitive: [issue.path] };
+  const fixed = { ...initial, head: 'fixed', tree: 'fixed' };
+  const calls = [];
+  const outcome = await runReviewLoop({
+    initial, verify: () => true,
+    review: candidate => ({
+      team: { findings: [] },
+      pr: { findings: candidate === initial ? [issue, bug] : [issue], humanDecision: issue },
+    }),
+    confirmHuman: candidate => {
+      assert.equal(candidate, fixed);
+      calls.push('confirm');
+      return { humanDecision: issue };
+    },
+    repair: (_, blockers) => {
+      assert.deepEqual(blockers, [{ ...bug, bot: 'pr' }]);
+      calls.push('repair');
+      return fixed;
+    },
+  });
+  assert.equal(outcome.status, 'needs-human');
+  assert.deepEqual(calls, ['repair', 'confirm']);
+});
