@@ -388,3 +388,34 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
     { request, push: () => assert.fail('The repair is already published') });
   assert.equal((await retry.publish(repair, team)).candidate.head, next);
 });
+
+test('a new PR retry fast-forwards an ancestor branch even when its tree already matches', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const previous = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo', branch = 'feat/same-tree';
+  const initial = { head, tree: 'same-tree' };
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 실제 커밋 SHA를 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = previous;
+  let pushes = 0;
+  const request = async (path, input) => {
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
+    if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] };
+    if (path.includes('/pulls?')) return { data: [] };
+    if (input) return { data: { number: 24 } };
+    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
+  };
+  const flow = await openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
+    { initial, base, contains: (ancestor, descendant) => ancestor === previous && descendant === head,
+      acceptPublished: candidate => assert.equal(candidate.head, head) },
+    base, { request, push(_, __, ___, published, expected) {
+      assert.equal(expected, previous);
+      remote = published;
+      pushes++;
+    } });
+  assert.equal((await flow.publish(initial, { head, findings: [], blocked: false })).candidate.head, head);
+  assert.equal(pushes, 1);
+});

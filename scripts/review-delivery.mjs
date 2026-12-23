@@ -32,7 +32,6 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
   let branch = spec.branch;
   let previous;
-  let priorTree;
   let reviewedEvidence;
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
@@ -56,9 +55,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
       const remote = refs.find(entry => entry.ref === 'refs/heads/' + branch);
       if (remote) {
-        if (remote.object.sha !== worktree.initial.head) throw new Error('Existing branch SHA differs from the candidate');
+        if (remote.object.sha !== worktree.initial.head && !worktree.contains(remote.object.sha, worktree.initial.head)) {
+          throw new Error('Existing delivery branch is outside the reviewed candidate history');
+        }
         previous = remote.object.sha;
-        priorTree = worktree.initial.tree;
       }
     }
   }
@@ -69,7 +69,6 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     }
     branch = pull.head.ref;
     previous = pull.head.sha;
-    priorTree = previous === worktree.initial.head ? worktree.initial.tree : worktree.candidate(previous).tree;
   }
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
@@ -79,7 +78,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const packet = reviewPacket({ head: candidate.head, body: active?.body ?? body }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
-      if (candidate.tree !== priorTree) {
+      if (candidate.head !== previous) {
         const parent = previous ?? worktree.initial.head;
         const published = candidate.head === worktree.initial.head
           && (parent === candidate.head || worktree.contains(parent, candidate.head))
@@ -88,7 +87,6 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         worktree.acceptPublished(published);
         push(worktree.cwd, repo, branch, published.head, previous);
         previous = published.head;
-        priorTree = published.tree;
       }
       if (!number) {
         const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });

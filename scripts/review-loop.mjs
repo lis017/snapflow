@@ -170,7 +170,7 @@ export function openReviewWorktree(workspace, baseRef) {
     assertCandidate(published);
   }
   const contains = (ancestor, head) => git('merge-base', ancestor, head).trim() === ancestor;
-  return { cwd, base, candidate, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  return { cwd, base, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
