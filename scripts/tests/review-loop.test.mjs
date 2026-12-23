@@ -390,6 +390,11 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     { base, initial }, base, { request, push: () => assert.fail('The exact candidate branch is already published') });
   const first = await open();
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
+  const alert = await first.alertHead(head);
+  assert.equal(alert.head, head);
+  assert.doesNotThrow(() => alert.assertEvidence(pull));
+  assert.throws(() => alert.assertEvidence({ ...pull, base: { ...pull.base, sha: 'c'.repeat(40) } }),
+    /target SHA changed/);
   const retry = await open();
   assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   assert.equal(created, 1);
