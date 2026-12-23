@@ -20,3 +20,11 @@ node scripts/benchmarks/otel-retention/compare.mjs tail
 ```
 
 공개 기준선 `51182f7`. [실측 로그](evidence/otel-retention.jsonl) · [확률 샘플링 프로세서](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/probabilisticsamplerprocessor) · [Tail 샘플링 프로세서](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor)
+
+## 검증 출력의 로그 샘플링 분리
+
+개발 환경·S. 2026-12-23 12:23 KST, 기준 커밋 `a838c07`. 원격 CI의 tail 검증에서 유지 대상 지연 트레이스 한 건을 로그로 확인하지 못했다. 같은 로컬 Collector에서 기존 tail 검증을 세 번 반복했을 때 각 회차는 통과했다. 원격 누락의 직접 원인은 확인되지 않았다.
+
+별도 확인에서는 샘플러를 거치지 않은 같은 합성 span을 24회 보내 두 debug exporter에 전달했다. 내부 로거 경유 출력에는 10회, 직접 표준 출력에는 24회가 관찰됐다. 두 정책의 테스트 exporter를 직접 표준 출력으로 변경해 샘플링 정책의 결과를 Collector 내부 로그 샘플링과 분리했다. 이 변경은 두 시험 모드의 정책과 수용 조건을 그대로 사용한다. [Collector 0.136.0 debug exporter](https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector/v0.136.0/exporter/debugexporter/README.md)
+
+변경 후 위 두 명령을 재실행했다. 확률 정책은 같은 ID로 61개, tail 정책은 오류 36개·지연 36개를 보존했고 각 결과에서 두 span이 모두 확인됐다. 결정 시한 뒤의 오류 span은 기존과 같이 0/2였다. 로깅 비교를 재현하려면 프로세서가 없는 OTLP HTTP 파이프라인을 만들고 두 `debug` exporter를 연결한다. 두 exporter의 `verbosity`는 `detailed`, 한 쪽의 `use_internal_logger`는 `false`로 지정한다. 같은 본문으로 24회 요청을 보내고 `docker logs`의 표준 오류와 표준 출력에서 해당 trace ID를 센다.
