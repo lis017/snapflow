@@ -33,6 +33,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ExtractionContractTests {
@@ -63,6 +64,31 @@ class ExtractionContractTests {
     void verifyProviderCalls() {
         SecurityContextHolder.clearContext();
         provider.verify();
+    }
+
+    @Test
+    void availabilityReadsAccountCapacityWithoutReservingOrCallingTheProvider() throws Exception {
+        when(quota.hasCapacity(41L)).thenReturn(true, false);
+        mvc.perform(get(ROUTE + "/availability"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("ready"));
+        mvc.perform(get(ROUTE + "/availability"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("quota_exhausted"));
+        verify(quota, times(2)).hasCapacity(41L);
+        verifyNoMoreInteractions(quota);
+    }
+
+    @Test
+    void disabledAvailabilityDoesNotReadTheQuota() throws Exception {
+        var disabled = MockMvcBuilders.standaloneSetup(new ExtractionController(
+                new OpenAiExtraction(RestClient.builder(), new ObjectMapper(), "", "fixture-model"), quota))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        disabled.perform(get(ROUTE + "/availability"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("disabled"));
+        verifyNoInteractions(quota);
     }
 
     @Test

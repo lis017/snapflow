@@ -26,9 +26,19 @@ class ExtractionCallQuota {
         this.dailyLimit = dailyLimit;
     }
 
+    boolean hasCapacity(long accountId) {
+        return jdbc.sql("""
+                SELECT 1 FROM extraction_call_quota
+                WHERE account_id = :accountId
+                  AND (usage_day > :day OR (usage_day = :day AND calls >= :dailyLimit))
+                """)
+                .param("accountId", accountId).param("day", utcDay()).param("dailyLimit", dailyLimit)
+                .query(Integer.class).optional().isEmpty();
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reserve(long accountId) {
-        LocalDate day = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
+        LocalDate day = utcDay();
         jdbc.sql("""
                 INSERT INTO extraction_call_quota (account_id, usage_day, calls)
                 VALUES (:accountId, :day, 0)
@@ -44,5 +54,9 @@ class ExtractionCallQuota {
                 """)
                 .param("accountId", accountId).param("day", day).param("dailyLimit", dailyLimit).update();
         if (admitted == 0) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    private LocalDate utcDay() {
+        return LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
     }
 }
