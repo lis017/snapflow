@@ -730,3 +730,35 @@ test('multiple protected defects do not suppress independent confirmation of a g
   assert.equal(result.status, 'needs-human');
   assert.equal(result.issue, issue);
 });
+
+test('a base move during a PR-branch push retains the candidate without approving it', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const oldHead = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo';
+  const initial = { head, tree: 'verified-tree' };
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 새 기준에서 다시 검수하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = oldHead;
+  let remoteBase = base;
+  let writes = 0;
+  const request = async (path, input) => {
+    assert.equal(input, undefined, 'A moved base cannot receive a review or approval');
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: remoteBase, repo: { full_name: repo } },
+      head: { ref: 'feat/demo', sha: remote, repo: { full_name: repo } } } };
+  };
+  const delivery = await openDelivery({ repo, recipient: 'owner', pr: 24 },
+    { base, initial, contains: (ancestor, descendant) => ancestor === oldHead && descendant === head,
+      acceptPublished: () => {} },
+    base, { request, push(_, __, ___, candidate) {
+      writes++;
+      remote = candidate;
+      remoteBase = 'd'.repeat(40);
+    } });
+  await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+  assert.equal(remote, head);
+  assert.equal(writes, 1);
+  await assert.rejects(delivery.receipt(head), CandidateMoved);
+});
