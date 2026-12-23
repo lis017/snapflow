@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
-import { notifyReviewAlert } from './review-alert.mjs';
+import { githubRequest, notifyReviewAlert } from './review-alert.mjs';
 import { isSensitive, openDelivery, resumeMerge } from './review-delivery.mjs';
 
 const maxRepairs = 2;
@@ -201,7 +201,7 @@ function runCodex({ cwd, scratch, name, prompt, schema }) {
   return JSON.parse(readFileSync(output, 'utf8'));
 }
 
-async function run(baseRef, workspace, alertSpec) {
+async function run(baseRef, workspace, alertSpec, refreshBody = true) {
   const worktree = openReviewWorktree(workspace, baseRef);
   const { cwd, base, editable } = worktree;
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
@@ -289,7 +289,20 @@ async function run(baseRef, workspace, alertSpec) {
       const output = worktree.receiptPath(delivery.number);
       writeFileSync(output, JSON.stringify(receipt), { mode: 0o600 });
       if (alertSpec.deferMerge === true) return receipt;
-      return { ...receipt, ...await resumeMerge(receipt), receipt: output };
+      let settlement;
+      try {
+        settlement = await resumeMerge(receipt);
+      } catch (error) {
+        return { ...receipt, status: 'merge-pending', reason: error.message.split('\n')[0], receipt: output };
+      }
+      if (settlement.status === 'stale-review' && refreshBody) {
+        const request = githubRequest();
+        const { data: current } = await request('/repos/' + receipt.repo + '/pulls/' + receipt.pr);
+        if (current.state === 'open' && current.head.sha === receipt.head && current.base.sha === receipt.base) {
+          return await run(baseRef, workspace, { ...alertSpec, pr: receipt.pr }, false);
+        }
+      }
+      return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
     if (!alertSpec) return { ...result, status: 'alert-unconfigured' };

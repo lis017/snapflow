@@ -301,6 +301,9 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   const receipt = { repo, pr: 8, base, head, evidence: createHash('sha256').update(liveBody).digest('hex') };
   assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
   protectedFile = false;
+  liveBody = 'changed after receipt';
+  assert.equal((await mergeReviewed(receipt, request)).status, 'stale-review');
+  liveBody = 'reviewed acceptance';
   assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
   assert.equal(writes, 0);
   ready = true;

@@ -134,18 +134,14 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
     if (!landed.data.message.split('\n').includes(marker)) throw new Error('Merged commit lacks the reviewed PR evidence');
     return { status: 'merged', sha: pull.merge_commit_sha };
   };
-  const assertOpen = data => {
-    assertIdentity(data);
-    if (data.state !== 'open' || data.draft || data.base.sha !== base || evidenceHash(data) !== evidence) {
-      throw new Error('Review receipt is stale');
-    }
-    return data;
-  };
-  const current = async () => assertOpen((await request(path)).data);
+  const matches = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
+    && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
+    && data.head.repo?.full_name === repo && evidenceHash(data) === evidence;
   const { data: initial } = await request(path);
   if (initial.merged) return confirmMerged(initial);
   if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
-  const pull = assertOpen(initial);
+  if (!matches(initial)) return { status: 'stale-review' };
+  const pull = initial;
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
@@ -161,7 +157,7 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
     data.workflow_runs.find(run => run.path === workflow && run.head_sha === head
       && run.head_branch === pull.head.ref && run.pull_requests?.some(item => item.number === pr)));
   if (runs.some(run => run?.status === 'completed' && run.conclusion !== 'success')) return { status: 'ci-failed' };
-  if (!runs.every(run => run?.conclusion === 'success') || (await current()).mergeable_state !== 'clean') {
+  if (!runs.every(run => run?.conclusion === 'success') || pull.mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
   // Strict protection makes GitHub reject any current base outside the reviewed head's history.
@@ -173,7 +169,9 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
     || !['review', 'verify'].every(name => checks.contexts?.includes(name))) {
     return { status: 'strict-protection-required' };
   }
-  const snapshot = await current();
+  const { data: snapshot } = await request(path);
+  if (!matches(snapshot)) return { status: 'stale-review' };
+  if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub can still accept a concurrent PR description edit. The squash commit carries the reviewed snapshot.
   const { data: merge } = await request(path + '/merge', {
     sha: head, merge_method: 'squash', commit_title: snapshot.title,
