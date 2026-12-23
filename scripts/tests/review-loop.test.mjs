@@ -442,7 +442,7 @@ test('build and dependency metadata require owner approval', async () => {
   const { isSensitive } = await import('../review-delivery.mjs');
   for (const path of ['build.gradle', 'backend/build.gradle.kts', 'settings.gradle.kts',
     'gradle/libs.versions.toml', 'backend/gradle/wrapper/gradle-wrapper.properties',
-    'backend/.mvn/wrapper/maven-wrapper.properties', 'gradlew', 'gradlew.bat', 'backend/mvnw.cmd', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'backend/pom.xml']) {
+    'backend/.mvn/wrapper/maven-wrapper.properties', 'gradlew', 'gradlew.bat', 'backend/mvnw.cmd', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'frontend/npm-shrinkwrap.json', 'pnpm-workspace.yaml', 'backend/pom.xml']) {
     assert.equal(isSensitive(path), true, path);
   }
   assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
