@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { applyEdits, openReviewWorktree, readFindings, runReviewLoop } from '../review-loop.mjs';
 import { reviewDecision } from '../review-severity.mjs';
+import { postReviewAlert } from '../review-alert.mjs';
 import { reviewPacket } from '../team-review.mjs';
 
 test('four levels use the most urgent finding, with advice and pass both non-blocking', () => {
@@ -17,6 +18,64 @@ test('four levels use the most urgent finding, with advice and pass both non-blo
   const head = 'a'.repeat(40);
   assert.equal(reviewPacket({ head }, { head, blocked: true, severity: 0 }).severity, 0);
   assert.equal(reviewPacket({ head }, { head, blocked: false }).severity, 1);
+});
+
+test('the same evidenced issue must be endorsed by both bots for a person to be alerted', () => {
+  const initial = { head: 'current', tree: 'tree' };
+  const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
+  const repair = () => assert.fail('A pending owner decision must not be fixed by guessing');
+  const verify = () => assert.fail('A pending owner decision cannot pass');
+  const review = (_, objection) => {
+    if (objection) assert.equal(objection, 'Different requirement conflict');
+    return { team: { findings: [] }, pr: { findings: [issue], humanDecision: issue } };
+  };
+  assert.deepEqual(runReviewLoop({ initial, review, repair, verify, confirmHuman: (candidate, proposal) => {
+    assert.deepEqual(candidate, initial);
+    return { humanDecision: proposal };
+  } }), { status: 'needs-human', head: 'current', repairs: 0, issue });
+  let replies = 0;
+  const disagree = runReviewLoop({ initial, review, repair, verify, confirmHuman: () => {
+    replies++;
+    return { humanDecision: { ...issue, id: 'another-conflict' }, reason: 'Different requirement conflict' };
+  } });
+  assert.equal(disagree.status, 'needs-agreement');
+  assert.equal(replies, 2);
+  assert.equal(runReviewLoop({ initial, repair, verify, review: () => ({
+    team: { findings: [] }, pr: { findings: [], humanDecision: issue },
+  }) }).status, 'invalid-human-decision');
+});
+
+test('the second bot can rebut an escalation and the first can withdraw it without notifying anyone', () => {
+  const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
+  const result = runReviewLoop({
+    initial: { head: 'candidate', tree: 'tree' },
+    review: (_, objection) => ({ team: { findings: [] }, pr: objection === 'source confirms a single contract'
+      ? { findings: [] } : { findings: [issue], humanDecision: issue } }),
+    confirmHuman: () => ({ humanDecision: null, reason: 'source confirms a single contract' }),
+    verify: () => true,
+    repair: () => assert.fail('No source edit is needed'),
+  });
+  assert.equal(result.status, 'verified');
+});
+
+test('the GitHub alert posts once and skips a stale candidate', async () => {
+  const spec = { repo: 'owner/repo', pr: 21, recipient: 'maintainer' };
+  const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
+  const comments = [];
+  let head = 'original';
+  const request = async (path, body) => {
+    if (path === '/user') return { data: { id: 11 } };
+    if (path === '/repos/owner/repo/pulls/21') return { data: { state: 'open', head: { sha: head } } };
+    if (body) comments.push({ user: { id: 11 }, body: body.body });
+    return { data: comments };
+  };
+  await postReviewAlert(request, spec, 'original', 'original', issue);
+  await postReviewAlert(request, spec, 'original', 'repair-1', issue);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /@maintainer.*P1/);
+  head = 'new-candidate';
+  await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue), /has moved/);
+  assert.equal(comments.length, 1);
 });
 
 test('both bots send only blockers to repair in severity order and review the new tree', () => {
