@@ -916,3 +916,28 @@ test('a transient read failure after notification does not retract an owner requ
   await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue), /503/);
   assert.equal(posted, true);
 });
+
+test('a matching prior owner record is rechecked before returning from deduplication', async () => {
+  const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
+  const issue = { id: 'decide', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
+  const comments = [];
+  let evidence = 'reviewed';
+  let changeDuringLookup = false;
+  const request = async (path, input) => {
+    if (path === '/user') return { data: { id: 1 } };
+    if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: evidence } };
+    if (input) {
+      const comment = { id: 2, user: { id: 1 }, body: input.body };
+      comments.push(comment);
+      return { data: comment };
+    }
+    if (changeDuringLookup) evidence = 'new';
+    return { data: comments };
+  };
+  await postReviewAlert(request, spec, 'head', 'head', issue);
+  changeDuringLookup = true;
+  await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue, pull => {
+    if (pull.body !== 'reviewed') throw new Error('candidate evidence changed');
+  }), /candidate evidence changed/);
+  assert.equal(comments.length, 1);
+});

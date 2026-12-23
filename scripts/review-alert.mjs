@@ -109,8 +109,8 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     const { data, more } = await request(comments + '?per_page=100&page=' + page);
     const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
     if (previous) {
-      if (previous.body.includes(evidence)) return;
       await requireCurrent();
+      if (previous.body.includes(evidence)) return;
       const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
         body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence + assurance,
       }, 'PATCH');
