@@ -70,8 +70,12 @@ class OpenAiExtraction {
         this(builder, json, apiKey, model, "", new SimpleMeterRegistry());
     }
 
+    boolean isConfigured() {
+        return !apiKey.isBlank();
+    }
+
     Draft extract(String text, MultipartFile image, LocalDate reference, Runnable reserveCall) {
-        if (apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        if (!isConfigured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
         content.add(Map.of("type", "input_text", "text", referenceLine));
