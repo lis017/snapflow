@@ -198,6 +198,7 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     const published = worktree.materialize(fixed);
     worktree.acceptPublished(published);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), published.head);
+    assert.equal(worktree.current(), published.head);
     assert.equal(git(linked, 'status', '--porcelain'), '');
     const restarted = openReviewWorktree(linked, 'main');
     assert.equal(restarted.initial.head, published.head);

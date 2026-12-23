@@ -111,7 +111,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       await baseCurrent();
       if (candidate.head !== previous) {
-        const published = candidate.head === worktree.initial.head ? candidate : worktree.materialize(candidate);
+        const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
+        const published = locallyCommitted ? candidate : worktree.materialize(candidate);
         if (previous && previous !== published.head && !worktree.contains(previous, published.head)) {
           throw new Error('Repair does not preserve the remote PR head');
         }

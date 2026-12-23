@@ -182,7 +182,8 @@ export function openReviewWorktree(workspace, baseRef) {
   }
   const contains = (ancestor, head) => git('merge-base', ancestor, head).trim() === ancestor;
   const receiptPath = pr => git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-verified-pr-' + pr + '.json').trim();
-  return { cwd, base, receiptPath, contains, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  const current = () => anchor;
+  return { cwd, base, receiptPath, contains, current, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
@@ -291,7 +292,12 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           const eol = originals.get(path).includes('\r\n') ? '\r\n' : '\n';
           writeFileSync(join(cwd, path), updated.replaceAll('\r\n', '\n').replaceAll('\n', eol));
         }
-        return { ...worktree.snapshot(), sensitive: protectedFiles };
+        const snapshot = worktree.snapshot();
+        if (snapshot.tree === candidate.tree) return { ...snapshot, sensitive: protectedFiles };
+        // Save the edit only in the isolated checkout. Publication still requires a fresh preflight.
+        const checkpoint = worktree.materialize(snapshot);
+        worktree.acceptPublished(checkpoint);
+        return { ...checkpoint, sensitive: protectedFiles };
       },
       verify(candidate) {
         worktree.assertCandidate(candidate);
