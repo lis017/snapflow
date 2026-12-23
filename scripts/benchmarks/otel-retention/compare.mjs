@@ -14,7 +14,7 @@ const hex = (value,len) => createHash('sha256').update(value).digest('hex').slic
 function docker(...args) {
   const r = spawnSync('docker',args,{encoding:'utf8',timeout:30000});
   if (r.status !== 0) throw new Error(String(r.stderr || r.error || r.status));
-  return { out:r.stdout.trim(), log:r.stdout+'\n'+r.stderr };
+  return r.stdout.trim();
 }
 function fixture(round) {
   return Array.from({length:roundSize},(_,index)=>({
@@ -43,7 +43,7 @@ async function send(base,payload) {
 }
 function exported() {
   const found=new Map();
-  const log=docker('logs',name).log;
+  const log=docker('logs',name);
   for(const match of log.matchAll(/Trace ID\s*:\s*([0-9a-f]{32})/gi)){
     const id=match[1].toLowerCase();
     found.set(id,(found.get(id)??0)+1);
@@ -57,7 +57,7 @@ try {
   docker('run','--rm','-d','--name',name,'--cpus','1','--memory','512m','--publish','127.0.0.1::4318',
     '--mount','type=bind,source='+config+',target=/lab.yaml,readonly',image,'--config=/lab.yaml');
   started=true;
-  const base='http://127.0.0.1:'+docker('port',name,'4318/tcp').out.split(':').at(-1);
+  const base='http://127.0.0.1:'+docker('port',name,'4318/tcp').split(':').at(-1);
   for(let attempts=0;;attempts++){
     try { await send(base,{});break; }
     catch(error){if(attempts>=40)throw error; await delay(150);}
