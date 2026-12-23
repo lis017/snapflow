@@ -91,7 +91,10 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     if (publish && !teamResult?.blocked) {
       failedCheck = !verify(candidate);
       if (!failedCheck) {
-        policy = await policyReview?.(candidate, objection, teamResult);
+        if (policyReview) {
+          pull = await readPublished?.(candidate.head);
+          policy = await policyReview(candidate, objection, teamResult, pull);
+        }
         if (!policy?.findings.some(row => row.severity <= 1)) {
           ({ candidate, pull } = await publish(candidate, teamResult));
           policy = undefined;
@@ -317,7 +320,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       readPublished: head => delivery.readPublished(head),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
         modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
-      policyReview: (candidate, objection, team) => modelReview(candidate, objection, team, undefined, undefined, 'policy').pr,
+      policyReview: (candidate, objection, team, pull) => modelReview(candidate, objection, team, pull, undefined, 'policy').pr,
       review: modelReview,
       confirmHuman(candidate, issue, findings, pull) {
         worktree.assertCandidate(candidate);
@@ -407,7 +410,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
-      { ...result.issue, ...result.description }, alert.assertEvidence, candidateDefinesCI);
+      result.issue, alert.assertEvidence, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);

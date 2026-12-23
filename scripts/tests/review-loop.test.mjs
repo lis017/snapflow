@@ -71,7 +71,7 @@ test('the second bot can rebut an escalation and the first can withdraw it witho
 test('the GitHub alert posts once and skips a stale candidate', async () => {
   const spec = { repo: 'owner/repo', pr: 21, recipient: 'maintainer' };
   const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12,
-    message: 'Choose the date rule', impact: 'Date moves by one day', reproduction: 'Open at midnight @test' };
+    message: 'DB_PASSWORD=example-secret-value', impact: 'Date moves by one day', reproduction: 'Open at midnight @test' };
   const comments = [];
   let head = 'original';
   let body = 'reviewed requirements';
@@ -86,9 +86,9 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
   await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
   assert.match(comments[0].body, /후보의 자체 실행 결과/);
-  assert.match(comments[0].body, /Choose the date rule/);
-  assert.match(comments[0].body, /Date moves by one day/);
-  assert.match(comments[0].body, /Open at midnight ＠test/);
+  assert.doesNotMatch(comments[0].body, /example-secret-value|DB_PASSWORD/);
+  assert.doesNotMatch(comments[0].body, /Date moves by one day/);
+  assert.doesNotMatch(comments[0].body, /Open at midnight|@test/);
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /담당자 maintainer.*P1/);
   assert.match(comments[0].body, /original/);
@@ -137,6 +137,27 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
   });
   assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
   assert.equal(result.status, 'verified');
+});
+test('both owner-decision reviewers receive the body for an already-published policy blocker', async () => {
+  const issue = { id: 'requirement-change', severity: 1, path: 'frontend/src/confirm.ts', line: 5 };
+  const initial = { head: 'published', tree: 'tree' };
+  const currentPR = { number: 20, body: 'Acceptance criteria' };
+  const result = await runReviewLoop({
+    initial,
+    teamCheck: () => ({ findings: [], blocked: false }),
+    verify: () => true,
+    readPublished(head) { assert.equal(head, initial.head); return currentPR; },
+    policyReview(_, __, ___, pull) {
+      assert.equal(pull, currentPR);
+      return { findings: [issue], humanDecision: issue };
+    },
+    publish: () => assert.fail('A policy blocker cannot publish'),
+    confirmHuman(_, __, ___, pull) {
+      assert.equal(pull, currentPR);
+      return { humanDecision: issue };
+    },
+  });
+  assert.equal(result.status, 'needs-human');
 });
 test('both bots send only blockers to repair in severity order and review the new tree', async () => {
   const original = { head: 'before', tree: '1' };

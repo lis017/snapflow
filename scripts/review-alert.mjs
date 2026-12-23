@@ -85,18 +85,11 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const requireCurrent = async () => assertCurrent(await readPull());
   const reviewed = await requireCurrent();
   const digest = createHash('sha256').update(reviewed.body ?? '').digest('hex');
-  const marker = ['<!-- snapflow-review', originalHead, finding.id, finding.path, finding.line].join(':') + ' -->';
+  // The public PR gets the verified location and policy status, with review prose kept local.
+  const findingKey = createHash('sha256').update(finding.id).digest('hex');
+  const marker = ['<!-- snapflow-review', originalHead, findingKey, finding.path, finding.line].join(':') + ' -->';
   const evidence = '기준 ' + (reviewed.base?.sha ?? '') + ' · PR 본문 지문 ' + digest;
-  const clean = value => value.slice(0, 400).replace(/[\r\n]+/g, ' ').replaceAll('@', '＠')
-    .replace(/https?:\/\/\S+/gi, '[링크]')
-    .replace(/(?:gh[pousr]_|sk-)[A-Za-z0-9_-]{16,}/g, '[비공개 값]')
-    .replace(/[<>&`\[\]]/g, '');
-  const details = [
-    '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line,
-    ...[['판단', finding.message], ['영향', finding.impact], ['재현', finding.reproduction]]
-      .filter(([, value]) => typeof value === 'string')
-      .map(([label, value]) => label + ' · ' + clean(value)),
-  ].join('\n');
+  const details = '후보 ' + candidate + ' · ' + finding.path + ':' + finding.line;
   const assurance = candidateDefinesCI
     ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
     : '';
