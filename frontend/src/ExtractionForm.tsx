@@ -3,6 +3,21 @@ import { ApiError, api, errorMessage, type Draft } from './api';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+function drawScreenshot(canvas: HTMLCanvasElement, image: ImageBitmap) {
+  const scale = Math.min(1, 3400 / Math.max(image.width, image.height));
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('No canvas context');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+}
+
+function validImage(file: File) {
+  return ['image/png', 'image/jpeg'].includes(file.type) && file.size <= MAX_FILE_BYTES;
+}
+
 function ScreenshotEditor({ canvasRef, ready, onReady, busy }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   ready: boolean;
@@ -20,23 +35,16 @@ function ScreenshotEditor({ canvasRef, ready, onReady, busy }: {
     setError('');
     onReady(false);
     if (!next) return;
-    if (!['image/png', 'image/jpeg'].includes(next.type) || next.size > MAX_FILE_BYTES) {
+    if (!validImage(next)) {
       setError('5MB 이하의 PNG 또는 JPEG를 선택해 주세요.');
       return;
     }
+    const canvas = canvasRef.current;
     try {
       const image = await createImageBitmap(next);
       try {
-        const canvas = canvasRef.current;
-        if (!canvas || selection !== selected.current) return;
-        const scale = Math.min(1, 3400 / Math.max(image.width, image.height));
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('No canvas context');
-        context.fillStyle = '#fff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        if (!canvas || canvas !== canvasRef.current || selection !== selected.current) return;
+        drawScreenshot(canvas, image);
         onReady(true);
       } finally {
         image.close();
@@ -104,11 +112,12 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
-  const [mode, setMode] = useState<'text' | 'image'>('text');
+  const [mode, setMode] = useState<'photo' | 'text' | 'image'>('photo');
   const [imageReady, setImageReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
+
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => () => pending.current?.abort(), []);
@@ -118,23 +127,35 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     action();
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function extract(data: FormData, photo?: File | HTMLCanvasElement) {
     if (pending.current) return;
-    const data = new FormData(event.currentTarget);
-    if (mode === 'text' && !String(data.get('text') ?? '').trim()) {
-      setError('분석할 문자를 입력해 주세요.');
-      return;
-    }
     const request = new AbortController();
     pending.current = request;
     setBusy(true);
     setError('');
     try {
-      if (mode === 'image') {
-        if (!imageReady || !canvas.current) return;
-        let blob = await encodeImage(canvas.current, 'image/png');
-        if (blob.size > MAX_FILE_BYTES) blob = await encodeImage(canvas.current, 'image/jpeg');
+      if (photo) {
+        let image: HTMLCanvasElement;
+        if (photo instanceof File) {
+          const bitmap = await createImageBitmap(photo).catch(() => null);
+          if (!bitmap) {
+            if (!request.signal.aborted) setError('이미지를 열 수 없습니다.');
+            return;
+          }
+          try {
+            if (request.signal.aborted) return;
+            image = document.createElement('canvas');
+            drawScreenshot(image, bitmap);
+          } finally {
+            bitmap.close();
+          }
+        } else {
+          image = photo;
+        }
+        let blob = await encodeImage(image, 'image/png');
+        if (request.signal.aborted) return;
+        if (blob.size > MAX_FILE_BYTES) blob = await encodeImage(image, 'image/jpeg');
+        if (request.signal.aborted) return;
         if (blob.size > MAX_FILE_BYTES) {
           setError('전송할 이미지가 너무 큽니다. 필요한 영역만 잘라 다시 선택해 주세요.');
           return;
@@ -154,36 +175,69 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     }
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (mode === 'text') {
+      if (!String(data.get('text') ?? '').trim()) {
+        setError('분석할 문자를 입력해 주세요.');
+        return;
+      }
+      void extract(data);
+    } else if (mode === 'image' && imageReady && canvas.current) {
+      void extract(data, canvas.current);
+    }
+  }
+
+  function selectMode(next: typeof mode) {
+    if (mode === next) return;
+    setImageReady(false);
+    setMode(next);
+    setError('');
+  }
+
   return (
     <section className="panel" aria-labelledby="extraction-title">
       <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
       <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
-        <button type="button" aria-pressed={mode === 'text'} disabled={busy} onClick={() => {
-          setMode('text');
-          setError('');
-        }}>텍스트</button>
-        <button type="button" aria-pressed={mode === 'image'} disabled={busy} onClick={() => {
-          if (mode === 'text') setImageReady(false);
-          setMode('image');
-          setError('');
-        }}>스크린샷</button>
+        <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
+          onClick={() => selectMode('photo')}>사진</button>
+        <button type="button" aria-pressed={mode === 'image'} disabled={busy}
+          onClick={() => selectMode('image')}>사진 가리기</button>
+        <button type="button" aria-pressed={mode === 'text'} disabled={busy}
+          onClick={() => selectMode('text')}>텍스트</button>
       </div>
       <form onSubmit={submit}>
         <div className="extraction-fields">
-          {mode === 'text' ? <label>문자 내용
+          {mode === 'photo' ? <>
+            <p id="photo-send-note" className="muted">선택한 사진은 바로 OpenAI로 전송됩니다. 개인정보를 가리려면 ‘사진 가리기’를 선택하세요.</p>
+            <label>사진 선택하고 분석
+              <input type="file" accept="image/png,image/jpeg" disabled={busy} aria-describedby="photo-send-note"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (!file) return;
+                  if (validImage(file)) void extract(new FormData(), file);
+                  else setError('5MB 이하의 PNG 또는 JPEG를 선택해 주세요.');
+                }} />
+            </label>
+            {busy && <p role="status">사진 분석 중…</p>}
+          </> : mode === 'text' ? <label>문자 내용
             <textarea name="text" rows={5} maxLength={6000} required readOnly={busy}
               placeholder="체험단 안내를 붙여넣고 개인정보를 지워 주세요." />
           </label> : <ScreenshotEditor canvasRef={canvas} ready={imageReady} onReady={setImageReady} busy={busy} />}
-          <label>메시지 작성일 (선택)
-            <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
-          </label>
-          <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+          {mode !== 'photo' && <>
+            <label>메시지 작성일 (선택)
+              <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
+            </label>
+            <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+          </>}
           {error && <p role="alert" className="error">{error}</p>}
         </div>
         <div className="actions">
-          <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
+          {mode !== 'photo' && <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
             {busy ? '분석 중…' : '분석하고 검토하기'}
-          </button>
+          </button>}
           <button type="button" onClick={() => leave(onManual)}>직접 등록</button>
           <button type="button" onClick={() => leave(onCancel)}>취소</button>
         </div>
