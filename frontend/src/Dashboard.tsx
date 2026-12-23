@@ -52,7 +52,9 @@ function draftReview(draft: Draft, payload: CampaignInput) {
     if (suggested === null) return 'F';
     return confirmed === null ? 'R' : 'C';
   };
-  return 'v1.' + disposition(draft.name.value?.trim() || null, payload.name)
+  // The text input removes line breaks before presenting the suggested name.
+  const displayedName = draft.name.value?.replace(/[\r\n]/g, '').trim() || null;
+  return 'v1.' + disposition(displayedName, payload.name)
     + disposition(draft.status.value, payload.status)
     + disposition(draft.visitDate.value, payload.visitDate)
     + disposition(draft.reviewDueDate.value, payload.reviewDueDate)

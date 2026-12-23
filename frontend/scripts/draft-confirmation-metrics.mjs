@@ -79,7 +79,8 @@ try {
   const page = await browser.newPage({ viewport: {width: 390, height: 844} });
   page.setDefaultTimeout(8000);
   await page.route('**/api/campaigns/extract/availability', route => route.fulfill({json: {state:'ready'}}));
-  await page.route('**/api/campaigns/extract', route => route.fulfill({json: fixture}));
+  let draftResponse = fixture;
+  await page.route('**/api/campaigns/extract', route => route.fulfill({json: draftResponse}));
   await page.goto(base);
   await page.getByRole('button', {name: '새 계정 만들기'}).click();
   await page.getByLabel('이메일').fill(`draft-${randomUUID()}@example.test`);
@@ -124,6 +125,8 @@ try {
   await page.getByRole('button', {name:'취소', exact:true}).click();
   assert.equal(await draftHeading.count(), 0);
 
+  // The browser strips line breaks from text input defaults. The user leaves the name as displayed.
+  draftResponse = {...fixture, name: {value:'가상\n체험단', evidence:'가상\n체험단'}};
   const image = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 100;
@@ -134,6 +137,7 @@ try {
     name:'fixture.png', mimeType:'image/png', buffer:Buffer.from(image, 'base64'),
   });
   await draftHeading.waitFor();
+  assert.equal(await page.getByLabel('체험단 이름', {exact:true}).inputValue(), '가상체험단');
   const unchanged = await confirm();
   assert.equal((await unchanged.allHeaders())[header], mode === 'candidate' ? 'v1.KKKKA' : undefined);
 
