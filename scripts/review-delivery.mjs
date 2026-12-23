@@ -53,6 +53,11 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   const assertPin = head => {
     if (Object.hasOwn(pin, 'head') && pin.head !== head) throw new CandidateMoved('PR branch changed during re-review');
   };
+  const branchHead = async () => {
+    const refPath = 'heads/' + branch.split('/').map(encodeURIComponent).join('/');
+    const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
+    return refs.find(entry => entry.ref === 'refs/heads/' + branch)?.object.sha;
+  };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft || pull.base.repo.full_name !== repo || pull.base.ref !== target
@@ -71,15 +76,13 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     number = pulls[0]?.number;
     if (!number) {
-      const refPath = 'heads/' + branch.split('/').map(encodeURIComponent).join('/');
-      const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
-      const remote = refs.find(entry => entry.ref === 'refs/heads/' + branch);
-      assertPin(remote?.object.sha);
+      const remote = await branchHead();
+      assertPin(remote);
       if (remote) {
-        if (remote.object.sha !== worktree.initial.head && !worktree.contains(remote.object.sha, worktree.initial.head)) {
-          throw new Error('Existing delivery branch is outside the reviewed candidate history');
+        if (remote !== worktree.initial.head && !worktree.contains(remote, worktree.initial.head)) {
+          throw new CandidateMoved('Existing delivery branch is outside the reviewed candidate history');
         }
-        previous = remote.object.sha;
+        previous = remote;
       }
     }
   }
@@ -139,7 +142,20 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (number && evidenceHash(await inspect(previous)) !== evidenceHash(active)) {
           throw new StaleEvidence('PR evidence changed just before pushing a repair');
         }
-        push(worktree.cwd, repo, branch, published.head, previous);
+        try {
+          push(worktree.cwd, repo, branch, published.head, previous);
+        } catch (error) {
+          let remote;
+          try {
+            remote = await branchHead();
+          } catch {
+            throw error;
+          }
+          if (remote !== published.head) {
+            if (remote !== previous) throw new CandidateMoved('PR branch changed before its update');
+            throw error;
+          }
+        }
         previous = published.head;
         pin.head = previous;
       }

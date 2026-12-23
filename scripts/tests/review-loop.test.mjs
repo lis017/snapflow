@@ -455,7 +455,9 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   ].join('\n');
   let remote = head;
   let local = head;
-  const request = async path => path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
+  const request = async path => path.includes('/matching-refs/')
+    ? { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] }
+    : path.includes('/git/ref/heads/main') ? { data: { object: { sha: base } } }
     : { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
   const repair = { head: next, tree: 'fixed' };
@@ -468,10 +470,16 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
     throw new Error('network timed out after write');
   } });
   const team = { head: next, findings: [], blocked: false };
-  await assert.rejects(first.publish(repair, team), /network timed out/);
+  assert.equal((await first.publish(repair, team)).candidate.head, next);
   const retry = await openDelivery(spec, { ...scope, initial: repair }, base,
     { request, push: () => assert.fail('The repair is already published') });
   assert.equal((await retry.publish(repair, team)).candidate.head, next);
+  remote = head;
+  const moved = await openDelivery(spec, scope, base, { request, push() {
+    remote = 'e'.repeat(40);
+    throw new Error('stale lease');
+  } });
+  await assert.rejects(moved.publish(repair, team), /PR branch changed before its update/);
 });
 
 test('a new PR retry fast-forwards an ancestor branch even when its tree already matches', async () => {
