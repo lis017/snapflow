@@ -271,7 +271,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
   let round = 0;
   let unpublishedRoot;
   try {
-    const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote }) : null;
+    const delivery = await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote });
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     let failureOutput = '';
     function modelReview(candidate, objection, team, pull, failure, stage = 'pr') {
@@ -308,13 +308,13 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         worktree.assertCandidate(candidate);
         return teamReview(cwd, base, candidate.head);
       },
-      publish: delivery && (async (candidate, team) => {
+      async publish(candidate, team) {
         const published = await delivery.publish(candidate, team);
         unpublishedRoot = undefined;
         return published;
-      }),
+      },
       canRepair: path => editable.includes(path),
-      readPublished: delivery && (head => delivery.readPublished(head)),
+      readPublished: head => delivery.readPublished(head),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
         modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
       policyReview: (candidate, objection, team) => modelReview(candidate, objection, team, undefined, undefined, 'policy').pr,
@@ -382,7 +382,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       },
       record: report => console.log('REVIEW_ROUND ' + JSON.stringify(report)),
     });
-    if (result.status === 'verified' && delivery) {
+    if (result.status === 'verified') {
       const record = await delivery.receipt(result.head);
       const receipt = { ...result, ...record, repo: alertSpec.repo, pr: delivery.number, base: baseRef };
       const output = worktree.receiptPath(delivery.number);
@@ -398,7 +398,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    const alert = await delivery?.alertHead(result.head);
+    const alert = await delivery.alertHead(result.head);
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id === 'sensitive-change') {
       const ci = await delivery.protectedCI(result.head);
@@ -420,8 +420,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [base, workspace, alertFile, ...extra] = process.argv.slice(2);
   try {
-    if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
-    const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
+    if (!base || !workspace || !alertFile || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE DELIVERY_JSON');
+    const alert = JSON.parse(readFileSync(alertFile, 'utf8'));
+    if (!alert || typeof alert !== 'object' || Array.isArray(alert)) throw new Error('Delivery JSON must specify a GitHub pull request or branch');
     const budget = { repairs: 0, remote: {} };
     let result;
     try {
