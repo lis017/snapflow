@@ -321,8 +321,38 @@ test('a severe product decision outside protected files still needs two matching
 test('build and dependency metadata require owner approval', async () => {
   const { isSensitive } = await import('../review-delivery.mjs');
   for (const path of ['build.gradle', 'backend/build.gradle.kts', 'settings.gradle.kts',
-    'gradle/libs.versions.toml', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'backend/pom.xml']) {
+    'gradle/libs.versions.toml', 'gradlew', 'gradlew.bat', 'backend/mvnw.cmd', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'backend/pom.xml']) {
     assert.equal(isSensitive(path), true, path);
   }
   assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
+});
+
+test('a new delivery resumes the matching branch or existing PR without rewriting either', async () => {
+  const { openDelivery } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo', branch = 'feat/resume';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 동일 SHA 검증을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let hasPull = false;
+  let created = 0;
+  const pull = { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+    head: { ref: branch, sha: head, repo: { full_name: repo } } };
+  const request = async (path, input) => {
+    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
+    if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: head } }] };
+    if (path.includes('/pulls?')) return { data: hasPull ? [pull] : [] };
+    if (path.endsWith('/pulls') && input) { hasPull = true; created++; return { data: pull }; }
+    assert.ok(path.endsWith('/pulls/24'));
+    return { data: pull };
+  };
+  const initial = { head, tree: 'tree' };
+  const open = () => openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
+    { base, initial }, base, { request, push: () => assert.fail('The exact candidate branch is already published') });
+  const first = await open();
+  assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
+  const retry = await open();
+  assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
+  assert.equal(created, 1);
 });

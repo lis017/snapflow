@@ -7,7 +7,7 @@ const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest
 const sha = /^[a-f0-9]{40}$/;
 const repository = /^[\w.-]+\/[\w.-]+$/;
 const ref = /^[\w.-]+(?:\/[\w.-]+)*$/;
-const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/|gradle\/|\.mvn\/)|(?:^|\/)(?:db\/migration|auth|security)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
+const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/|gradle\/|\.mvn\/)|(?:^|\/)(?:db\/migration|auth|security)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:mvnw|gradlew)(?:\.cmd|\.bat)?|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
 export const isSensitive = path => sensitive.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
@@ -42,16 +42,33 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     return pull;
   };
   await baseCurrent();
+  if (!number) {
+    if (typeof branch !== 'string' || !ref.test(branch) || branch === target
+      || typeof title !== 'string' || !title.trim() || typeof body !== 'string') {
+      throw new Error('New PR requires a separate branch, title and body');
+    }
+    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
+    const { data: pulls } = await request(api + '/pulls?' + query);
+    if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
+    number = pulls[0]?.number;
+    if (!number) {
+      const refPath = 'heads/' + branch.split('/').map(encodeURIComponent).join('/');
+      const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
+      const remote = refs.find(entry => entry.ref === 'refs/heads/' + branch);
+      if (remote) {
+        if (remote.object.sha !== worktree.initial.head) throw new Error('Existing branch SHA differs from the candidate');
+        previous = remote.object.sha;
+        priorTree = worktree.initial.tree;
+      }
+    }
+  }
   if (number) {
     const pull = await inspect(worktree.initial.head);
     branch = pull.head.ref;
     previous = pull.head.sha;
     priorTree = worktree.initial.tree;
   }
-  if (typeof branch !== 'string' || !ref.test(branch) || branch === target
-    || (!number && (typeof title !== 'string' || !title.trim() || typeof body !== 'string'))) {
-    throw new Error('New PR requires a separate branch, title and body');
-  }
+  if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
     async publish(candidate, team) {
