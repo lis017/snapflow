@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { githubRequest } from './review-alert.mjs';
 import { reviewPacket } from './team-review.mjs';
 
+const reviewRecord = (head, base, evidence) => ['SnapFlow two-bot review', head, base, evidence].join('\n');
 const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest('hex');
 const sha = /^[a-f0-9]{40}$/;
 const repository = /^[\w.-]+\/[\w.-]+$/;
@@ -118,16 +119,17 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(head);
       if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed after review');
-      await request(api + '/pulls/' + number + '/reviews', {
-        commit_id: head, event: 'COMMENT', body: '팀 규칙·독립 PR 검수·수용 검증 통과 · ' + head + '\n검수 본문 SHA-256 · ' + reviewedEvidence,
+      const { data } = await request(api + '/pulls/' + number + '/reviews', {
+        commit_id: head, event: 'COMMENT', body: reviewRecord(head, base, reviewedEvidence),
       });
-      return reviewedEvidence;
+      if (!Number.isSafeInteger(data.id) || data.id < 1) throw new Error('GitHub did not record the two-bot review');
+      return { evidence: reviewedEvidence, review: data.id };
     },
   };
 }
 
-export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnly = false }, request = githubRequest()) {
-  if (!repository.test(repo) || !Number.isSafeInteger(pr) || pr < 1 || !sha.test(base) || !sha.test(head) || !/^[a-f0-9]{64}$/.test(evidence)) {
+export async function mergeReviewed({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
+  if (!repository.test(repo) || !Number.isSafeInteger(pr) || pr < 1 || !sha.test(base) || !sha.test(head) || !Number.isSafeInteger(review) || review < 1 || !/^[a-f0-9]{64}$/.test(evidence)) {
     throw new Error('Invalid review receipt');
   }
   const api = '/repos/' + repo;
@@ -153,6 +155,11 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
   if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
   if (!matches(initial)) return { status: 'stale-review' };
   const pull = initial;
+  const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
+  if (posted.data.user?.id !== reviewer.data.id || posted.data.commit_id !== head
+    || posted.data.state !== 'COMMENTED' || posted.data.body !== reviewRecord(head, base, evidence)) {
+    return { status: 'review-record-required' };
+  }
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);

@@ -75,12 +75,11 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, budget = { repairs: 0 }, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
-  let repairs = 0;
   let objection;
-  const outcome = status => ({ status, head: candidate.head, repairs });
+  const outcome = status => ({ status, head: candidate.head, repairs: budget.repairs });
   while (true) {
     const teamResult = teamCheck?.(candidate);
     let pull;
@@ -112,9 +111,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       if (candidate.sensitive?.length) return outcome('needs-agreement');
       return outcome(publish || verify(candidate) ? 'verified' : 'verification-failed');
     }
-    if (repairs === maxRepairs) return outcome('repair-limit');
-    repairs++;
-    const next = repair(candidate, blockers, repairs);
+    if (budget.repairs >= maxRepairs) return outcome('repair-limit');
+    budget.repairs++;
+    const next = repair(candidate, blockers, budget.repairs);
     if (!next) return outcome('repair-failed');
     candidate = next;
     objection = undefined;
@@ -201,7 +200,7 @@ function runCodex({ cwd, scratch, name, prompt, schema }) {
   return JSON.parse(readFileSync(output, 'utf8'));
 }
 
-async function runOnce(baseRef, workspace, alertSpec) {
+async function runOnce(baseRef, workspace, alertSpec, budget) {
   const worktree = openReviewWorktree(workspace, baseRef);
   const { cwd, base, editable } = worktree;
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
@@ -210,6 +209,7 @@ async function runOnce(baseRef, workspace, alertSpec) {
     const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef) : null;
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     const result = await runReviewLoop({
+      budget,
       teamCheck(candidate) {
         worktree.assertCandidate(candidate);
         return teamReview(cwd, base, candidate.head);
@@ -284,8 +284,8 @@ async function runOnce(baseRef, workspace, alertSpec) {
       record: report => console.log('REVIEW_ROUND ' + JSON.stringify(report)),
     });
     if (result.status === 'verified' && delivery) {
-      const evidence = await delivery.receipt(result.head);
-      const receipt = { ...result, repo: alertSpec.repo, pr: delivery.number, base: baseRef, evidence };
+      const record = await delivery.receipt(result.head);
+      const receipt = { ...result, ...record, repo: alertSpec.repo, pr: delivery.number, base: baseRef };
       const output = worktree.receiptPath(delivery.number);
       writeFileSync(output, JSON.stringify(receipt), { mode: 0o600 });
       if (alertSpec.deferMerge === true) return receipt;
@@ -313,7 +313,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
     const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
-    const result = await recheckEvidence(() => runOnce(base, workspace, alert));
+    const budget = { repairs: 0 };
+    const result = await recheckEvidence(() => runOnce(base, workspace, alert, budget));
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
     if (!['verified', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {

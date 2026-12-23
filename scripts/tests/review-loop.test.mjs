@@ -272,7 +272,11 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   let dropped = false;
   let landedMessage;
   let liveBody = 'reviewed acceptance';
+  let reviewerId = 99;
   const request = async (path, body) => {
+    if (path === '/user') return { data: { id: 99 } };
+    if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
+      state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' }, message: landedMessage } };
     if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
       required_status_checks: { strict, contexts: ['review', 'verify'] } } };
@@ -298,12 +302,15 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
     } };
   };
   const { createHash } = await import('node:crypto');
-  const receipt = { repo, pr: 8, base, head, evidence: createHash('sha256').update(liveBody).digest('hex') };
+  const receipt = { repo, pr: 8, base, head, review: 12, evidence: createHash('sha256').update(liveBody).digest('hex') };
   assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
   protectedFile = false;
   liveBody = 'changed after receipt';
   assert.equal((await mergeReviewed(receipt, request)).status, 'stale-review');
   liveBody = 'reviewed acceptance';
+  reviewerId = 123;
+  assert.equal((await mergeReviewed(receipt, request)).status, 'review-record-required');
+  reviewerId = 99;
   assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
   assert.equal(writes, 0);
   ready = true;
@@ -487,4 +494,26 @@ test('an evidence change between publishing and recording a review reruns the sa
     throw new StaleEvidence('PR evidence is still changing');
   }), /still changing/);
   assert.equal(count, 2);
+});
+
+test('an evidence retry shares the original two-edit limit', async () => {
+  const { recheckEvidence, StaleEvidence } = await import('../review-delivery.mjs');
+  const budget = { repairs: 0 };
+  let launches = 0;
+  const result = await recheckEvidence(async () => {
+    launches++;
+    const run = await runReviewLoop({
+      budget,
+      initial: { head: 'published', tree: 'published' },
+      review: candidate => ({ team: { findings: [] },
+        pr: { findings: launches === 1 && candidate.head === 'repair-2' ? [] : [{ severity: 1 }] } }),
+      verify: () => true,
+      repair: (_, __, attempt) => ({ head: 'repair-' + attempt, tree: 'tree-' + attempt }),
+    });
+    if (launches === 1) throw new StaleEvidence('edited after two repairs');
+    return run;
+  });
+  assert.equal(result.status, 'repair-limit');
+  assert.equal(result.repairs, 2);
+  assert.equal(launches, 2);
 });
