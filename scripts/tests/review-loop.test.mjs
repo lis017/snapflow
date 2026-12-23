@@ -287,6 +287,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let remoteHead = head;
+  let runBase = base;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
@@ -297,7 +298,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', 'pr-review'] : ['verify']).map(name => ({
       path: '.github/workflows/' + name + '.yml', head_sha: head, head_branch: 'feat/demo',
-      pull_requests: [{ number: 8 }], status: 'completed', conclusion: 'success',
+      pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: 'completed', conclusion: 'success',
     })) } };
     return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
@@ -320,6 +321,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   reviewerId = 99;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   ready = true;
+  runBase = 'e'.repeat(40);
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  runBase = base;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });

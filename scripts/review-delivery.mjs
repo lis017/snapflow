@@ -191,7 +191,8 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const { data } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head);
   const runs = ['.github/workflows/verify.yml', '.github/workflows/pr-review.yml'].map(workflow =>
     data.workflow_runs.find(run => run.path === workflow && run.head_sha === head
-      && run.head_branch === pull.head.ref && run.pull_requests?.some(item => item.number === pr)));
+      && run.head_branch === pull.head.ref && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
+        && item.base.sha === base && item.head?.sha === head)));
   if (runs.some(run => run?.status === 'completed' && run.conclusion !== 'success')) return { status: 'ci-failed' };
   if (!runs.every(run => run?.conclusion === 'success') || pull.mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
