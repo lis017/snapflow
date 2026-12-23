@@ -70,7 +70,7 @@ class OpenAiExtraction {
         this(builder, json, apiKey, model, "", new SimpleMeterRegistry());
     }
 
-    Draft extract(String text, MultipartFile image, LocalDate reference) {
+    Draft extract(String text, MultipartFile image, LocalDate reference, Runnable reserveCall) {
         if (apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
@@ -83,7 +83,7 @@ class OpenAiExtraction {
         var evidence = economyModel.isBlank() || economyModel.equals(model) ? null : RoutingEvidence.fromText(text);
         if (evidence != null) {
             // Transport failures and refusals keep their existing behavior. Only invalid results get a second attempt.
-            var envelope = request(content, economyModel, "economy");
+            var envelope = request(content, economyModel, "economy", reserveCall);
             try {
                 Draft draft = decode(envelope, text, reference);
                 if (evidence.matches(draft)) return draft;
@@ -93,7 +93,7 @@ class OpenAiExtraction {
                 meters.counter("snapflow.extraction.fallback", "reason", "invalid_result").increment();
             }
         }
-        return decode(request(content, model, "primary"), text, reference);
+        return decode(request(content, model, "primary", reserveCall), text, reference);
     }
 
     private static boolean retryableResult(JsonNode envelope) {
@@ -103,7 +103,7 @@ class OpenAiExtraction {
                 && "max_output_tokens".equals(envelope.path("incomplete_details").path("reason").asText()));
     }
 
-    private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier) {
+    private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier, Runnable reserveCall) {
         boolean economy = tier.equals("economy");
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", selectedModel,
@@ -115,6 +115,7 @@ class OpenAiExtraction {
         ));
         if (economy) request.put("reasoning", Map.of("effort", "none"));
 
+        reserveCall.run();
         meters.counter("snapflow.extraction.provider.calls", "tier", tier).increment();
         try {
             JsonNode envelope = client.post().uri("/responses")

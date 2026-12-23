@@ -168,6 +168,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else if (cause instanceof ApiError && cause.status === 429) setError('AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.');
       else setError(errorMessage(cause));
     } finally {
       pending.current = null;

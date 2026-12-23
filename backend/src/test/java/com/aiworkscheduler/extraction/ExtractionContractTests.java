@@ -1,5 +1,6 @@
 package com.aiworkscheduler.extraction;
 
+import com.aiworkscheduler.account.AccountPrincipal;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,19 +10,26 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -33,6 +41,7 @@ class ExtractionContractTests {
     private static final String PROVIDER = "https://api.openai.com/v1/responses";
 
     private MockRestServiceServer provider;
+    private ExtractionCallQuota quota;
     private MockMvc mvc;
     private String source;
 
@@ -40,13 +49,19 @@ class ExtractionContractTests {
     void setup() throws IOException {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
+        quota = mock(ExtractionCallQuota.class);
+        var account = mock(AccountPrincipal.class);
+        when(account.id()).thenReturn(41L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(account, "fixture"));
         mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"))).build();
+                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"), quota))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
     }
 
     @AfterEach
     void verifyProviderCalls() {
+        SecurityContextHolder.clearContext();
         provider.verify();
     }
 
@@ -88,6 +103,25 @@ class ExtractionContractTests {
         mvc.perform(multipart(ROUTE).file(sampleImage()).param("text", source)).andExpect(status().isBadRequest());
         var fakeImage = new MockMultipartFile("image", "fake.png", "image/png", new byte[]{1, 2, 3});
         mvc.perform(multipart(ROUTE).file(fakeImage)).andExpect(status().isUnsupportedMediaType());
+        verifyNoInteractions(quota);
+    }
+
+    @Test
+    void quotaPreventsExtraProviderRequestsAtTheHttpBoundary() throws Exception {
+        var attempts = new AtomicInteger();
+        doAnswer(call -> {
+            if (attempts.incrementAndGet() > 3) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+            return null;
+        }).when(quota).reserve(41L);
+        provider.expect(ExpectedCount.times(3), requestTo(PROVIDER))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+
+        for (int attempt = 0; attempt < 6; attempt++) {
+            mvc.perform(multipart(ROUTE).param("text", "가상 체험단 선정 안내"))
+                    .andExpect(attempt < 3 ? status().isOk() : status().isTooManyRequests());
+        }
+        verify(quota, times(6)).reserve(41L);
+        System.out.println("EXTRACTION_QUOTA_GUARDED attempts=6 provider=3 admitted=3 denied=3");
     }
 
     @Test

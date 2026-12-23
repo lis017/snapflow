@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
@@ -84,7 +85,7 @@ class ModelRoutingReplayTests {
         }
         if (usesPrimary) expect(provider, PRIMARY, normal);
         var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, routed ? ECONOMY : "", meters);
-        Draft result = extraction.extract(sample.source, null, REFERENCE);
+        Draft result = extraction.extract(sample.source, null, REFERENCE, () -> {});
         assertGold(sample, result);
         provider.verify();
         assertEquals(usesPrimary ? 1 : 0, calls(meters, "primary"), sample.id);
@@ -129,7 +130,7 @@ class ModelRoutingReplayTests {
                             : withSuccess(new ClassPathResource("extraction/responses-refusal.json"),
                             MediaType.APPLICATION_JSON));
             var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters);
-            var error = assertThrows(ResponseStatusException.class, () -> extraction.extract(sample.source, null, REFERENCE));
+            var error = assertThrows(ResponseStatusException.class, () -> extraction.extract(sample.source, null, REFERENCE, () -> {}));
             assertEquals(rateLimited ? HttpStatus.BAD_GATEWAY : HttpStatus.UNPROCESSABLE_ENTITY, error.getStatusCode());
             assertEquals(1, calls(meters, "economy"));
             assertEquals(0, calls(meters, "primary"));
@@ -149,12 +150,32 @@ class ModelRoutingReplayTests {
             boolean tokenLimit = reason.equals("max_output_tokens");
             if (tokenLimit) expect(provider, PRIMARY, reply(sample, sample.visit, null, null));
             var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters);
-            if (tokenLimit) assertGold(sample, extraction.extract(sample.source, null, REFERENCE));
-            else assertThrows(ResponseStatusException.class, () -> extraction.extract(sample.source, null, REFERENCE));
+            if (tokenLimit) assertGold(sample, extraction.extract(sample.source, null, REFERENCE, () -> {}));
+            else assertThrows(ResponseStatusException.class, () -> extraction.extract(sample.source, null, REFERENCE, () -> {}));
             assertEquals(tokenLimit ? 1 : 0, calls(meters, "primary"));
             assertEquals(1, calls(meters, "economy"));
             provider.verify();
         }
+    }
+
+    @Test
+    void exhaustedQuotaStopsTheFallbackBeforeCallingItsProvider() throws Exception {
+        var sample = samples().getFirst();
+        var builder = RestClient.builder();
+        var provider = MockRestServiceServer.bindTo(builder).build();
+        var meters = new SimpleMeterRegistry();
+        expect(provider, ECONOMY, reply(sample, null, null, null));
+        var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters);
+        var reservations = new AtomicInteger();
+        var denial = assertThrows(ResponseStatusException.class, () ->
+                extraction.extract(sample.source, null, REFERENCE, () -> {
+                    if (reservations.incrementAndGet() > 1) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+                }));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, denial.getStatusCode());
+        assertEquals(2, reservations.get());
+        assertEquals(1, calls(meters, "economy"));
+        assertEquals(0, calls(meters, "primary"));
+        provider.verify();
     }
 
     @Test
@@ -174,7 +195,7 @@ class ModelRoutingReplayTests {
         ImageIO.write(new BufferedImage(10, 15, BufferedImage.TYPE_INT_RGB), "png", bytes);
         var image = new MockMultipartFile("image", "sample.png", "image/png", bytes.toByteArray());
         var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters);
-        assertGold(sample, extraction.extract(null, image, REFERENCE));
+        assertGold(sample, extraction.extract(null, image, REFERENCE, () -> {}));
         assertEquals(0, calls(meters, "economy"));
         assertEquals(1, calls(meters, "primary"));
         assertEquals(100, meters.get("snapflow.extraction.provider.tokens").tags("tier", "primary", "kind", "input").counter().count());
