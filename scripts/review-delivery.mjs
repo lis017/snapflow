@@ -213,7 +213,8 @@ async function requiredCI(request, api, pull, base, head, evidence) {
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      run.head_sha === head && run.head_branch === pull.head.ref
+      !(run.status === 'completed' && ['cancelled', 'skipped'].includes(run.conclusion))
+      && run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
@@ -227,7 +228,6 @@ async function requiredCI(request, api, pull, base, head, evidence) {
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
-    if (run.status === 'completed' && ['cancelled', 'skipped'].includes(run.conclusion)) continue;
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
     const steps = jobs.jobs.find(job => job.name === 'review')?.steps ?? [];
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');

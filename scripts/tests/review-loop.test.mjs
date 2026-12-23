@@ -318,6 +318,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let extraBodyRun = false;
   let latestState = 'success';
   let unknownFingerprint = false;
+  let cancelledVerify = false;
   let failedSameBody = false;
   let paginated = false;
   const request = async (path, body) => {
@@ -335,10 +336,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
         name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
     }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
-    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
-      id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name === 'verify' ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
+    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
+      id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name.includes('verify') ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
-      conclusion: name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
+      conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
     return { data: { number: 8, state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
@@ -382,6 +383,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
   failedSameBody = false;
   paginated = true;
+  cancelledVerify = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   removeReviewDuringCI = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'review-record-required');
   reviewerId = 99;
