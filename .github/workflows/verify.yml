@@ -12,12 +12,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: backend/pom.xml
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -28,7 +22,18 @@ jobs:
       - name: Select independent checks
         id: impact
         run: node scripts/ci/verification-impact.mjs
+      - name: Verify public document formatting and tracked links
+        if: steps.impact.outputs.public_docs == 'true'
+        run: node scripts/ci/verification-impact.mjs --check-public-docs
+      - uses: actions/setup-java@v5
+        if: steps.impact.outputs.public_docs != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
       - name: Verify build and review registration acceptance
+        if: steps.impact.outputs.public_docs != 'true'
         env:
           REGISTRATION_REVIEW: ${{ steps.impact.outputs.registration }}
         run: |
@@ -62,8 +67,10 @@ jobs:
         if: steps.impact.outputs.otel == 'true'
         run: node scripts/benchmarks/otel-retention/compare.mjs tail
       - name: Verify shared reminder wire fixtures against the search consumer
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh backend/mvnw -f ops-search/pom.xml -B --no-transfer-progress -Dtest=ReminderOutcomeContractTest test
       - name: Verify Kafka and RabbitMQ recovery in parallel
+        if: steps.impact.outputs.public_docs != 'true'
         run: >
           sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderBrokerIT'
           '-Djunit.jupiter.execution.parallel.enabled=true'
@@ -73,29 +80,38 @@ jobs:
           '-Dbroker.it.overlap=true' test
         working-directory: backend
       - run: sh ./mvnw -B --no-transfer-progress '-Dtest=RabbitRetryIsolationIT' '-Drabbit.lab.plan=inline,delayed' test
+        if: steps.impact.outputs.public_docs != 'true'
         working-directory: backend
       - name: Verify bounded reminder workers and Actuator output
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderWorkerIT' '-Dreminder.lab.workers=4' '-Dreminder.lab.http=true' test
         working-directory: backend
       - name: Verify MySQL reminder edits during provider calls
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh ./mvnw -B --no-transfer-progress '-Dtest=ReminderLifecycleMySqlIT' test
         working-directory: backend
       - name: Verify Kafka trace propagation and sampling
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           sh ./mvnw -B --no-transfer-progress '-Dtest=KafkaTracingIT' '-Dtrace.lab.mode=sampled' test
           sh ./mvnw -B --no-transfer-progress '-Dtest=KafkaTracingIT' '-Dtrace.lab.mode=unsampled' test
         working-directory: backend
       - name: Verify payment saga ledger reconciliation and replay
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress '-Dtest=SagaDrillIT' '-Dsaga.lab.guarded=true' test
       - name: Verify closed-day settlement reconciliation and report exit codes
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh backend/mvnw -f ops-saga/pom.xml -B --no-transfer-progress test
       - name: Verify Spring AI provider and tool output contracts
+        if: steps.impact.outputs.public_docs != 'true'
         run: sh backend/mvnw -f ops-ai/pom.xml -B --no-transfer-progress test
       - name: Verify grounded operations retrieval and held-out cases
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           node --test ops-rag/guide.test.mjs
           node scripts/evaluate-ops-rag.mjs guarded
       - name: Verify bounded Loki streams and the Alloy log projection
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           node scripts/benchmarks/loki-trace/compare.mjs metadata
           node scripts/benchmarks/loki-trace/compare.mjs collector
@@ -106,16 +122,19 @@ jobs:
         if: steps.impact.outputs.elastic == 'true'
         run: node scripts/benchmarks/es-replay/compare.mjs bulk
       - name: Verify cold mobile JS budget and deferred chunk recovery
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node frontend/scripts/mobile-bundle.mjs split frontend/dist
       - name: Verify bounded Vue activity rendering and keyboard navigation
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           npm ci --prefix ops-vue --no-audit --no-fund
           npm run build --prefix ops-vue
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node frontend/scripts/vue-activity.mjs windowed ops-vue/dist
       - name: Verify Sentry envelope privacy and collector failure isolation
+        if: steps.impact.outputs.public_docs != 'true'
         run: |
           node --test frontend/scripts/sentry-policy.test.mjs
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
@@ -123,6 +142,7 @@ jobs:
           node frontend/scripts/sentry-screen.mjs sentry "$RUNNER_TEMP/sentry-fixture"
           node frontend/scripts/sentry-screen.mjs unavailable "$RUNNER_TEMP/sentry-fixture"
       - name: Verify campaign paging, reminder inquiry and Kakao sign-in in Chromium
+        if: steps.impact.outputs.public_docs != 'true'
         working-directory: frontend
         run: |
           export SMOKE_BASE_URL=http://127.0.0.1:4542/
