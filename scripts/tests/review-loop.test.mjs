@@ -314,6 +314,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let evidenceMatches = false;
   let extraBodyRun = false;
   let latestState = 'success';
+  let failedSameBody = false;
   let paginated = false;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
@@ -325,12 +326,12 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
     if (path.endsWith('/jobs')) return { data: { jobs: [{ name: 'review', conclusion: 'success',
       steps: [{ conclusion: 'success',
-        name: 'Reviewed PR body ' + (evidenceMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] }] } };
+        name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
-    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other', 'pr-review'] : ['pr-review'])] : ['verify']).map(name => ({
-      id: name === 'other' ? 16 : 15, path: '.github/workflows/' + (name === 'other' ? 'pr-review' : name) + '.yml', head_sha: head, head_branch: 'feat/demo',
+    if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
+      id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name === 'verify' ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
-      conclusion: name === 'other' ? latestState : 'success',
+      conclusion: name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
     return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
@@ -364,6 +365,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   latestState = 'failure';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
   latestState = 'success';
+  failedSameBody = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
+  failedSameBody = false;
   paginated = true;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;

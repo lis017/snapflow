@@ -261,10 +261,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (latestEvidence?.status !== 'completed') return { status: 'checks-pending' };
   let matchingEvidence = false;
   for (const run of evidenceRuns) {
-    if (run.conclusion !== 'success') continue;
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
-    if (jobs.jobs.some(job => job.name === 'review' && job.conclusion === 'success'
+    if (jobs.jobs.some(job => job.name === 'review'
       && job.steps?.some(step => step.name === 'Reviewed PR body ' + evidence && step.conclusion === 'success'))) {
+      if (run.status !== 'completed') return { status: 'checks-pending' };
+      if (run.conclusion !== 'success') return { status: 'ci-failed' };
       matchingEvidence = true;
       break;
     }
