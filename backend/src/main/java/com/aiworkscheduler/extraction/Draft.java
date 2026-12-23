@@ -18,12 +18,13 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         }
         Field name = read(result, "name", source);
         Field status = read(result, "status", source);
+        ScheduleEvidence evidence = ScheduleEvidence.from(source, reference);
         return new Draft(
                 name.value() != null && name.value().length() <= 150 && name.evidence().contains(name.value()) ? name : Field.EMPTY,
                 knownStatus(status) ? status : Field.EMPTY,
-                validatedDate(read(result, "visitDate", source), reference),
-                validatedDate(read(result, "reviewDueDate", source), reference),
-                validatedDate(read(result, "reapplyDate", source), reference)
+                validatedDate(read(result, "visitDate", source), reference, evidence, ScheduleEvidence.Role.VISIT),
+                validatedDate(read(result, "reviewDueDate", source), reference, evidence, ScheduleEvidence.Role.REVIEW_DEADLINE),
+                validatedDate(read(result, "reapplyDate", source), reference, evidence, ScheduleEvidence.Role.REAPPLY_ELIGIBILITY)
         );
     }
 
@@ -34,8 +35,9 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         return false;
     }
 
-    private static Field validatedDate(Field field, LocalDate reference) {
-        if (field.value() == null || DraftDates.accept(field.value(), field.evidence(), reference) != null) {
+    private static Field validatedDate(Field field, LocalDate reference, ScheduleEvidence evidence, ScheduleEvidence.Role role) {
+        if (field.value() == null || (DraftDates.accept(field.value(), field.evidence(), reference) != null
+                && evidence.supports(role, field.evidence()))) {
             return field;
         }
         return new Field(null, field.evidence());
