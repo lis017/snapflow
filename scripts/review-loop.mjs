@@ -384,7 +384,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    if (result.issue.id === 'sensitive-change' && delivery?.number) {
+    if (protectedFiles.length && delivery?.number) {
       const ci = await delivery.protectedCI(result.head);
       if (ci !== 'ci-passed') return { ...result, status: ci };
     }
