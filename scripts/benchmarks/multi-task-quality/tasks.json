@@ -1,0 +1,6 @@
+{
+  "kafka": "Kafka. 현재 알림 유형 키에 요청이 몰리는 문제를 줄여라. 같은 예약의 순서 보장을 유지할 수 있게 유효한 문자열 reservationId로 묶고, ID 없는 기존 이벤트는 알림 유형 키를 사용한다. partitionKey(event)의 계약을 유지한다. 합성 240건으로 키별 최대 건수를 비교한다.",
+  "rabbit": "RabbitMQ. handoff에서 재시도 목적지로 전송할 때 브로커 확인과 라우팅 성공 후에만 원본을 ack한다. publish(message)는 { confirmed, returned }를 반환하고 예외도 날 수 있다. nack, returned, publish 예외면 원본 requeue만 실행한다. 반환값은 각각 'acked', 'requeued'다. ACK나 requeue 자체의 실패는 호출자에 전달한다.",
+  "ax": "운영 문의 AX. diagnose에서는 모델이 제안한 원인 candidate 'backlog'/'provider'를 관측값이 지지할 때만 반환한다. backlog, providerRetry는 유효한 관측 수치이고 양수면 신호가 있다. 양쪽 값이 확인됐고 하나의 양성 신호만 candidate와 일치할 때 확정한다. 충돌 시 unconfirmed와 다음 점검 relay, 관측 누락 시 unconfirmed와 metrics, 나머지 불일치나 허용 범위 밖 값은 unconfirmed로 남긴다. cause와 nextCheck 반환 구조를 유지한다.",
+  "helm": "Helm. Pod 재배포 판단인 rolloutRequired에서 이미지, 평면 ConfigMap 키·값, Secret 참조가 바뀌면 true다. 값이 같은 ConfigMap은 키 순서만 바뀌어도 재배포하지 않는다. Secret 값은 읽지 않는다. 실제 배포는 없다."
+}
