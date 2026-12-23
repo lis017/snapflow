@@ -70,6 +70,19 @@ export async function verifyRegistration(page, month, {
   console.log('PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409');
 
   console.log('REGISTRATION_CHECK_START edit');
+  const staleContext = ticket === 'campaign-stale-edit'
+    ? await page.context().browser().newContext({
+      baseURL: page.url(),
+      storageState: await page.context().storageState(),
+      viewport: page.viewportSize(),
+    })
+    : null;
+  const stalePage = staleContext ? await staleContext.newPage() : null;
+  if (stalePage) {
+    await stalePage.goto(page.url());
+    await stalePage.getByRole('button', { name: name + ' 수정', exact: true }).click();
+    await stalePage.getByLabel('체험단 이름', { exact: true }).fill('다른 탭에서 수정');
+  }
   await page.getByRole('button', { name: name + ' 수정', exact: true }).click();
   await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
   await page.getByLabel('방문일', { exact: true }).fill(updatedDate);
@@ -81,6 +94,34 @@ export async function verifyRegistration(page, month, {
   assert.equal(updated?.visitDate, updatedDate, '수정한 방문일을 서버에 저장해야 함');
   await card.getByText(updatedDate, { exact: true }).waitFor();
   console.log('PASS 수정: 조회 API의 저장된 상태 SELECTED와 방문일이 편집값·목록 화면과 모두 일치');
+
+  if (stalePage) {
+    try {
+      const response = stalePage.waitForResponse((reply) =>
+        new URL(reply.url()).pathname === endpoint + '/' + replay.ids[0] && reply.request().method() === 'PUT');
+      await stalePage.getByRole('button', { name: '저장', exact: true }).click();
+      assert.equal((await response).status(), 412);
+      await stalePage.getByRole('alert').filter({ hasText: '다른 화면에서 먼저 저장했습니다.' }).waitFor();
+      assert.equal(await stalePage.getByLabel('체험단 이름', { exact: true }).inputValue(), '다른 탭에서 수정');
+      await stalePage.getByRole('button', { name: '최신 내용 불러오기', exact: true }).click();
+      const freshDate = stalePage.getByLabel('방문일', { exact: true });
+      await stalePage.waitForFunction((latestDate) =>
+        document.querySelector('#campaign-visit')?.value === latestDate, updatedDate);
+      assert.equal(await freshDate.inputValue(), updatedDate);
+      await stalePage.getByLabel('상태', { exact: true }).selectOption('VISITED');
+      await stalePage.getByRole('button', { name: '저장', exact: true }).click();
+      await stalePage.getByText('저장했습니다.', { exact: true }).waitFor();
+      const resumedResponse = await stalePage.request.get(endpoint + '/' + replay.ids[0]);
+      assert.equal(resumedResponse.status(), 200);
+      const resumed = await resumedResponse.json();
+      assert.equal(resumed.name, name);
+      assert.equal(resumed.status, 'VISITED');
+      assert.equal(resumed.visitDate, updatedDate);
+      console.log('REGISTRATION_TICKET_CHECK passed');
+    } finally {
+      await staleContext.close();
+    }
+  }
 
   console.log('REGISTRATION_CHECK_START schedule');
   await page.getByRole('button', { name: '월간 일정', exact: true }).click();

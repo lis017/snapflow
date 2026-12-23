@@ -4,7 +4,9 @@ import com.aiworkscheduler.reminder.Reminders;
 import com.aiworkscheduler.account.AccountPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +52,13 @@ class CampaignController {
     @GetMapping
     List<Campaign> list(@AuthenticationPrincipal AccountPrincipal user) {
         return store.list(user.id());
+    }
+
+    @GetMapping("/{id}")
+    ResponseEntity<Campaign> get(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id) {
+        var campaign = store.find(user.id(), id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return ResponseEntity.ok().eTag(editionTag(campaign)).body(campaign);
     }
 
     @GetMapping("/page")
@@ -124,18 +133,32 @@ class CampaignController {
 
     @PutMapping("/{id}")
     @Transactional
-    Campaign update(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id, @Valid @RequestBody Campaign.Input input) {
+    Campaign update(@AuthenticationPrincipal AccountPrincipal user, @PathVariable long id,
+                    @Valid @RequestBody Campaign.Input input, @RequestHeader HttpHeaders headers) {
         validateDates(input);
         long owner = user.id();
         boolean enabled = reminders.lockPreference(owner);
-        var previous = store.status(owner, id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        if (!store.update(owner, id, input)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var previous = store.find(owner, id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        List<String> expectedTags;
+        try {
+            expectedTags = headers.getIfMatch();
+        } catch (IllegalArgumentException invalidTag) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        Campaign saved = input.toCampaign(id);
+        if ((headers.containsKey(HttpHeaders.IF_MATCH) && !expectedTags.contains("*")
+                && !expectedTags.contains(editionTag(previous))) || !store.update(owner, id, previous.version(), input)) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        }
+        Campaign saved = input.toCampaign(id, previous.version() + 1);
         reminders.onSave(user.getUsername(), saved, enabled);
-        if (previous != saved.status()) audit.append(owner, id, CampaignAudit.Action.STATUS_CHANGED, previous, saved.status());
+        if (previous.status() != saved.status()) {
+            audit.append(owner, id, CampaignAudit.Action.STATUS_CHANGED, previous.status(), saved.status());
+        }
         return saved;
+    }
+
+    private String editionTag(Campaign campaign) {
+        return "\"" + campaign.version() + "\"";
     }
 
     @DeleteMapping("/{id}")

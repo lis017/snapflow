@@ -19,14 +19,15 @@ import java.util.Optional;
 class CampaignStore {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private static final String COLUMNS = "id, name, status, visit_date, review_due_date, reapply_date";
+    private static final String COLUMNS = "id, name, status, visit_date, review_due_date, reapply_date, version";
     private static final RowMapper<Campaign> CAMPAIGN_ROW = (row, index) -> new Campaign(
             row.getLong("id"),
             row.getString("name"),
             Campaign.Status.valueOf(row.getString("status")),
             row.getObject("visit_date", LocalDate.class),
             row.getObject("review_due_date", LocalDate.class),
-            row.getObject("reapply_date", LocalDate.class));
+            row.getObject("reapply_date", LocalDate.class),
+            row.getLong("version"));
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -56,6 +57,11 @@ class CampaignStore {
         return jdbc.sql("SELECT status FROM campaign WHERE owner_id = :owner AND id = :id")
                 .param("owner", owner).param("id", id)
                 .query((row, index) -> Campaign.Status.valueOf(row.getString("status"))).optional();
+    }
+
+    Optional<Campaign> find(long owner, long id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM campaign WHERE owner_id = :owner AND id = :id")
+                .param("owner", owner).param("id", id).query(CAMPAIGN_ROW).optional();
     }
 
     List<Campaign> inMonth(long owner, YearMonth month) {
@@ -128,17 +134,17 @@ class CampaignStore {
                 .param("registration_key", registrationKey, Types.VARCHAR)
                 .param("fingerprint", fingerprint, Types.CHAR);
         bind(statement, input).update(key, "id");
-        return input.toCampaign(key.getKey().longValue());
+        return input.toCampaign(key.getKey().longValue(), 0);
     }
 
-    boolean update(long owner, long id, Campaign.Input input) {
+    boolean update(long owner, long id, long version, Campaign.Input input) {
         var statement = jdbc.sql("""
                 UPDATE campaign SET name = :name, status = :status,
-                    visit_date = :visit, review_due_date = :review, reapply_date = :reapply
-                WHERE id = :id AND owner_id = :owner
+                    visit_date = :visit, review_due_date = :review, reapply_date = :reapply, version = version + 1
+                WHERE id = :id AND owner_id = :owner AND version = :version
                 """)
                 .param("id", id)
-                .param("owner", owner);
+                .param("owner", owner).param("version", version);
         return bind(statement, input).update() == 1;
     }
 
