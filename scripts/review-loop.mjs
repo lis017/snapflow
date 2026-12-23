@@ -75,7 +75,7 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, sensitive, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
   let repairs = 0;
@@ -94,7 +94,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     record({ head: candidate.head, team, pr });
     if (pr.humanDecision) {
       const issue = pr.humanDecision;
-      if (issue.id === 'sensitive-change' && !sensitive?.(issue.path)) return outcome('invalid-human-decision');
+      if (issue.id === 'sensitive-change' && !candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
       if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
         || !pr.findings.some(finding => sameFinding(issue, finding))) return outcome('invalid-human-decision');
       const confirmation = confirmHuman?.(candidate, issue, pr.findings);
@@ -109,7 +109,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
       .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
     if (!blockers.length) {
-      if (sensitive && candidate.sensitive?.length) return outcome('needs-agreement');
+      if (candidate.sensitive?.length) return outcome('needs-agreement');
       return outcome(publish || verify(candidate) ? 'verified' : 'verification-failed');
     }
     if (repairs === maxRepairs) return outcome('repair-limit');
@@ -199,7 +199,6 @@ async function run(baseRef, workspace, alertSpec) {
     const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef) : null;
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     const result = await runReviewLoop({
-      sensitive: delivery ? path => protectedFiles.includes(path) : undefined,
       teamCheck(candidate) {
         worktree.assertCandidate(candidate);
         return teamReview(cwd, base, candidate.head);

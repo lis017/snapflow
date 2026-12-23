@@ -235,7 +235,6 @@ test('independent review cannot approve a protected file without matched approva
   const issue = { id: 'sensitive-change', path, line: 1, severity: 1 };
   const flow = {
     initial: { head: 'head', tree: 'tree', sensitive: [path] },
-    sensitive: file => file === path,
     teamCheck: () => ({ blocked: false, findings: [] }),
     verify: () => true,
     publish: candidate => ({ candidate, pull: { number: 8 } }),
@@ -243,6 +242,10 @@ test('independent review cannot approve a protected file without matched approva
   };
   const review = pr => (_, __, team) => ({ team, pr });
   assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [] }) })).status, 'needs-agreement');
+  assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [] }) })).status, 'needs-agreement');
+  assert.equal((await runReviewLoop({ ...flow, publish: undefined, review: review({ findings: [issue], humanDecision: issue }),
+    confirmHuman: () => ({ humanDecision: issue }),
+  })).status, 'needs-human');
   assert.equal((await runReviewLoop({ ...flow, review: review({ findings: [issue], humanDecision: issue }),
     confirmHuman: () => ({ humanDecision: issue }),
   })).status, 'needs-human');
@@ -297,7 +300,6 @@ test('a severe product decision outside protected files still needs two matching
   let calls = 0;
   const result = await runReviewLoop({
     initial: { head: 'candidate', tree: 'tree' },
-    sensitive: () => false,
     review: () => ({ team: { findings: [] }, pr: { findings: [issue], humanDecision: issue } }),
     confirmHuman() { calls++; return { humanDecision: issue }; },
     verify: () => assert.fail('Owner decision is pending'),
@@ -305,4 +307,13 @@ test('a severe product decision outside protected files still needs two matching
   });
   assert.equal(result.status, 'needs-human');
   assert.equal(calls, 1);
+});
+
+test('build and dependency metadata require owner approval', async () => {
+  const { isSensitive } = await import('../review-delivery.mjs');
+  for (const path of ['build.gradle', 'backend/build.gradle.kts', 'settings.gradle.kts',
+    'gradle/libs.versions.toml', 'gradle.properties', 'frontend/pnpm-lock.yaml', 'backend/pom.xml']) {
+    assert.equal(isSensitive(path), true, path);
+  }
+  assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
 });
