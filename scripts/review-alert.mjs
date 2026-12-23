@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 
-export async function notifyReviewAlert(spec, originalHead, candidate, finding) {
+export async function notifyReviewAlert(spec, originalHead, candidate, finding, assertEvidence) {
   const { repo, pr, recipient } = spec;
   if (!/^[a-zA-Z0-9-]+\/[\w][\w.-]*$/.test(repo) || !Number.isSafeInteger(pr) || pr < 1
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)) throw new Error('Invalid GitHub alert destination');
@@ -11,7 +11,7 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding) 
     || ![0, 1].includes(finding.severity) || !Number.isSafeInteger(finding.line) || finding.line < 1) {
     throw new Error('Invalid GitHub alert finding');
   }
-  await postReviewAlert(githubRequest(), { repo, pr, recipient }, originalHead, candidate, finding);
+  await postReviewAlert(githubRequest(), { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence);
 }
 
 export function githubRequest() {
@@ -40,12 +40,13 @@ export function githubRequest() {
   };
 }
 
-export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding) {
+export async function postReviewAlert(request, { repo, pr, recipient }, originalHead, candidate, finding, assertEvidence) {
   const marker = `<!-- snapflow-review:${originalHead}:${finding.id}:${finding.path}:${finding.line} -->`;
   const comments = `/repos/${repo}/issues/${pr}/comments`;
   const requireCurrent = async () => {
     const { data: pull } = await request(`/repos/${repo}/pulls/${pr}`);
     if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
+    assertEvidence?.(pull);
   };
   await requireCurrent();
   const { data: author } = await request('/user');

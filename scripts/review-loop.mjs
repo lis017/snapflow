@@ -319,10 +319,10 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    const remoteHead = await delivery?.alertHead();
-    if (!remoteHead) return { ...result, status: 'needs-human-local' };
+    const alert = await delivery?.alertHead();
+    if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
-    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, remoteHead, result.head, result.issue);
+    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);
     return result;
   } finally {
     rmSync(scratch, { recursive: true, force: true });

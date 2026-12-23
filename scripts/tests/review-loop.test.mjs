@@ -63,10 +63,11 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   const issue = { id: 'date-contract', severity: 1, path: 'frontend/src/date.ts', line: 12 };
   const comments = [];
   let head = 'original';
-  const request = async (path, body) => {
+  let body = 'reviewed requirements';
+  const request = async (path, input) => {
     if (path === '/user') return { data: { id: 11 } };
-    if (path === '/repos/owner/repo/pulls/21') return { data: { state: 'open', head: { sha: head } } };
-    if (body) comments.push({ user: { id: 11 }, body: body.body });
+    if (path === '/repos/owner/repo/pulls/21') return { data: { state: 'open', head: { sha: head }, body } };
+    if (input) comments.push({ user: { id: 11 }, body: input.body });
     return { data: comments };
   };
   await postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue);
@@ -75,6 +76,10 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.match(comments[0].body, /@maintainer.*P1/);
   assert.match(comments[0].body, /unpublished-candidate/);
   assert.match(comments[0].body, /현재 PR 커밋에는 반영되지 않았습니다/);
+  body = 'edited requirements';
+  await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue, pull => {
+    if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
+  }), /owner alert evidence changed/);
   head = 'new-candidate';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue), /has moved/);
   assert.equal(comments.length, 1);

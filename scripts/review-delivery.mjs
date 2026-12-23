@@ -85,6 +85,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     }
     branch = pull.head.ref;
     previous = pull.head.sha;
+    reviewedEvidence = evidenceHash(pull);
   }
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
@@ -92,7 +93,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     async alertHead() {
       if (!number) return null;
       await baseCurrent();
-      return (await inspect(previous)).head.sha;
+      const pull = await inspect(previous);
+      const assertEvidence = current => {
+        if (evidenceHash(current) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the owner alert');
+      };
+      assertEvidence(pull);
+      return { head: pull.head.sha, assertEvidence };
     },
     async publish(candidate, team) {
       const active = number ? await inspect(previous) : null;
