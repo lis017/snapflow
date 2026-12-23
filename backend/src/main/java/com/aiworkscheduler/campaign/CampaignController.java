@@ -25,12 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -128,12 +124,7 @@ class CampaignController {
         // Status and ISO dates cannot contain a newline. The free-text name comes last.
         String content = String.join("\n", input.status().name(), Objects.toString(input.visitDate(), ""),
                 Objects.toString(input.reviewDueDate(), ""), Objects.toString(input.reapplyDate(), ""), input.name().strip());
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is required by Java", exception);
-        }
+        return Campaign.fingerprint(content);
     }
 
     @PutMapping("/{id}")
@@ -151,7 +142,9 @@ class CampaignController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if ((headers.containsKey(HttpHeaders.IF_MATCH) && !expectedTags.contains("*")
-                && !expectedTags.contains(editionTag(previous))) || !store.update(owner, id, previous.version(), input)) {
+                && !expectedTags.contains(editionTag(previous))
+                && !expectedTags.contains("\"" + previous.version() + "\""))
+                || !store.update(owner, id, previous.version(), input)) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         }
         Campaign saved = input.toCampaign(id, previous.version() + 1);
@@ -163,7 +156,7 @@ class CampaignController {
     }
 
     private String editionTag(Campaign campaign) {
-        return "\"" + campaign.version() + "\"";
+        return "\"" + campaign.editTag() + "\"";
     }
 
     @DeleteMapping("/{id}")

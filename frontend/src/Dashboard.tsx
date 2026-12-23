@@ -75,10 +75,12 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
   const [stale, setStale] = useState(false);
   const inFlight = useRef(false);
   const registrationKey = useRef<string | null>(null);
+  const editTag = campaign ? campaign.editTag ?? campaign.version : undefined;
+  const needsRefresh = Boolean(campaign && editTag === undefined);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || stale || checkingMatches) return;
+    if (inFlight.current || stale || needsRefresh || checkingMatches) return;
     const form = new FormData(event.currentTarget);
     const payload: CampaignInput = {
       name: String(form.get('name')).trim(),
@@ -96,7 +98,7 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
     setError('');
     try {
       const headers = new Headers();
-      if (campaign) headers.set('If-Match', '"' + campaign.version + '"');
+      if (campaign) headers.set('If-Match', '"' + editTag + '"');
       else {
         registrationKey.current ??= crypto.randomUUID();
         headers.set('Idempotency-Key', registrationKey.current);
@@ -169,8 +171,9 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
         {draft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
           : <div className="form-grid">{fields}</div>}
         {error && <p role="alert" className="error">{error}</p>}
+        {needsRefresh && <p role="alert" className="error">현재 연결에서는 수정 내용을 확인할 수 없습니다. 최신 내용을 다시 불러와 주세요.</p>}
         <div className="actions">
-          {stale
+          {stale || needsRefresh
             ? <button type="button" className="primary" disabled={busy} onClick={reload}>최신 내용 불러오기</button>
             : <button className="primary" disabled={busy || checkingMatches}>{busy ? '저장 중…' : '저장'}</button>}
           <button type="button" disabled={busy} onClick={onCancel}>취소</button>
@@ -192,6 +195,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
+  const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
@@ -371,9 +375,14 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
             </button>)}
           </section>}
-          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id + ':' + editor.version}
+          {editor && <CampaignForm key={editor === 'new' ? 'new' : `${editor.id}:${editor.editTag ?? editor.version}:${editorReloadCount}`}
             campaign={editor === 'new' ? null : editor} draft={draft} checkingMatches={checkingMatches} onSuccess={saved}
-            onReload={(latest) => { rememberCampaign(latest); clearDraft(); setEditor(latest); }}
+            onReload={(latest) => {
+              rememberCampaign(latest);
+              clearDraft();
+              setEditor(latest);
+              setEditorReloadCount((count) => count + 1);
+            }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
