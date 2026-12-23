@@ -200,7 +200,8 @@ export function openReviewWorktree(workspace, baseRef) {
     return check.status === 0;
   };
   const receiptPath = pr => git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-verified-pr-' + pr + '.json').trim();
-  function restoreRepairRoot(root) {
+  function restoreRepairRoot(root, published) {
+    if (anchor === published) return;
     assertCandidate(candidate(anchor));
     if (!contains(root.head, anchor)) throw new Error('The local repair no longer descends from its original candidate');
     git('reset', '--keep', root.head);
@@ -367,7 +368,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);
     return result;
   } catch (error) {
-    if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot);
+    if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
     throw error;
   } finally {
     rmSync(scratch, { recursive: true, force: true });

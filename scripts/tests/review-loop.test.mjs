@@ -212,6 +212,8 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     assert.equal(git(linked, 'rev-parse', second.head + '^'), published.head);
     assert.equal(worktree.contains(worktree.initial.head, second.head), true);
     worktree.acceptPublished(second);
+    worktree.restoreRepairRoot(published, second.head);
+    assert.equal(worktree.current(), second.head);
     worktree.restoreRepairRoot(published);
     assert.equal(worktree.current(), published.head);
     assert.equal(git(linked, 'status', '--porcelain'), '');
