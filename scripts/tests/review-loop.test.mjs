@@ -289,6 +289,7 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   let landedMessage;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
+  let remoteHead = head;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
@@ -313,7 +314,7 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
     if (writes && !dropped) { dropped = true; throw new Error('lost response after GitHub merged'); }
     return { data: { state: writes ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged: !!writes, merge_commit_sha: landed,
-      head: { sha: head, ref: 'feat/demo', repo: { full_name: repo } },
+      head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
     } };
   };
@@ -321,6 +322,9 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   const receipt = { repo, pr: 8, base, head, review: 12, evidence: createHash('sha256').update(liveBody).digest('hex') };
   assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
   protectedFile = false;
+  remoteHead = 'd'.repeat(40);
+  assert.equal((await mergeReviewed(receipt, request)).status, 'candidate-moved');
+  remoteHead = head;
   liveBody = 'changed after receipt';
   assert.equal((await mergeReviewed(receipt, request)).status, 'stale-review');
   liveBody = 'reviewed acceptance';

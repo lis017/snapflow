@@ -156,13 +156,19 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, review, co
     if (!landed.data.message.split('\n').includes(marker)) throw new Error('Merged commit lacks the reviewed PR evidence');
     return { status: 'merged', sha: pull.merge_commit_sha };
   };
-  const matches = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
+  const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
-    && data.head.repo?.full_name === repo && evidenceHash(data) === evidence;
+    && data.head.repo?.full_name === repo;
+  const refreshStatus = data => {
+    if (!sameCandidate(data)) return 'candidate-moved';
+    if (evidenceHash(data) !== evidence) return 'stale-review';
+    return null;
+  };
   const { data: initial } = await request(path);
   if (initial.merged) return confirmMerged(initial);
   if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
-  if (!matches(initial)) return { status: 'stale-review' };
+  const initialStatus = refreshStatus(initial);
+  if (initialStatus) return { status: initialStatus };
   const pull = initial;
   const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
   if (posted.data.user?.id !== reviewer.data.id || posted.data.commit_id !== head
@@ -197,7 +203,8 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, review, co
     return { status: 'strict-protection-required' };
   }
   const { data: snapshot } = await request(path);
-  if (!matches(snapshot)) return { status: 'stale-review' };
+  const finalStatus = refreshStatus(snapshot);
+  if (finalStatus) return { status: finalStatus };
   if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub can still accept a concurrent PR description edit. The squash commit carries the reviewed snapshot.
   const { data: merge } = await request(path + '/merge', {
