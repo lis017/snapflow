@@ -919,22 +919,25 @@ test('an alert made obsolete during the GitHub write is marked superseded', asyn
   assert.doesNotMatch(lastBody, /@owner/);
 });
 
-test('a transient read failure after notification does not retract an owner request', async () => {
+test('a failed evidence read after posting invalidates the owner request', async () => {
   const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
   const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
   let posted = false;
+  let lastBody;
   const request = async (path, payload, method) => {
     if (path === '/user') return { data: { id: 9 } };
     if (path.endsWith('/pulls/24')) {
       if (posted) throw new Error('GitHub HTTP 503');
       return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
     }
-    assert.notEqual(method, 'PATCH');
+    if (method === 'PATCH') { lastBody = payload.body; return { data: { id: 17 } }; }
     if (payload) { posted = true; return { data: { id: 17 } }; }
     return { data: [] };
   };
   await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue), /503/);
   assert.equal(posted, true);
+  assert.match(lastBody, /효력을 잃었습니다/);
+  assert.doesNotMatch(lastBody, /담당자 판단이 필요/);
 });
 
 test('a matching prior owner record is rechecked before returning from deduplication', async () => {

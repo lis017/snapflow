@@ -101,13 +101,12 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
     : '';
   async function verifyWrite(comment) {
-    const current = await readPull();
     try {
-      assertCurrent(current);
+      await requireCurrent();
     } catch (error) {
       if (Number.isSafeInteger(comment.id) && comment.id > 0) {
         await request('/repos/' + repo + '/issues/comments/' + comment.id, {
-          body: marker + '\n검수 이후 PR이 바뀌어 이 판단 요청은 효력을 잃었습니다.',
+          body: marker + '\n현재 PR과 검수 근거의 일치를 확인할 수 없어 이 판단 요청은 효력을 잃었습니다.',
         }, 'PATCH');
       }
       throw error;
