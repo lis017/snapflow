@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -78,10 +77,9 @@ class ReminderReliabilityTests extends ReminderIntegrationSupport {
                     delivery.deliver(id);
                 });
                 assertTrue(secondStarted.await(5, TimeUnit.SECONDS));
-                assertThrows(TimeoutException.class, () -> second.get(150, TimeUnit.MILLISECONDS));
+                second.get(2, TimeUnit.SECONDS);
                 complete.countDown();
                 first.get(5, TimeUnit.SECONDS);
-                second.get(5, TimeUnit.SECONDS);
             } finally {
                 complete.countDown();
             }

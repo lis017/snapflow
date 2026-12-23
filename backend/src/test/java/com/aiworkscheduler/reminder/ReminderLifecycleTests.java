@@ -1,17 +1,28 @@
 package com.aiworkscheduler.reminder;
 
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReminderLifecycleTests extends ReminderIntegrationSupport {
@@ -84,6 +95,138 @@ class ReminderLifecycleTests extends ReminderIntegrationSupport {
         assertEquals(owner.email(), second.recipient());
         assertEquals(LocalDate.parse("2026-12-16"), second.eventDate());
         assertEquals("합성 체험단", second.campaignName());
+    }
+
+    @RepeatedTest(3)
+    void campaignCompletionDoesNotWaitForInProgressProvider() throws Exception {
+        var owner = account();
+        preference(owner, true);
+        long id = create(owner, campaign("visitDate", "2026-12-22", "SELECTED"));
+        at("2026-12-21T00:00:00Z");
+
+        var enteredProvider = new CountDownLatch(1);
+        var releaseProvider = new CountDownLatch(1);
+        when(mail.send(any())).thenAnswer(invocation -> {
+            enteredProvider.countDown();
+            assertTrue(releaseProvider.await(10, TimeUnit.SECONDS), "test did not release provider");
+            return ResendMail.Result.RETRY;
+        });
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var delivery = workers.submit(scheduler::sendDue);
+            try {
+                assertTrue(enteredProvider.await(5, TimeUnit.SECONDS), "did not reach provider");
+                long start = System.nanoTime();
+                var completion = workers.submit(() -> {
+                    change(owner, id, campaign("visitDate", "2026-12-22", "VISITED"));
+                    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                });
+                try {
+                    long elapsed = completion.get(2, TimeUnit.SECONDS);
+                    System.out.printf("REMINDER_EDIT before_provider_release=true elapsed_ms=%d%n", elapsed);
+                    assertFalse(Boolean.getBoolean("reminder.expectBlocked"));
+                } catch (TimeoutException blocked) {
+                    releaseProvider.countDown();
+                    long elapsed = completion.get(5, TimeUnit.SECONDS);
+                    System.out.printf("REMINDER_EDIT before_provider_release=false elapsed_ms=%d%n", elapsed);
+                    assertTrue(Boolean.getBoolean("reminder.expectBlocked"), "campaign edit waited for the provider");
+                }
+            } finally {
+                releaseProvider.countDown();
+            }
+            delivery.get(5, TimeUnit.SECONDS);
+        }
+
+        at("2026-12-21T00:01:00Z");
+        scheduler.sendDue();
+        verify(mail, times(1)).send(any());
+    }
+
+    @Test
+    void expiredClaimReusesTheProviderKeyAndIgnoresLateCompletion() throws Exception {
+        var user = account();
+        preference(user, true);
+        long campaignId = create(user, campaign("visitDate", "2026-12-24", "SELECTED"));
+        String due = "2026-12-23T00:00:00Z";
+        at(due);
+        long id = jobs.due(Instant.parse(due).getEpochSecond()).getFirst();
+
+        var entered = new CountDownLatch(1);
+        var resumed = new CountDownLatch(1);
+        when(mail.send(any())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            entered.countDown();
+            assertTrue(resumed.await(5, TimeUnit.SECONDS));
+            return ResendMail.Result.REJECTED;
+        }).thenReturn(ResendMail.Result.ACCEPTED);
+
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var stale = worker.submit(() -> delivery.deliver(id));
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                String diagnosis = "/api/campaigns/" + campaignId + "/reminder-diagnosis/VISIT";
+                mvc.perform(get(diagnosis).session(user.session())).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.finding").value("DELIVERY_CLAIMED"))
+                        .andExpect(jsonPath("$.evidence.nextAttemptAt").doesNotExist());
+
+                at("2026-12-23T00:01:29Z");
+                delivery.deliver(id);
+                verify(mail, times(1)).send(any());
+
+                at("2026-12-23T00:01:30Z");
+                mvc.perform(get(diagnosis).session(user.session())).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.finding").value("DELIVERY_UNCONFIRMED"))
+                        .andExpect(jsonPath("$.verdict").value("UNCONFIRMED"))
+                        .andExpect(jsonPath("$.evidence.nextAttemptAt").doesNotExist());
+                delivery.deliver(id);
+            } finally {
+                resumed.countDown();
+            }
+            stale.get(5, TimeUnit.SECONDS);
+        }
+
+        var sent = ArgumentCaptor.forClass(ReminderJobs.Job.class);
+        verify(mail, times(2)).send(sent.capture());
+        assertEquals(sent.getAllValues().getFirst().key(), sent.getAllValues().getLast().key());
+        var saved = jobs.lock(id).orElseThrow();
+        assertEquals("SENT", saved.state());
+        assertEquals(1, saved.attempts());
+    }
+
+    @Test
+    void optingOutDuringAnAcceptedSendDoesNotRepeatItAfterOptingIn() throws Exception {
+        var owner = account();
+        preference(owner, true);
+        create(owner, campaign("visitDate", "2026-12-25", "SELECTED"));
+        at("2026-12-24T00:00:00Z");
+
+        var sending = new CountDownLatch(1);
+        var releaseProvider = new CountDownLatch(1);
+        when(mail.send(any())).thenAnswer(invocation -> {
+            sending.countDown();
+            assertTrue(releaseProvider.await(5, TimeUnit.SECONDS));
+            return ResendMail.Result.ACCEPTED;
+        });
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var delivery = workers.submit(scheduler::sendDue);
+            try {
+                assertTrue(sending.await(5, TimeUnit.SECONDS));
+                var optOut = workers.submit(() -> {
+                    preference(owner, false);
+                    return null;
+                });
+                optOut.get(2, TimeUnit.SECONDS);
+            } finally {
+                releaseProvider.countDown();
+            }
+            delivery.get(5, TimeUnit.SECONDS);
+        }
+
+        preference(owner, true);
+        at("2026-12-24T00:02:00Z");
+        scheduler.sendDue();
+        verify(mail, times(1)).send(any());
     }
 
     private Map<String, String> campaign(String field, String date, String status) {

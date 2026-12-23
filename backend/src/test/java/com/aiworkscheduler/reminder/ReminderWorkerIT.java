@@ -18,12 +18,14 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -105,10 +107,14 @@ class ReminderWorkerIT {
                     assertThat(jdbc.sql("SELECT attempts FROM email_reminder WHERE campaign_name='fixture-0'")
                             .query(Integer.class).single()).isZero();
                     scheduler.sendDue();
-                    assertThat(provider.calls.get()).isEqualTo(20);
+                    assertThat(provider.calls.get()).isEqualTo(19);
+                    context.getBean(FixtureClock.class).now.set(DUE.plusSeconds(90));
+                    scheduler.sendDue();
+                    // The recovered job and the two ordinary retries are now due.
+                    assertThat(provider.calls.get()).isEqualTo(22);
                     assertThat(jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE state='SENT'")
                             .query(Integer.class).single()).isEqualTo(17);
-                    System.out.println("REMINDER_FAILURE rollback=1 sibling_calls=19 recovered_calls=20");
+                    System.out.println("REMINDER_FAILURE claim_expiry=1 sibling_calls=19 total_after_recovery=22");
                 }
             }
         }
@@ -182,9 +188,17 @@ class ReminderWorkerIT {
         }
     }
 
+    static class FixtureClock extends Clock {
+        final AtomicReference<Instant> now = new AtomicReference<>(DUE);
+
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        @Override public Instant instant() { return now.get(); }
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class ProviderFixture {
-        @Bean @Primary Clock fixtureClock() { return Clock.fixed(DUE, ZoneOffset.UTC); }
+        @Bean @Primary FixtureClock fixtureClock() { return new FixtureClock(); }
         @Bean Provider provider() { return new Provider(); }
         @Bean @Primary ResendMail syntheticMail(Provider provider) {
             var mail = mock(ResendMail.class);
