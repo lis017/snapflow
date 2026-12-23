@@ -11,7 +11,7 @@ import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence,
 const maxRepairs = 2;
 const maxInputBytes = 160_000;
 const splitPaths = output => output.split('\0').filter(Boolean);
-const findingFields = ['severity', 'path', 'line', 'message', 'impact', 'reproduction'];
+const findingFields = ['id', 'severity', 'path', 'line', 'message', 'impact', 'reproduction'];
 const humanSchema = paths => ({ anyOf: [{ type: 'null' }, {
   type: 'object', additionalProperties: false, required: ['id', 'severity', 'path', 'line'],
   properties: { id: { type: 'string' }, severity: { type: 'integer', enum: [0, 1] },
@@ -22,7 +22,7 @@ const reviewSchema = paths => ({
   properties: { reviewed: { type: 'boolean' }, humanDecision: humanSchema(paths), findings: { type: 'array', items: {
     type: 'object', additionalProperties: false, required: findingFields,
     properties: {
-      severity: { type: 'integer', enum: [0, 1, 2] }, path: { type: 'string', enum: paths },
+      id: { type: 'string' }, severity: { type: 'integer', enum: [0, 1, 2] }, path: { type: 'string', enum: paths },
       line: { type: 'integer', minimum: 1 },
       message: { type: 'string' }, impact: { type: 'string' }, reproduction: { type: 'string' },
     },
@@ -57,9 +57,11 @@ export function applyEdits(sources, report) {
 
 export function readFindings(report, changed) {
   if (!Array.isArray(report?.findings)) throw new Error('PR 리뷰 봇의 findings 배열이 누락됐습니다.');
+  const seen = new Set();
   return report.findings.map((row, index) => {
     const invalid = ['message', 'impact', 'reproduction'].filter(field =>
       typeof row?.[field] !== 'string' || !row[field].trim());
+    if (row?.id !== undefined && (!/^[a-z0-9-]{1,80}$/.test(row.id) || seen.has(row.id))) invalid.push('id');
     const line = typeof row?.line === 'string' && /^\d+$/.test(row.line) ? Number(row.line) : row?.line;
     if (![0, 1, 2].includes(row?.severity)) invalid.push('severity');
     if (!changed.has(row?.path)) invalid.push('path');
@@ -67,7 +69,8 @@ export function readFindings(report, changed) {
     if (invalid.length) {
       throw new Error(`PR 리뷰 봇 판정 ${index + 1}에 유효한 판정 필드가 누락됐습니다 (${invalid.join(', ')}).`);
     }
-    return { severity: row.severity, path: row.path, line, message: row.message, impact: row.impact, reproduction: row.reproduction };
+    if (row.id !== undefined) seen.add(row.id);
+    return { ...(row.id !== undefined && { id: row.id }), severity: row.severity, path: row.path, line, message: row.message, impact: row.impact, reproduction: row.reproduction };
   });
 }
 
@@ -101,9 +104,12 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     const issue = pr.humanDecision;
     if (issue) {
       if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
-        || !pr.findings.some(finding => sameFinding(issue, finding))) return outcome('invalid-human-decision');
+        || !pr.findings.some(finding => finding.id === issue.id && sameFinding(issue, finding))) return outcome('invalid-human-decision');
     }
-    const otherBlockers = issue ? blockers.filter(finding => !sameFinding(issue, finding)) : [];
+    const otherBlockers = issue ? blockers.filter(finding => {
+      const sameIdentity = finding.id === issue.id || (finding.bot === 'team' && issue.id !== 'sensitive-change');
+      return !sameIdentity || !sameFinding(issue, finding);
+    }) : [];
     if (issue && !otherBlockers.length) {
       if (issue.id === 'sensitive-change') {
         if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
@@ -240,7 +246,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           'Domain checks: defer durable broker publication until commit or use an outbox. Keep remote HTTP and cache calls out of DB transactions. Preserve account ownership, reminder idempotency, confirmed dates, and user confirmation before saving extraction.',
           'On sensitive files, report confirmed bugs first. If the change is otherwise ready, request owner approval using id sensitive-change, severity 1, first protected path and line 1, with a matching finding.',
           'P2: uncertain or non-blocking concern. Return an empty findings array for a pass (P3).',
-          'Set reviewed to false if you cannot review the supplied diff. Use an exact path from the schema enum and a positive candidate line number. Give evidence, impact and a concrete reproduction or code path.',
+          'Set reviewed to false if you cannot review the supplied diff. Use an exact path from the schema enum and a positive candidate line number. Use a unique lowercase slug id for each distinct finding. Give evidence, impact and a concrete reproduction or code path.',
           'Set humanDecision to null for a fixable issue or uncertain evidence. Only propose a humanDecision for a P0/P1 finding that requires a product owner to resolve a genuine conflict, or whose safe repair is outside the permitted scope. Give this decision a stable lowercase slug id and the same path, line and severity as your finding.',
           'If previousObjection is null, there is no previous objection. Otherwise evaluate it before recommending a decision again.',
           JSON.stringify({ diff: worktree.diff(candidate.head), team: team.findings, protectedFiles, failure, pull: pull && { number: pull.number, body: pull.body }, repairPaths: editable, previousObjection: objection ?? null }),

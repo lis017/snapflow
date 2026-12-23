@@ -148,6 +148,9 @@ test('reviewer must attach each finding to a changed file with concrete evidence
     impact: 'the dialog displays the prior day', reproduction: 'open an event at UTC midnight' };
   assert.deepEqual(readFindings({ findings: [finding] }, changed), [finding]);
   assert.deepEqual(readFindings({ findings: [{ ...finding, line: '7' }] }, changed), [finding]);
+  const identified = { ...finding, id: 'timezone-boundary' };
+  assert.deepEqual(readFindings({ findings: [identified] }, changed), [identified]);
+  assert.throws(() => readFindings({ findings: [identified, identified] }, changed), /id/);
   for (const malformed of [null, {}, { findings: [null] }, ...[
     { path: 'README.md' }, { severity: 3 }, { line: 0 }, { reproduction: ' ' },
   ].map(update => ({ findings: [{ ...finding, ...update }] }))]) {
@@ -601,7 +604,7 @@ test('delivery distinguishes a base move during local verification from a transp
 
 test('a routine protected approval waits until separate confirmed defects are repaired', async () => {
   const issue = { id: 'sensitive-change', severity: 1, path: '.github/workflows/pr-review.yml', line: 1 };
-  const bug = { severity: 1, path: 'frontend/src/page.ts', line: 3 };
+  const bug = { ...issue, id: 'incorrect-required-check' };
   const initial = { head: 'first', tree: 'first', sensitive: [issue.path] };
   const fixed = { ...initial, head: 'fixed', tree: 'fixed' };
   const calls = [];
