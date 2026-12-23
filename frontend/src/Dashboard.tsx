@@ -195,6 +195,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
+  const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
@@ -374,9 +375,14 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
             </button>)}
           </section>}
-          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id + ':' + (editor.editTag ?? editor.version)}
+          {editor && <CampaignForm key={editor === 'new' ? 'new' : `${editor.id}:${editor.editTag ?? editor.version}:${editorReloadCount}`}
             campaign={editor === 'new' ? null : editor} draft={draft} checkingMatches={checkingMatches} onSuccess={saved}
-            onReload={(latest) => { rememberCampaign(latest); clearDraft(); setEditor(latest); }}
+            onReload={(latest) => {
+              rememberCampaign(latest);
+              clearDraft();
+              setEditor(latest);
+              setEditorReloadCount((count) => count + 1);
+            }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
