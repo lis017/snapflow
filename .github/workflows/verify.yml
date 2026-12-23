@@ -38,6 +38,23 @@ jobs:
             export BROWSER_EXECUTABLE="$(command -v google-chrome)"
             node scripts/verify.mjs --registration-review
           fi
+      - name: Verify the isolated browser workspace
+        id: browser_workspace
+        if: steps.impact.outputs.registration == 'true'
+        run: |
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          node frontend/scripts/browser-workspace.mjs smoke
+      - name: Save browser workspace diagnostics
+        if: failure() && steps.browser_workspace.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          name: browser-workspace-diagnostics
+          path: |
+            backend/target/browser-workspace/run-*/result.json
+            backend/target/browser-workspace/run-*/server.log
+            backend/target/browser-workspace/run-*/failure.png
+            backend/target/browser-workspace/run-*/failure.aria.txt
+          retention-days: 7
       - name: Verify Jira and Confluence incident recovery against the REST fixture
         if: steps.impact.outputs.incident == 'true'
         run: node scripts/ops-incident/exercise.mjs guarded
