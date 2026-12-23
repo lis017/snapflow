@@ -348,7 +348,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
-    if (!['verified', 'merged'].includes(result.status)) process.exitCode = 1;
+    if (!['verified', 'ready-to-merge', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -142,13 +142,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
 }
 
-export async function mergeReviewed({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
+export async function checkMergeReadiness({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
   if (!repository.test(repo) || !Number.isSafeInteger(pr) || pr < 1 || !sha.test(base) || !sha.test(head) || !Number.isSafeInteger(review) || review < 1 || !/^[a-f0-9]{64}$/.test(evidence)) {
     throw new Error('Invalid review receipt');
   }
   const api = '/repos/' + repo;
   const path = api + '/pulls/' + pr;
-  const marker = 'SnapFlow-Review-Evidence: ' + evidence;
   function assertIdentity(data) {
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
@@ -158,7 +157,6 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, review, co
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
-    if (!landed.data.message.split('\n').includes(marker)) throw new Error('Merged commit lacks the reviewed PR evidence');
     return { status: 'merged', sha: pull.merge_commit_sha };
   };
   const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
@@ -198,31 +196,16 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, review, co
   if (!runs.every(run => run?.conclusion === 'success') || pull.mergeable_state !== 'clean') {
     return { status: 'checks-pending' };
   }
-  // Strict protection makes GitHub reject any current base outside the reviewed head's history.
-  // If main advances to an ancestor inside that history, the squash still yields the reviewed tree.
-  // The receipt approves that tree. It does not promise which already landed commits appear in the squash diff.
-  const { data: protection } = await request(api + '/branches/main/protection');
-  const checks = protection.required_status_checks;
-  if (!protection.enforce_admins?.enabled || !checks?.strict
-    || !['review', 'verify'].every(name => checks.contexts?.includes(name))) {
-    return { status: 'strict-protection-required' };
-  }
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
   if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  // GitHub can still accept a concurrent PR description edit. The squash commit carries the reviewed snapshot.
-  const { data: merge } = await request(path + '/merge', {
-    sha: head, merge_method: 'squash', commit_title: snapshot.title,
-    commit_message: marker + '\n\n' + (snapshot.body ?? ''),
-  }, 'PUT');
-  if (!merge.merged || !sha.test(merge.sha)) throw new Error('GitHub did not merge the reviewed SHA');
-  const { data: merged } = await request(path);
-  if (merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');
-  return confirmMerged(merged);
+  // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
+  // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
+  return { status: 'ready-to-merge' };
 }
 
-export async function resumeMerge(receipt, { merge = mergeReviewed, delay = wait, attempts = 24 } = {}) {
+export async function resumeMerge(receipt, { merge = checkMergeReadiness, delay = wait, attempts = 24 } = {}) {
   if (receipt.status !== 'verified') throw new Error('A verified two-bot receipt is required');
   for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await merge(receipt);
@@ -239,7 +222,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
     const result = await resumeMerge(receipt);
     console.log(JSON.stringify(result));
-    if (result.status !== 'merged') process.exitCode = 1;
+    if (!['ready-to-merge', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

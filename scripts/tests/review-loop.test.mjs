@@ -278,15 +278,12 @@ test('independent review cannot approve a protected file without matched approva
   })).status, 'verification-failed');
 });
 
-test('merge waits for both workflows, rejects sensitive renames and sends the exact reviewed SHA', async () => {
-  const { mergeReviewed } = await import('../review-delivery.mjs');
+test('readiness waits for both workflows and never writes to a mutable target', async () => {
+  const { checkMergeReadiness } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), landed = 'c'.repeat(40), repo = 'owner/repo';
   let protectedFile = true;
   let ready = false;
-  let strict = false;
-  let writes = 0;
-  let dropped = false;
-  let landedMessage;
+  let merged = false;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let remoteHead = head;
@@ -294,52 +291,38 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
       state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
-    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' }, message: landedMessage } };
-    if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
-      required_status_checks: { strict, contexts: ['review', 'verify'] } } };
-    if (path.endsWith('/merge')) {
-      writes++;
-      assert.equal(body.sha, head);
-      liveBody = 'edited immediately after the last read';
-      assert.equal(body.commit_message, 'SnapFlow-Review-Evidence: ' + receipt.evidence + '\n\nreviewed acceptance');
-      landedMessage = body.commit_message;
-      return { data: { merged: true, sha: landed } };
-    }
+    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
+    assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', 'pr-review'] : ['verify']).map(name => ({
       path: '.github/workflows/' + name + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8 }], status: 'completed', conclusion: 'success',
     })) } };
-    if (writes && !dropped) { dropped = true; throw new Error('lost response after GitHub merged'); }
-    return { data: { state: writes ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
-      merged: !!writes, merge_commit_sha: landed,
+    return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
+      merged, merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
     } };
   };
   const { createHash } = await import('node:crypto');
   const receipt = { repo, pr: 8, base, head, review: 12, evidence: createHash('sha256').update(liveBody).digest('hex') };
-  assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'owner-required');
   protectedFile = false;
   remoteHead = 'd'.repeat(40);
-  assert.equal((await mergeReviewed(receipt, request)).status, 'candidate-moved');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'candidate-moved');
   remoteHead = head;
   liveBody = 'changed after receipt';
-  assert.equal((await mergeReviewed(receipt, request)).status, 'stale-review');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'stale-review');
   liveBody = 'reviewed acceptance';
   reviewerId = 123;
-  assert.equal((await mergeReviewed(receipt, request)).status, 'review-record-required');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'review-record-required');
   reviewerId = 99;
-  assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
-  assert.equal(writes, 0);
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
   ready = true;
-  assert.equal((await mergeReviewed(receipt, request)).status, 'strict-protection-required');
-  assert.equal(writes, 0);
-  strict = true;
-  await assert.rejects(mergeReviewed(receipt, request), /lost response/);
-  assert.deepEqual(await mergeReviewed({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
-  assert.equal(writes, 1);
+  assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
+  merged = true;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {
