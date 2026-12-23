@@ -92,6 +92,9 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /담당자 maintainer.*P1/);
   assert.match(comments[0].body, /original/);
+  await postReviewAlert(request, spec, 'original', 'original', { ...issue, severity: 0 }, undefined, true);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /담당자 maintainer.*P0.*차단 결함 판단 요청/);
   body = 'edited requirements';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
@@ -104,6 +107,37 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.equal(comments.length, 1);
 });
 
+test('a first-bot domain violation is fixed before publication and bot two sees the repaired PR', async () => {
+  const before = { head: 'before', tree: 'one' };
+  const after = { head: 'after', tree: 'two' };
+  const policyFinding = { path: 'frontend/src/confirm.ts', line: 5, severity: 1 };
+  const order = [];
+  const result = await runReviewLoop({
+    initial: before,
+    teamCheck: () => ({ findings: [], blocked: false }),
+    verify: () => true,
+    policyReview(candidate) {
+      order.push('policy:' + candidate.head);
+      return { findings: candidate === before ? [policyFinding] : [] };
+    },
+    repair(candidate, [finding]) {
+      order.push('repair:' + candidate.head);
+      assert.equal(finding.path, policyFinding.path);
+      return after;
+    },
+    publish(candidate) {
+      order.push('publish:' + candidate.head);
+      return { candidate, pull: { number: 20 } };
+    },
+    review(candidate, _, team, pull) {
+      order.push('pr:' + candidate.head);
+      assert.equal(pull.number, 20);
+      return { team, pr: { findings: [] } };
+    },
+  });
+  assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
+  assert.equal(result.status, 'verified');
+});
 test('both bots send only blockers to repair in severity order and review the new tree', async () => {
   const original = { head: 'before', tree: '1' };
   const fixed = { head: 'after', tree: '2' };
@@ -854,14 +888,18 @@ test('a new PR is not opened when main advances during the branch push', async (
   await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
 });
 
-test('a posted review cannot yield a verified receipt after main advances', async () => {
+test('a posted review cannot yield a verified receipt after main advances or its state cannot be confirmed', async () => {
   const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
   const initial = { head, tree: 'tree' };
   let remoteBase = base;
   let superseded = false;
+  let unavailableAfterPosting = false;
   const request = async (path, input, method) => {
-    if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
+    if (path.includes('/git/ref/heads/main')) {
+      if (unavailableAfterPosting && remoteBase !== base) throw new Error('GitHub request failed (503)');
+      return { data: { object: { sha: remoteBase } } };
+    }
     if (method === 'PUT') {
       assert.match(path, /reviews\/12$/);
       assert.match(input.body, /효력을 잃었습니다/);
@@ -874,6 +912,11 @@ test('a posted review cannot yield a verified receipt after main advances', asyn
   };
   const flow = await openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial }, base, { request: ownerRequests(request) });
   await assert.rejects(flow.receipt(head), CandidateMoved);
+  assert.equal(superseded, true);
+  remoteBase = base;
+  superseded = false;
+  unavailableAfterPosting = true;
+  await assert.rejects(flow.receipt(head), /503/);
   assert.equal(superseded, true);
 });
 
@@ -919,22 +962,25 @@ test('an alert made obsolete during the GitHub write is marked superseded', asyn
   assert.doesNotMatch(lastBody, /@owner/);
 });
 
-test('a transient read failure after notification does not retract an owner request', async () => {
+test('a failed evidence read after posting invalidates the owner request', async () => {
   const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
   const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
   let posted = false;
+  let lastBody;
   const request = async (path, payload, method) => {
     if (path === '/user') return { data: { id: 9 } };
     if (path.endsWith('/pulls/24')) {
       if (posted) throw new Error('GitHub HTTP 503');
       return { data: { state: 'open', head: { sha: 'head' }, body: 'evidence' } };
     }
-    assert.notEqual(method, 'PATCH');
+    if (method === 'PATCH') { lastBody = payload.body; return { data: { id: 17 } }; }
     if (payload) { posted = true; return { data: { id: 17 } }; }
     return { data: [] };
   };
   await assert.rejects(postReviewAlert(request, spec, 'head', 'head', issue), /503/);
   assert.equal(posted, true);
+  assert.match(lastBody, /효력을 잃었습니다/);
+  assert.doesNotMatch(lastBody, /담당자 판단이 필요/);
 });
 
 test('a matching prior owner record is rechecked before returning from deduplication', async () => {
@@ -943,9 +989,10 @@ test('a matching prior owner record is rechecked before returning from deduplica
   const comments = [];
   let evidence = 'reviewed';
   let changeDuringLookup = false;
-  const request = async (path, input) => {
+  const request = async (path, input, method) => {
     if (path === '/user') return { data: { id: 1 } };
     if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: 'head' }, body: evidence } };
+    if (method === 'PATCH') { comments[0].body = input.body; return { data: comments[0] }; }
     if (input) {
       const comment = { id: 2, user: { id: 1 }, body: input.body };
       comments.push(comment);
@@ -960,6 +1007,7 @@ test('a matching prior owner record is rechecked before returning from deduplica
     if (pull.body !== 'reviewed') throw new Error('candidate evidence changed');
   }), /candidate evidence changed/);
   assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /효력을 잃었습니다/);
 });
 
 test('same-repository PRs opened by collaborators cannot enter automatic delivery', async () => {

@@ -102,7 +102,7 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, policyReview, publish, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
   let objection;
@@ -111,9 +111,16 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     const teamResult = teamCheck?.(candidate);
     let pull;
     let failedCheck = false;
+    let policy;
     if (publish && !teamResult?.blocked) {
       failedCheck = !verify(candidate);
-      if (!failedCheck) ({ candidate, pull } = await publish(candidate, teamResult));
+      if (!failedCheck) {
+        policy = await policyReview?.(candidate, objection, teamResult);
+        if (!policy?.findings.some(row => row.severity <= 1)) {
+          ({ candidate, pull } = await publish(candidate, teamResult));
+          policy = undefined;
+        }
+      }
     }
     const outsideTeamRepair = teamResult?.blocked && canRepair
       && teamResult.findings.some(row => row.severity < 2 && !canRepair(row.path));
@@ -121,12 +128,13 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     const { team, pr } = failedCheck || outsideTeamRepair
       ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
-        : await review(candidate, objection, teamResult, pull);
+        : policy ? { team: teamResult, pr: policy } : await review(candidate, objection, teamResult, pull);
     record({ head: candidate.head, team, pr });
     let blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
       ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
       .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
     const issue = pr.humanDecision;
+    if (policy && issue?.id === 'sensitive-change') return outcome('invalid-human-decision');
     if (issue) {
       if (!/^[a-z0-9-]{1,80}$/.test(issue.id) || ![0, 1].includes(issue.severity)
         || !pr.findings.some(finding => finding.id === issue.id && sameFinding(issue, finding))) return outcome('invalid-human-decision');
@@ -289,7 +297,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
   let round = 0;
   let unpublishedRoot;
   try {
-    const delivery = alertSpec ? await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote }) : null;
+    const delivery = await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote });
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     let failureOutput = '';
     function inspectPolicy(role, candidate, context) {
@@ -331,13 +339,13 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         const findings = [...deterministic.findings, ...team.findings];
         return { ...deterministic, findings, policyRules: team.policyRules, ...reviewDecision(findings) };
       },
-      publish: delivery && (async (candidate, team) => {
+      async publish(candidate, team) {
         const published = await delivery.publish(candidate, team);
         unpublishedRoot = undefined;
         return published;
-      }),
+      },
       canRepair: path => editable.includes(path),
-      readPublished: delivery && (head => delivery.readPublished(head)),
+      readPublished: head => delivery.readPublished(head),
       diagnose: (candidate, objection, team, failedCheck, pull) =>
         modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
       review: modelReview,
@@ -404,7 +412,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       },
       record: report => console.log('REVIEW_ROUND ' + JSON.stringify(report)),
     });
-    if (result.status === 'verified' && delivery) {
+    if (result.status === 'verified') {
       const record = await delivery.receipt(result.head);
       const receipt = { ...result, ...record, repo: alertSpec.repo, pr: delivery.number, base: baseRef };
       const output = worktree.receiptPath(delivery.number);
@@ -420,16 +428,16 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    if (result.issue.id === 'sensitive-change' && delivery?.number) {
+    const alert = await delivery.alertHead(result.head);
+    if (!alert) return { ...result, status: 'needs-human-local' };
+    if (result.issue.id === 'sensitive-change') {
       const ci = await delivery.protectedCI(result.head);
       if (ci !== 'ci-passed') return { ...result, status: ci };
     }
-    const alert = await delivery?.alertHead(result.head);
-    if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
-      result.issue, alert.assertEvidence, candidateDefinesCI);
+      { ...result.issue, ...result.description }, alert.assertEvidence, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
@@ -442,8 +450,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [base, workspace, alertFile, ...extra] = process.argv.slice(2);
   try {
-    if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
-    const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
+    if (!base || !workspace || !alertFile || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE DELIVERY_JSON');
+    const alert = JSON.parse(readFileSync(alertFile, 'utf8'));
+    if (!alert || typeof alert !== 'object' || Array.isArray(alert)) throw new Error('Delivery JSON must specify a GitHub pull request or branch');
     const budget = { repairs: 0, remote: {} };
     let result;
     try {

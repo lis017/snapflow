@@ -205,10 +205,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         const recorded = await inspect(head);
         if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
       } catch (error) {
-        if (error instanceof CandidateMoved || error instanceof StaleEvidence) {
-          await request(api + '/pulls/' + number + '/reviews/' + data.id,
-            { body: '이 검수 기록은 후보 또는 PR 본문이 바뀌어 효력을 잃었습니다. 최신 후보를 다시 검수합니다.' }, 'PUT');
-        }
+        await request(api + '/pulls/' + number + '/reviews/' + data.id,
+          { body: '현재 PR과 검수 근거의 일치를 확인할 수 없어 이 검수 기록은 효력을 잃었습니다.' }, 'PUT');
         throw error;
       }
       return { evidence: reviewedEvidence, review: data.id };
@@ -242,6 +240,7 @@ async function requiredCI(request, api, pull, base, head, evidence) {
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
     if (!fingerprint) {
       if (run.status !== 'completed') return { status: 'checks-pending' };
+      // An older success cannot establish whether this newer failure used the current PR body.
       if (run.conclusion !== 'success') return { status: 'ci-evidence-missing' };
       continue;
     }

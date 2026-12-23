@@ -100,36 +100,44 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const assurance = candidateDefinesCI
     ? '\n검수 코드 또는 CI 정의가 바뀌었습니다. GitHub 성공 표시는 후보의 자체 실행 결과이며, 신뢰한 CI의 독립 검증은 담당자 확인이 필요합니다.'
     : '';
-  async function verifyWrite(comment) {
-    const current = await readPull();
+  async function recheckComment(comment) {
     try {
-      assertCurrent(current);
+      await requireCurrent();
     } catch (error) {
       if (Number.isSafeInteger(comment.id) && comment.id > 0) {
         await request('/repos/' + repo + '/issues/comments/' + comment.id, {
-          body: marker + '\n검수 이후 PR이 바뀌어 이 판단 요청은 효력을 잃었습니다.',
+          body: marker + '\n현재 PR과 검수 근거의 일치를 확인할 수 없어 이 판단 요청은 효력을 잃었습니다.',
         }, 'PATCH');
       }
       throw error;
     }
   }
+  const body = [
+    marker,
+    '담당자 ' + recipient + ' · P' + finding.severity + (finding.id === 'sensitive-change'
+      ? ' 보호 변경 승인 요청. 두 봇의 합의와 현재 후보의 CI 통과를 확인했습니다.'
+      : ' 차단 결함 판단 요청. 두 봇이 결함을 확인했으며, 해결 전까지 후보는 차단 상태입니다.'),
+    '',
+    details,
+    evidence + assurance,
+    '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
+  ].join('\n');
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
     const { data, more } = await request(comments + '?per_page=100&page=' + page);
     const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
     if (previous) {
-      await requireCurrent();
-      if (previous.body.includes(evidence)) return;
+      await recheckComment(previous);
+      if (previous.body === body) return;
       const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
-        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence + assurance,
+        body,
       }, 'PATCH');
-      await verifyWrite(refreshed);
+      await recheckComment(refreshed);
       return;
     }
     if (!more) break;
   }
   await requireCurrent();
-  const { data: posted } = await request(comments, { body: marker + '\n담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity
-    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence + assurance });
-  await verifyWrite(posted);
+  const { data: posted } = await request(comments, { body });
+  await recheckComment(posted);
 }

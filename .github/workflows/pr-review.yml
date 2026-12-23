@@ -11,18 +11,6 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
       - name: Calculate PR body fingerprint
         id: fingerprint
         run: |
@@ -37,6 +25,18 @@ jobs:
         run: test -n "$EVIDENCE"
         env:
           EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
       - name: Replay review policy and automatic repair decisions
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
