@@ -40,7 +40,7 @@ class PairedRoutingEvaluationTests {
 
         baseline.provider().expect(requestTo(RESPONSES)).andExpect(jsonPath("$.model").value(PRIMARY))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).body("private provider error fixture"));
-        var missingVisit = reply(twoDates, null, twoDates.review(), null).replace("SELECTED", "APPLIED");
+        var missingVisit = reply(twoDates, null, twoDates.review(), null).replace("SELECTED", "APPLIED").replace("가상 체험단", "가상");
         success(baseline, PRIMARY, withUsage(missingVisit));
         success(baseline, PRIMARY, withUsage(reply(finalCase, finalCase.visit(), finalCase.review(), finalCase.reapply())));
 
@@ -62,7 +62,7 @@ class PairedRoutingEvaluationTests {
         String report = buffer.toString(StandardCharsets.UTF_8);
         assertTrue(report.matches("(?s).*baseline one-visit status=502 elapsed_ms=[0-9.]+ differences=unscored.*"));
         assertTrue(report.matches("(?s).*routed one-visit status=422 elapsed_ms=[0-9.]+ differences=unscored.*"));
-        assertTrue(report.contains("differences=status=WRONG,visitDate=MISSING,reviewDueDate=UNEXPECTED"));
+        assertTrue(report.contains("differences=name=WRONG,status=MISSING,visitDate=MISSING,reviewDueDate=UNEXPECTED"));
         assertTrue(report.contains("MODEL_ROUTE_LIVE_CASE baseline all-three status=200"));
         assertTrue(report.contains("MODEL_ROUTE_LIVE_CASE routed all-three status=200"));
         assertTrue(report.contains("MODEL_ROUTE_LIVE_SUMMARY baseline exact=1/3 unscored=1"));

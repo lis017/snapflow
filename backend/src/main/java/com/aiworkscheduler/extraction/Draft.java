@@ -21,11 +21,18 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         ScheduleEvidence evidence = ScheduleEvidence.from(source, reference);
         return new Draft(
                 name.value() != null && name.value().length() <= 150 && name.evidence().contains(name.value()) ? name : Field.EMPTY,
-                knownStatus(status) ? status : Field.EMPTY,
+                validatedStatus(status, source),
                 validatedDate(read(result, "visitDate", source), reference, evidence, ScheduleEvidence.Role.VISIT),
                 validatedDate(read(result, "reviewDueDate", source), reference, evidence, ScheduleEvidence.Role.REVIEW_DEADLINE),
                 validatedDate(read(result, "reapplyDate", source), reference, evidence, ScheduleEvidence.Role.REAPPLY_ELIGIBILITY)
         );
+    }
+
+    private static Field validatedStatus(Field status, String source) {
+        if (status.value() == null) return status;
+        if (!knownStatus(status)) return Field.EMPTY;
+        if (source == null || StatusEvidence.supports(status.value(), status.evidence(), source)) return status;
+        return new Field(null, status.evidence());
     }
 
     private static boolean knownStatus(Field status) {

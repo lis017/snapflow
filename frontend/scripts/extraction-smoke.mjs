@@ -246,6 +246,30 @@ try {
   await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
   assert.equal((await savedCampaigns()).length, 2);
 
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  await page.route('**/api/campaigns/extract/availability', (route) => route.fulfill({ json: { state: 'ready' } }));
+  const unconfirmed = JSON.parse(await readFile(fixture('draft-review-unconfirmed-status.json'), 'utf8'));
+  await page.route('**/api/campaigns/extract', (route) => route.fulfill({ json: unconfirmed }));
+  await textDraft();
+  const statusField = page.getByRole('table', { name: '등록 초안' }).getByLabel('상태', { exact: true });
+  assert.equal(await statusField.inputValue(), '');
+  let creates = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url() === new URL('/api/campaigns', base).href) creates++;
+  });
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  assert.equal(await statusField.evaluate((field) => field.validity.valueMissing), true);
+  assert.equal((await savedCampaigns()).length, 2);
+  assert.equal(creates, 0);
+  await page.getByRole('table', { name: '등록 초안' }).getByLabel('체험단 이름', { exact: true }).fill('상태를 확인한 가상 체험단');
+  await statusField.selectOption('SELECTED');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('heading', { name: '상태를 확인한 가상 체험단' }).waitFor();
+  assert.equal(creates, 1);
+  assert.equal((await savedCampaigns()).find((item) => item.name === '상태를 확인한 가상 체험단').status, 'SELECTED');
+  console.log('TEXT_STATUS_BROWSER unconfirmedCreates=0 explicitCreates=1');
+
+
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
   await page.getByRole('checkbox', { name: preferenceLabel }).check();
