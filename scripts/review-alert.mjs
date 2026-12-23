@@ -120,7 +120,7 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     if (!more) break;
   }
   await requireCurrent();
-  const { data: posted } = await request(comments, { body: marker + '\n@' + recipient + ' 두 봇이 같은 P' + finding.severity
+  const { data: posted } = await request(comments, { body: marker + '\n담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity
     + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence + assurance });
   await verifyWrite(posted);
 }

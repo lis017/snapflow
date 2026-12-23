@@ -76,7 +76,7 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   await postReviewAlert(request, spec, 'original', 'original', issue, undefined, true);
   assert.match(comments[0].body, /후보의 자체 실행 결과/);
   assert.equal(comments.length, 1);
-  assert.match(comments[0].body, /@maintainer.*P1/);
+  assert.match(comments[0].body, /담당자 maintainer.*P1/);
   assert.match(comments[0].body, /original/);
   body = 'edited requirements';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
@@ -891,7 +891,7 @@ test('an alert made obsolete during the GitHub write is marked superseded', asyn
     if (path === '/user') return { data: { id: 9 } };
     if (path.endsWith('/pulls/24')) return { data: { state: 'open', head: { sha: head }, body: 'evidence' } };
     if (method === 'PATCH') { lastBody = payload.body; return { data: { id: 17, body: lastBody } }; }
-    if (payload) { head = 'new'; return { data: { id: 17 } }; }
+    if (payload) { assert.doesNotMatch(payload.body, /@owner/); head = 'new'; return { data: { id: 17 } }; }
     return { data: [] };
   };
   await assert.rejects(postReviewAlert(request, spec, 'old', 'old', issue), /has moved/);
