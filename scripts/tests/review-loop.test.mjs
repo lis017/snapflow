@@ -335,7 +335,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
       conclusion: name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
-    return { data: { state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
+    return { data: { number: 8, state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },

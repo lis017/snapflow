@@ -215,7 +215,8 @@ export function openReviewWorktree(workspace, baseRef) {
     assertCandidate(root);
   }
   const current = () => anchor;
-  return { cwd, base, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  const preflight = head => git('diff', '--check', base, head, '--');
+  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
@@ -340,6 +341,10 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       },
       verify(candidate) {
         worktree.assertCandidate(candidate);
+        if (candidate.sensitive?.length) {
+          worktree.preflight(candidate.head);
+          return true;
+        }
         const result = spawnSync(process.execPath, ['scripts/verify.mjs'], {
           cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 12 * 1024 * 1024,
         });
@@ -368,6 +373,10 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
+    if (result.issue.id === 'sensitive-change' && delivery?.number) {
+      const ci = await delivery.protectedCI(result.head);
+      if (ci !== 'ci-passed') return { ...result, status: ci };
+    }
     const alert = await delivery?.alertHead(result.head);
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };

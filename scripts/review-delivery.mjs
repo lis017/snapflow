@@ -172,6 +172,17 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
+    async protectedCI(head) {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        await baseCurrent();
+        const pull = await inspect(head);
+        if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+        const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
+        if (status.status !== 'checks-pending') return status.status;
+        if (attempt < 23) await wait(15_000);
+      }
+      return 'checks-pending';
+    },
     async receipt(head) {
       await baseCurrent();
       const pull = await inspect(head);
@@ -194,6 +205,44 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       return { evidence: reviewedEvidence, review: data.id };
     },
   };
+}
+
+async function requiredCI(request, api, pull, base, head, evidence) {
+  const pr = pull.number;
+  const applicable = [];
+  for (let page = 1; ; page++) {
+    const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
+    applicable.push(...data.workflow_runs.filter(run =>
+      run.head_sha === head && run.head_branch === pull.head.ref
+      && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
+        && item.base.sha === base && item.head?.sha === head)));
+    if (!more) break;
+  }
+  const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
+  if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
+    return { status: 'ci-failed' };
+  }
+  if (verifyRun?.conclusion !== 'success') {
+    return { status: 'checks-pending' };
+  }
+  const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
+  const latestEvidence = evidenceRuns[0];
+  if (latestEvidence?.status === 'completed' && latestEvidence.conclusion !== 'success') {
+    return { status: 'ci-failed' };
+  }
+  if (latestEvidence?.status !== 'completed') return { status: 'checks-pending' };
+  let matchingEvidence = false;
+  for (const run of evidenceRuns) {
+    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
+    if (jobs.jobs.some(job => job.name === 'review'
+      && job.steps?.some(step => step.name === 'Reviewed PR body ' + evidence && step.conclusion === 'success'))) {
+      if (run.status !== 'completed') return { status: 'checks-pending' };
+      if (run.conclusion !== 'success') return { status: 'ci-failed' };
+      matchingEvidence = true;
+      break;
+    }
+  }
+  return { status: matchingEvidence ? 'ci-passed' : 'checks-pending' };
 }
 
 export async function checkMergeReadiness({ repo, pr, base, head, evidence, review, confirmOnly = false }, request = githubRequest()) {
@@ -245,43 +294,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (!more) break;
   }
   if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
-  const applicable = [];
-  for (let page = 1; ; page++) {
-    const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
-    applicable.push(...data.workflow_runs.filter(run =>
-      run.head_sha === head && run.head_branch === pull.head.ref
-      && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
-        && item.base.sha === base && item.head?.sha === head)));
-    if (!more) break;
-  }
-  const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
-  if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
-    return { status: 'ci-failed' };
-  }
-  if (verifyRun?.conclusion !== 'success' || pull.mergeable_state !== 'clean') {
-    return { status: 'checks-pending' };
-  }
-  const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
-  const latestEvidence = evidenceRuns[0];
-  if (latestEvidence?.status === 'completed' && latestEvidence.conclusion !== 'success') {
-    return { status: 'ci-failed' };
-  }
-  if (latestEvidence?.status !== 'completed') return { status: 'checks-pending' };
-  let matchingEvidence = false;
-  for (const run of evidenceRuns) {
-    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
-    if (jobs.jobs.some(job => job.name === 'review'
-      && job.steps?.some(step => step.name === 'Reviewed PR body ' + evidence && step.conclusion === 'success'))) {
-      if (run.status !== 'completed') return { status: 'checks-pending' };
-      if (run.conclusion !== 'success') return { status: 'ci-failed' };
-      matchingEvidence = true;
-      break;
-    }
-  }
-  if (!matchingEvidence) {
-    if (evidenceRuns.some(run => run.status !== 'completed')) return { status: 'checks-pending' };
-    return { status: 'checks-pending' };
-  }
+  if (pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  const ci = await requiredCI(request, api, pull, base, head, evidence);
+  if (ci.status !== 'ci-passed') return ci;
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
