@@ -312,6 +312,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let evidenceMatches = false;
   let extraBodyRun = false;
   let latestState = 'success';
+  let paginated = false;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
@@ -323,6 +324,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     if (path.endsWith('/jobs')) return { data: { jobs: [{ name: 'review', conclusion: 'success',
       steps: [{ conclusion: 'success',
         name: 'Reviewed PR body ' + (evidenceMatches && path.includes('/15/') ? receipt.evidence : 'other-body') }] }] } };
+    if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other', 'pr-review'] : ['pr-review'])] : ['verify']).map(name => ({
       id: name === 'other' ? 16 : 15, path: '.github/workflows/' + (name === 'other' ? 'pr-review' : name) + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
@@ -360,6 +362,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   latestState = 'failure';
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
   latestState = 'success';
+  paginated = true;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   evidenceMatches = false;

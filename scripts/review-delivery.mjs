@@ -214,11 +214,15 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (!more) break;
   }
   if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
-  const { data } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head);
-  const applicable = data.workflow_runs.filter(run =>
-    run.head_sha === head && run.head_branch === pull.head.ref
-    && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
-      && item.base.sha === base && item.head?.sha === head));
+  const applicable = [];
+  for (let page = 1; ; page++) {
+    const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
+    applicable.push(...data.workflow_runs.filter(run =>
+      run.head_sha === head && run.head_branch === pull.head.ref
+      && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
+        && item.base.sha === base && item.head?.sha === head)));
+    if (!more) break;
+  }
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
     return { status: 'ci-failed' };
