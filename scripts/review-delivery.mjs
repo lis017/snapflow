@@ -117,6 +117,7 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
   }
   const api = '/repos/' + repo;
   const path = api + '/pulls/' + pr;
+  const marker = 'SnapFlow-Review-Evidence: ' + evidence;
   function assertIdentity(data) {
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
@@ -126,6 +127,7 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     if (reviewed.data.tree.sha !== landed.data.tree.sha) throw new Error('Merged Git tree differs from the reviewed head');
+    if (!landed.data.message.split('\n').includes(marker)) throw new Error('Merged commit lacks the reviewed PR evidence');
     return { status: 'merged', sha: pull.merge_commit_sha };
   };
   const assertOpen = data => {
@@ -167,8 +169,12 @@ export async function mergeReviewed({ repo, pr, base, head, evidence, confirmOnl
     || !['review', 'verify'].every(name => checks.contexts?.includes(name))) {
     return { status: 'strict-protection-required' };
   }
-  await current();
-  const { data: merge } = await request(path + '/merge', { sha: head, merge_method: 'squash' }, 'PUT');
+  const snapshot = await current();
+  // GitHub can still accept a concurrent PR description edit. The squash commit carries the reviewed snapshot.
+  const { data: merge } = await request(path + '/merge', {
+    sha: head, merge_method: 'squash', commit_title: snapshot.title,
+    commit_message: marker + '\n\n' + (snapshot.body ?? ''),
+  }, 'PUT');
   if (!merge.merged || !sha.test(merge.sha)) throw new Error('GitHub did not merge the reviewed SHA');
   const { data: merged } = await request(path);
   if (merged.merge_commit_sha !== merge.sha) throw new Error('GitHub merge could not be confirmed');

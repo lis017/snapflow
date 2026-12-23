@@ -270,13 +270,18 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
   let strict = false;
   let writes = 0;
   let dropped = false;
+  let landedMessage;
+  let liveBody = 'reviewed acceptance';
   const request = async (path, body) => {
-    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' } } };
+    if (path.includes('/git/commits/')) return { data: { tree: { sha: 'same-verified-tree' }, message: landedMessage } };
     if (path.endsWith('/protection')) return { data: { enforce_admins: { enabled: true },
       required_status_checks: { strict, contexts: ['review', 'verify'] } } };
     if (path.endsWith('/merge')) {
       writes++;
       assert.equal(body.sha, head);
+      liveBody = 'edited immediately after the last read';
+      assert.equal(body.commit_message, 'SnapFlow-Review-Evidence: ' + receipt.evidence + '\n\nreviewed acceptance');
+      landedMessage = body.commit_message;
       return { data: { merged: true, sha: landed } };
     }
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
@@ -286,14 +291,14 @@ test('merge waits for both workflows, rejects sensitive renames and sends the ex
       pull_requests: [{ number: 8 }], status: 'completed', conclusion: 'success',
     })) } };
     if (writes && !dropped) { dropped = true; throw new Error('lost response after GitHub merged'); }
-    return { data: { state: writes ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1,
+    return { data: { state: writes ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged: !!writes, merge_commit_sha: landed,
       head: { sha: head, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
     } };
   };
   const { createHash } = await import('node:crypto');
-  const receipt = { repo, pr: 8, base, head, evidence: createHash('sha256').update('').digest('hex') };
+  const receipt = { repo, pr: 8, base, head, evidence: createHash('sha256').update(liveBody).digest('hex') };
   assert.equal((await mergeReviewed(receipt, request)).status, 'owner-required');
   protectedFile = false;
   assert.equal((await mergeReviewed(receipt, request)).status, 'checks-pending');
