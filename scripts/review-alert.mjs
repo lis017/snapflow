@@ -114,7 +114,9 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   }
   const body = [
     marker,
-    '담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity + ' 건에 담당자 판단이 필요하다고 확인했습니다.',
+    '담당자 ' + recipient + ' · P' + finding.severity + (finding.id === 'sensitive-change'
+      ? ' 보호 변경 승인 요청. 두 봇의 합의와 현재 후보의 CI 통과를 확인했습니다.'
+      : ' 차단 결함 판단 요청. 두 봇이 결함을 확인했으며, 해결 전까지 후보는 차단 상태입니다.'),
     '',
     details,
     evidence + assurance,

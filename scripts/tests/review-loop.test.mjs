@@ -94,7 +94,7 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
   assert.match(comments[0].body, /original/);
   await postReviewAlert(request, spec, 'original', 'original', { ...issue, severity: 0 }, undefined, true);
   assert.equal(comments.length, 1);
-  assert.match(comments[0].body, /담당자 maintainer.*P0/);
+  assert.match(comments[0].body, /담당자 maintainer.*P0.*차단 결함 판단 요청/);
   body = 'edited requirements';
   await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
