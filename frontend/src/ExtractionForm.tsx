@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -109,14 +109,25 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
+  const pending = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pending.current?.abort(), []);
+
+  function leave(action: () => void) {
+    pending.current?.abort();
+    action();
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending.current) return;
     const data = new FormData(event.currentTarget);
     if (mode === 'text' && !String(data.get('text') ?? '').trim()) {
       setError('분석할 문자를 입력해 주세요.');
       return;
     }
+    const request = new AbortController();
+    pending.current = request;
     setBusy(true);
     setError('');
     try {
@@ -130,12 +141,16 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         }
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
-      onDraft(await api<Draft>('/campaigns/extract', { method: 'POST', body: data }));
+      if (request.signal.aborted) return;
+      const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
+      if (!request.signal.aborted) onDraft(draft);
     } catch (cause) {
+      if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError(errorMessage(cause));
     } finally {
-      setBusy(false);
+      pending.current = null;
+      if (!request.signal.aborted) setBusy(false);
     }
   }
 
@@ -169,8 +184,8 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
             {busy ? '분석 중…' : '분석하고 검토하기'}
           </button>
-          <button type="button" disabled={busy} onClick={onManual}>직접 등록</button>
-          <button type="button" disabled={busy} onClick={onCancel}>취소</button>
+          <button type="button" onClick={() => leave(onManual)}>직접 등록</button>
+          <button type="button" onClick={() => leave(onCancel)}>취소</button>
         </div>
       </form>
     </section>

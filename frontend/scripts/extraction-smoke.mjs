@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const { SMOKE_BASE_URL, BROWSER_EXECUTABLE } = process.env;
+const { SMOKE_BASE_URL, BROWSER_EXECUTABLE, EXTRACTION_WAIT_BASELINE } = process.env;
+const baselineWait = EXTRACTION_WAIT_BASELINE === '1';
 if (!SMOKE_BASE_URL || !BROWSER_EXECUTABLE) {
   throw new Error('Set SMOKE_BASE_URL and BROWSER_EXECUTABLE for an isolated local app.');
 }
@@ -23,13 +24,25 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   let submitted;
+  let hold;
   await page.route('**/api/campaigns/extract', async (route) => {
     const request = route.request();
     submitted = {
       contentType: request.headers()['content-type'],
       base64: request.postDataBuffer().toString('base64'),
     };
-    await route.fulfill({ json: draft });
+    if (hold) {
+      const current = hold;
+      current.started();
+      await current.release;
+      try {
+        await route.fulfill({ json: draft });
+      } finally {
+        current.finished();
+      }
+    } else {
+      await route.fulfill({ json: draft });
+    }
   });
 
   await page.goto(base.href);
@@ -38,11 +51,15 @@ try {
   await page.getByLabel('비밀번호', { exact: true }).fill(randomUUID());
   await page.getByRole('button', { name: '가입하고 시작하기' }).click();
 
-  async function textDraft() {
+  async function requestTextDraft() {
     await page.getByRole('button', { name: 'AI로 등록' }).click();
     await page.getByLabel('문자 내용').fill(source);
     await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
     await page.getByRole('button', { name: '분석하고 검토하기' }).click();
+  }
+
+  async function textDraft() {
+    await requestTextDraft();
     await page.getByRole('heading', { name: 'AI 초안 확인' }).waitFor();
   }
 
@@ -50,6 +67,47 @@ try {
     const response = await page.request.get(new URL('/api/campaigns', base).href);
     assert.equal(response.status(), 200);
     return response.json();
+  }
+
+  const draftHeading = page.getByRole('heading', { name: 'AI 초안 확인' });
+  for (const action of ['취소', '직접 등록']) {
+    const started = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    hold = { started: started.resolve, release: released.promise, finished: finished.resolve };
+    const extraction = (request) => request.url().endsWith('/api/campaigns/extract');
+    const submitted = page.waitForRequest(extraction);
+    await requestTextDraft();
+    await submitted;
+    await started.promise;
+    const button = page.getByRole('button', { name: action, exact: true });
+    const available = await button.isEnabled();
+    try {
+      assert.equal(available, !baselineWait);
+      if (!baselineWait) {
+        const [aborted] = await Promise.all([
+          page.waitForEvent('requestfailed', { predicate: extraction }),
+          button.click(),
+        ]);
+        assert.match(aborted.failure().errorText, /ERR_ABORTED/);
+        if (action === '취소') await page.getByRole('button', { name: 'AI로 등록' }).waitFor();
+        else await page.getByRole('heading', { name: '체험단 등록', exact: true }).waitFor();
+      }
+    } finally {
+      released.resolve();
+    }
+    await finished.promise;
+    hold = undefined;
+    if (baselineWait) await draftHeading.waitFor();
+    else assert.equal(await draftHeading.count(), 0);
+    assert.deepEqual(await savedCampaigns(), []);
+    console.log('EXTRACTION_WAIT_REPLAY ' + JSON.stringify({
+      mode: baselineWait ? 'baseline' : 'guarded', action, availableWhilePending: available,
+      draftAfterRelease: await draftHeading.isVisible(), savedBeforeConfirmation: 0,
+    }));
+    if (baselineWait || action === '직접 등록') {
+      await page.getByRole('button', { name: '취소', exact: true }).click();
+    }
   }
 
   await textDraft();
@@ -127,7 +185,7 @@ try {
   await page.getByRole('status').filter({ hasText: '이메일 알림을 껐습니다.' }).waitFor();
 
   assert.deepEqual(pageErrors, []);
-  console.log('Browser fixture passed: draft, explicit save, duplicate review, image mask, manual fallback, and reminder setting persistence');
+  console.log('Browser fixture passed: cancel and manual fallback during extraction, draft, explicit save, duplicate review, image mask, and reminder setting persistence');
 } finally {
   await browser.close();
 }
