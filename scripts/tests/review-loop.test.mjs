@@ -360,6 +360,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   liveBody = 'edited after the merge';
   reviewerId = 123;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-unverified', sha: landed });
+  reviewerId = 99;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
   landedTree = 'different-tree';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),

@@ -118,6 +118,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       return { head: pull.head.sha, assertEvidence };
     },
     async publish(candidate, team) {
+      await baseCurrent();
       const active = number ? await inspect(previous) : null;
       const reviewedBody = active ? active.body : body;
       if (active && !Object.hasOwn(active, 'body')) throw new Error('GitHub PR body is unavailable');
@@ -126,7 +127,6 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       const packet = reviewPacket({ head: candidate.head, body: reviewedBody }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
-      await baseCurrent();
       if (candidate.head !== previous) {
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
         const published = locallyCommitted ? candidate : worktree.materialize(candidate);
@@ -135,6 +135,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         }
         // Keep a clean local repair SHA before an ambiguous network write.
         worktree.acceptPublished(published);
+        if (number && evidenceHash(await inspect(previous)) !== evidenceHash(active)) {
+          throw new StaleEvidence('PR evidence changed just before pushing a repair');
+        }
         push(worktree.cwd, repo, branch, published.head, previous);
         previous = published.head;
         pin.head = previous;
@@ -179,6 +182,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
+    if (!await hasReviewRecord()) return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     const reviewedTreeMatches = reviewed.data.tree.sha === landed.data.tree.sha;
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
