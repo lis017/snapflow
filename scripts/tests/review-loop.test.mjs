@@ -682,3 +682,21 @@ test('owner-decision confirmation receives the exact published PR evidence', asy
   });
   assert.equal(result.status, 'needs-human');
 });
+
+test('multiple protected defects do not suppress independent confirmation of a genuine exception', async () => {
+  const issue = { id: 'conflicting-approved-contract', severity: 1, path: '.github/workflows/verify.yml', line: 3 };
+  const other = { id: 'deployment-approval', severity: 1, path: 'deploy/manifest.yml', line: 5 };
+  const result = await runReviewLoop({
+    initial: { head: 'head', tree: 'tree', sensitive: [issue.path, other.path] },
+    review: () => ({ team: { findings: [] }, pr: { findings: [issue, other], humanDecision: issue } }),
+    canRepair: () => false,
+    confirmHuman: (_, proposal, findings) => {
+      assert.deepEqual(findings, [issue, other]);
+      return { humanDecision: proposal };
+    },
+    verify: () => true,
+    repair: () => assert.fail('Protected defects cannot be edited automatically'),
+  });
+  assert.equal(result.status, 'needs-human');
+  assert.equal(result.issue, issue);
+});

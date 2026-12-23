@@ -110,7 +110,8 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       const sameIdentity = finding.id === issue.id || (finding.bot === 'team' && issue.id !== 'sensitive-change');
       return !sameIdentity || !sameFinding(issue, finding);
     }) : [];
-    if (issue && !otherBlockers.length) {
+    const editableOthers = canRepair ? otherBlockers.filter(finding => canRepair(finding.path)) : otherBlockers;
+    if (issue && (!otherBlockers.length || (issue.id !== 'sensitive-change' && !editableOthers.length))) {
       if (issue.id === 'sensitive-change') {
         if (team.blocked || failedCheck || (!publish && !verify(candidate))) return outcome('verification-failed');
         if (!candidate.sensitive?.includes(issue.path)) return outcome('invalid-human-decision');
@@ -123,7 +124,11 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       objection = confirmation?.reason || 'The second bot did not confirm the same issue needs an owner decision.';
       continue;
     }
-    if (otherBlockers.length) blockers = otherBlockers;
+    if (otherBlockers.length) blockers = editableOthers.length ? editableOthers : otherBlockers;
+    else if (canRepair) {
+      const editableBlockers = blockers.filter(finding => canRepair(finding.path));
+      if (editableBlockers.length) blockers = editableBlockers;
+    }
     if (!blockers.length) {
       if (failedCheck) return outcome('verification-failed');
       if (candidate.sensitive?.length) return outcome('needs-agreement');
