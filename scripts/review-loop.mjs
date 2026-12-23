@@ -5,8 +5,8 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
-import { githubRequest, notifyReviewAlert } from './review-alert.mjs';
-import { isSensitive, openDelivery, resumeMerge } from './review-delivery.mjs';
+import { notifyReviewAlert } from './review-alert.mjs';
+import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence } from './review-delivery.mjs';
 
 const maxRepairs = 2;
 const maxInputBytes = 160_000;
@@ -201,7 +201,7 @@ function runCodex({ cwd, scratch, name, prompt, schema }) {
   return JSON.parse(readFileSync(output, 'utf8'));
 }
 
-async function run(baseRef, workspace, alertSpec, refreshBody = true) {
+async function runOnce(baseRef, workspace, alertSpec) {
   const worktree = openReviewWorktree(workspace, baseRef);
   const { cwd, base, editable } = worktree;
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
@@ -295,13 +295,7 @@ async function run(baseRef, workspace, alertSpec, refreshBody = true) {
       } catch (error) {
         return { ...receipt, status: 'merge-pending', reason: error.message.split('\n')[0], receipt: output };
       }
-      if (settlement.status === 'stale-review' && refreshBody) {
-        const request = githubRequest();
-        const { data: current } = await request('/repos/' + receipt.repo + '/pulls/' + receipt.pr);
-        if (current.state === 'open' && current.head.sha === receipt.head && current.base.sha === receipt.base) {
-          return await run(baseRef, workspace, { ...alertSpec, pr: receipt.pr }, false);
-        }
-      }
+      if (settlement.status === 'stale-review') throw new StaleEvidence('PR changed during merge polling');
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
@@ -319,7 +313,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     if (!base || !workspace || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE [ALERT_JSON]');
     const alert = alertFile ? JSON.parse(readFileSync(alertFile, 'utf8')) : null;
-    const result = await run(base, workspace, alert);
+    const result = await recheckEvidence(() => runOnce(base, workspace, alert));
     console.log('REVIEW_RESULT ' + JSON.stringify(result));
     if (!['verified', 'merged'].includes(result.status)) process.exitCode = 1;
   } catch (error) {

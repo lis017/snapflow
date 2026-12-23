@@ -12,6 +12,17 @@ const sha = /^[a-f0-9]{40}$/;
 const repository = /^[\w.-]+\/[\w.-]+$/;
 const ref = /^[\w.-]+(?:\/[\w.-]+)*$/;
 const sensitive = /^(?:\.github\/|AGENTS\.md$|scripts\/|infra\/|deploy\/|gitops\/|k8s\/|gradle\/|\.mvn\/)|(?:^|\/)(?:db\/migration|auth|security)(?:\/|$)|(?:^|\/)(?:application[^/]*\.(?:ya?ml|properties)|pom\.xml|(?:mvnw|gradlew)(?:\.cmd|\.bat)?|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle\.lockfile|libs\.versions\.toml|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|Dockerfile[^/]*|compose[^/]*\.ya?ml)$/i;
+export class StaleEvidence extends Error {}
+
+export async function recheckEvidence(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof StaleEvidence)) throw error;
+    return run();
+  }
+}
+
 export const isSensitive = path => sensitive.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
@@ -99,14 +110,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         number = data.number;
       }
       const pull = await inspect(previous);
-      if (pull.body !== (active?.body ?? body)) throw new Error('PR evidence changed during publication');
+      if (pull.body !== (active?.body ?? body)) throw new StaleEvidence('PR evidence changed during publication');
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
     async receipt(head) {
       await baseCurrent();
       const pull = await inspect(head);
-      if (evidenceHash(pull) !== reviewedEvidence) throw new Error('PR evidence changed after review');
+      if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed after review');
       await request(api + '/pulls/' + number + '/reviews', {
         commit_id: head, event: 'COMMENT', body: '팀 규칙·독립 PR 검수·수용 검증 통과 · ' + head + '\n검수 본문 SHA-256 · ' + reviewedEvidence,
       });

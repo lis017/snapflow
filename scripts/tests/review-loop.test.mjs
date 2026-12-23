@@ -472,3 +472,19 @@ test('production merge polling uses a saved receipt and surfaces blocked results
   }), { status: 'ci-failed' });
   await assert.rejects(resumeMerge({ status: 'needs-human' }), /verified two-bot/);
 });
+
+test('an evidence change between publishing and recording a review reruns the same delivery once', async () => {
+  const { recheckEvidence, StaleEvidence } = await import('../review-delivery.mjs');
+  let count = 0;
+  assert.equal(await recheckEvidence(async () => {
+    if (++count === 1) throw new StaleEvidence('PR evidence changed after review');
+    return 'fresh-review';
+  }), 'fresh-review');
+  assert.equal(count, 2);
+  count = 0;
+  await assert.rejects(recheckEvidence(async () => {
+    count++;
+    throw new StaleEvidence('PR evidence is still changing');
+  }), /still changing/);
+  assert.equal(count, 2);
+});
