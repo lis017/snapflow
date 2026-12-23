@@ -64,7 +64,7 @@ async function boot(jar, dbPort) {
     }, 'Spring did not report its HTTP port');
     assert.notEqual(port, -1, output);
     const base = 'http://127.0.0.1:' + port;
-    await until(async () => (await fetch(base + '/api/auth/options')).ok, 'Spring did not accept HTTP');
+    await until(async () => (await fetch(base + '/api/auth/options', { signal: AbortSignal.timeout(2_000) })).ok, 'Spring did not accept HTTP');
     return { process, base };
   } catch (error) {
     throw new Error(output, { cause: startError ?? error });
@@ -73,8 +73,8 @@ async function boot(jar, dbPort) {
 
 async function stop(process) {
   if (process.exitCode !== null || process.signalCode !== null || !process.pid) return;
-  const exited = once(process, 'exit');
-  process.kill();
+  const exited = once(process, 'exit', { signal: AbortSignal.timeout(10_000) });
+  process.kill('SIGKILL');
   await exited;
 }
 
@@ -119,7 +119,7 @@ const claims = id => sql('SELECT id, state, delivery_key, delivery_claim_token, 
   + 'FROM email_reminder WHERE kind = "VISIT" AND campaign_id = ' + id).split('\t');
 
 try {
-  docker(['run', '--rm', '-d', '--name', database, '-p', '127.0.0.1::3306',
+  docker(['run', '-d', '--name', database, '-p', '127.0.0.1::3306',
     '-e', 'MYSQL_ROOT_PASSWORD=fixture-root', '-e', 'MYSQL_DATABASE=scheduler',
     '-e', 'MYSQL_USER=fixture', '-e', 'MYSQL_PASSWORD=fixture-db', 'mysql:8.4.13']);
   owned = true;
