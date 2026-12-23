@@ -22,11 +22,19 @@ export function githubRequest() {
   }).match(/^password=(.+)$/m)?.[1].trim();
   if (!credentials) throw new Error('GitHub credential unavailable');
   return async (path, body, method = 'POST') => {
-    const response = await fetch(`https://api.github.com${path}`, {
+    const send = () => fetch(`https://api.github.com${path}`, {
       headers: { Authorization: `Bearer ${credentials}`, Accept: 'application/vnd.github+json',
         'User-Agent': 'snapflow-two-bot-review', ...(body && { 'Content-Type': 'application/json' }) },
       ...(body && { method, body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
+    let response;
+    try {
+      response = await send();
+    } catch (error) {
+      if (body || !['TypeError', 'TimeoutError'].includes(error.name)) throw error;
+      // A build can outlive the connection used to read the PR before verification.
+      response = await send();
+    }
     if (!response.ok) throw new Error(`GitHub request failed (${response.status})`);
     return { data: await response.json(), more: response.headers.get('link')?.includes('rel="next"') };
   };
