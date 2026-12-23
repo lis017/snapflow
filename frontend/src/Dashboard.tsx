@@ -45,6 +45,20 @@ function CampaignField({ id, label, draft, children }: {
   return <div className="field"><label htmlFor={id}>{label}</label>{children}</div>;
 }
 
+// v1 field order is shared with the registration metrics collector.
+function draftReview(draft: Draft, payload: CampaignInput) {
+  const disposition = (suggested: string | null, confirmed: string | null) => {
+    if (suggested === confirmed) return suggested === null ? 'A' : 'K';
+    if (suggested === null) return 'F';
+    return confirmed === null ? 'R' : 'C';
+  };
+  return 'v1.' + disposition(draft.name.value?.trim() || null, payload.name)
+    + disposition(draft.status.value, payload.status)
+    + disposition(draft.visitDate.value, payload.visitDate)
+    + disposition(draft.reviewDueDate.value, payload.reviewDueDate)
+    + disposition(draft.reapplyDate.value, payload.reapplyDate);
+}
+
 function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, onCancel, onSignedOut }: {
   campaign: Campaign | null;
   draft: Draft | null;
@@ -79,11 +93,16 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
     setBusy(true);
     setError('');
     try {
-      if (!campaign) registrationKey.current ??= crypto.randomUUID();
+      const headers = new Headers();
+      if (campaign) headers.set('If-Match', '"' + campaign.version + '"');
+      else {
+        registrationKey.current ??= crypto.randomUUID();
+        headers.set('Idempotency-Key', registrationKey.current);
+        if (draft) headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
+      }
       const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
         method: campaign ? 'PUT' : 'POST',
-        headers: campaign ? { 'If-Match': '"' + campaign.version + '"' }
-          : registrationKey.current ? { 'Idempotency-Key': registrationKey.current } : undefined,
+        headers,
         body: JSON.stringify(payload),
       });
       onSuccess(saved);

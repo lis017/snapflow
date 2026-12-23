@@ -2,6 +2,8 @@ package com.aiworkscheduler;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -11,6 +13,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -25,6 +31,8 @@ class SchedulerApplicationTests {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcClient jdbc;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired MeterRegistry meters;
 
     @Test
     void staleCampaignEditCannotReplaceAnEarlierSave() throws Exception {
@@ -327,6 +335,59 @@ class SchedulerApplicationTests {
         System.out.println("AUDIT_RESULT {\"mode\":\"rollback\",\"injectedAuditWriteFailures\":1,"
                 + "\"campaignTransitionRolledBack\":1,\"auditRowsFromFailedWrite\":0,\"newTransitionsAfterRetry\":1}");
     }
+
+    @Test
+    void draftConfirmationCountsACommittedRegistrationOnlyOnce() throws Exception {
+        var owner = signUpAndLogin("draft-confirmation@example.test");
+        var registrationKey = UUID.randomUUID().toString();
+        String input = """
+                {"name":"synthetic draft","status":"APPLIED","reviewDueDate":"2027-02-02","reapplyDate":"2027-02-05"}
+                """;
+        String header = "X-SnapFlow-Draft-Review";
+        String metric = "snapflow.extraction.confirmations";
+        double before = draftConfirmations(metric);
+
+        var result = new TransactionTemplate(transactions).execute(status -> {
+            try {
+                var response = mvc.perform(write(post("/api/campaigns"), owner)
+                        .header("Idempotency-Key", registrationKey).header(header, "v1.KKRCF")
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                        .andExpect(status().isCreated()).andReturn().getResponse();
+                assertEquals(before, draftConfirmations(metric));
+                status.setRollbackOnly();
+                return response.getStatus();
+            } catch (Exception e) {
+                throw new AssertionError("Could not exercise registration inside a rollback", e);
+            }
+        });
+        assertEquals(201, result);
+        assertEquals(before, draftConfirmations(metric));
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(content().json("[]"));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(write(post("/api/campaigns"), owner)
+                    .header("Idempotency-Key", registrationKey).header(header, "v1.KKRCF")
+                    .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isCreated());
+            assertEquals(before + 1, draftConfirmations(metric));
+        }
+        mvc.perform(write(post("/api/campaigns"), owner)
+                .header("Idempotency-Key", registrationKey).header(header, "v1.KKRCF")
+                .contentType(MediaType.APPLICATION_JSON).content(input.replace("synthetic draft", "changed payload")))
+                .andExpect(status().isConflict());
+
+        mvc.perform(write(post("/api/campaigns"), owner)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .header(header, "v1.KKRCF", "v1.KKKKA")
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isCreated());
+        mvc.perform(write(post("/api/campaigns"), owner).header(header, "v1.KKRCF")
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isCreated());
+        assertEquals(before + 1, draftConfirmations(metric));
+    }
+
+    private double draftConfirmations(String name) {
+        return meters.find(name).counters().stream().mapToDouble(Counter::count).sum();
+    }
+
 
     private long reminderRows(long campaignId) {
         return jdbc.sql("SELECT COUNT(*) FROM email_reminder WHERE campaign_id = :id")

@@ -42,11 +42,14 @@ class CampaignController {
     private final CampaignStore store;
     private final Reminders reminders;
     private final CampaignAudit audit;
+    private final DraftConfirmationMetrics draftMetrics;
 
-    CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit) {
+    CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit,
+                       DraftConfirmationMetrics draftMetrics) {
         this.store = store;
         this.reminders = reminders;
         this.audit = audit;
+        this.draftMetrics = draftMetrics;
     }
 
     @GetMapping
@@ -85,7 +88,8 @@ class CampaignController {
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     Campaign create(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody Campaign.Input input,
-                    @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+                    @RequestHeader(name = "Idempotency-Key", required = false) String key,
+                    @RequestHeader HttpHeaders headers) {
         validateDates(input);
         String registrationKey = registrationKey(key);
         String fingerprint = registrationKey == null ? null : registrationFingerprint(input);
@@ -105,6 +109,7 @@ class CampaignController {
         Campaign saved = store.insert(owner, input, registrationKey, fingerprint);
         reminders.onSave(user.getUsername(), saved, enabled);
         audit.append(owner, saved.id(), CampaignAudit.Action.CREATED, null, saved.status());
+        if (registrationKey != null) draftMetrics.recordOnCommit(headers.get("X-SnapFlow-Draft-Review"));
         return saved;
     }
 
