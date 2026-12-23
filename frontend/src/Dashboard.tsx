@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
@@ -14,6 +14,23 @@ function Evidence({ field }: { field?: DraftField }) {
   if (!field) return null;
   if (!field.evidence) return <span className="field-evidence">AI가 확인하지 못했습니다.</span>;
   return <span className="field-evidence">{field.value ? '근거' : '확인 필요'} · {field.evidence}</span>;
+}
+
+function CampaignField({ id, label, draft, children }: {
+  id: string;
+  label: string;
+  draft?: DraftField;
+  children: ReactNode;
+}) {
+  if (draft) {
+    return (
+      <tr>
+        <th scope="row"><label htmlFor={id}>{label}</label></th>
+        <td>{children}<Evidence field={draft} /></td>
+      </tr>
+    );
+  }
+  return <div className="field"><label htmlFor={id}>{label}</label>{children}</div>;
 }
 
 function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSignedOut }: {
@@ -87,41 +104,36 @@ function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSigned
     }
   }
 
+  const fields = (
+    <>
+      <CampaignField id="campaign-name" label="체험단 이름" draft={draft?.name}>
+        <input id="campaign-name" name="name" defaultValue={draft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
+      </CampaignField>
+      <CampaignField id="campaign-status" label="상태" draft={draft?.status}>
+        <select id="campaign-status" name="status" defaultValue={draft?.status.value ?? campaign?.status ?? (draft ? '' : 'APPLIED')} required>
+          {draft && <option value="" disabled>상태 선택</option>}
+          {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </CampaignField>
+      <CampaignField id="campaign-visit" label="방문일" draft={draft?.visitDate}>
+        <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.visitDate.value ?? campaign?.visitDate ?? ''} />
+      </CampaignField>
+      <CampaignField id="campaign-review" label="리뷰 마감일" draft={draft?.reviewDueDate}>
+        <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
+      </CampaignField>
+      <CampaignField id="campaign-reapply" label="재지원 가능일" draft={draft?.reapplyDate}>
+        <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
+      </CampaignField>
+    </>
+  );
+
   return (
     <section className="panel" aria-labelledby="editor-title">
       <h2 id="editor-title">{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
       {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
       <form onSubmit={save}>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="campaign-name">체험단 이름</label>
-            <input id="campaign-name" name="name" defaultValue={draft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
-            <Evidence field={draft?.name} />
-          </div>
-          <div className="field">
-            <label htmlFor="campaign-status">상태</label>
-            <select id="campaign-status" name="status" defaultValue={draft?.status.value ?? campaign?.status ?? (draft ? '' : 'APPLIED')} required>
-              {draft && <option value="" disabled>상태 선택</option>}
-              {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <Evidence field={draft?.status} />
-          </div>
-          <div className="field">
-            <label htmlFor="campaign-visit">방문일</label>
-            <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.visitDate.value ?? campaign?.visitDate ?? ''} />
-            <Evidence field={draft?.visitDate} />
-          </div>
-          <div className="field">
-            <label htmlFor="campaign-review">리뷰 마감일</label>
-            <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
-            <Evidence field={draft?.reviewDueDate} />
-          </div>
-          <div className="field">
-            <label htmlFor="campaign-reapply">재지원 가능일</label>
-            <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
-            <Evidence field={draft?.reapplyDate} />
-          </div>
-        </div>
+        {draft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
+          : <div className="form-grid">{fields}</div>}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions">
           {stale

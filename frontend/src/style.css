@@ -82,6 +82,10 @@ input, select, textarea {
 .extraction-tabs, .draft-note, .duplicate-warning { margin-bottom: .8rem; }
 .extraction-fields, .mask-controls { display: grid; gap: .65rem; }
 .mask-controls { justify-items: start; }
+.draft-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.draft-table th, .draft-table td { text-align: left; vertical-align: top; padding: .55rem .25rem; }
+.draft-table th { width: 34%; }
+.draft-table .field-evidence { display: block; margin-top: .25rem; }
 .field-evidence { color: var(--muted); font-size: .8rem; font-weight: 400; overflow-wrap: anywhere; }
 .duplicate-warning > button { margin-top: .45rem; margin-right: .4rem; }
 .screenshot-preview:not([hidden]) {
