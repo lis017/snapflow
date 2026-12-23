@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reviewDecision, severityLabels } from './review-severity.mjs';
 
 const scanner = fileURLToPath(new URL('./TransactionPolicy.java', import.meta.url));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
@@ -65,7 +66,7 @@ export function teamReview(cwd, baseRef, headRef) {
       rmSync(scratch, { recursive: true, force: true });
     }
   }
-  return { base, head, javaFiles: files.length, findings, blocked: findings.some(row => row.severity <= 1) };
+  return { base, head, javaFiles: files.length, findings, ...reviewDecision(findings) };
 }
 
 export function reviewPacket({ head, body }, team) {
@@ -99,7 +100,11 @@ export function reviewPacket({ head, body }, team) {
   if (!verification.some(line => /^\s*-\s+재현:\s+\S/.test(line) && !line.includes('실행한 명령 또는 현재 후보의 CI 결과 위치'))) {
     missing.push('재현 명령 또는 검증 결과 위치 누락');
   }
-  return { head, readyForHuman: missing.length === 0, missing };
+  const findings = missing.map(message => ({
+    severity: message === '팀 검수 P0/P1 미해결' && team.severity === 0 ? 0 : 1, message,
+  }));
+  const decision = reviewDecision(findings);
+  return { head, readyForHuman: !decision.blocked, missing, findings, ...decision };
 }
 
 function summary(text) {
@@ -114,15 +119,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   if (mode === 'team') {
     const report = teamReview(process.cwd(), first, second);
-    const rows = report.findings.map(row => `- P${row.severity} \`${row.path}:${row.line}\` ${row.receiver}.${row.operation}`);
-    summary(['### Team policy', `Candidate \`${report.head}\``, ...rows, '- P3 범위는 변경된 Java의 직접 호출입니다.'].join('\n'));
+    const rows = report.findings.map(row => `- P${row.severity} ${severityLabels[row.severity]} \`${row.path}:${row.line}\` ${row.receiver}.${row.operation}`);
+    summary(['### Team policy', `Candidate \`${report.head}\``, `P${report.severity} ${report.label}`,
+      ...rows, '- 검사 범위는 변경된 Java의 직접 호출입니다.'].join('\n'));
     if (process.env.TEAM_REVIEW_RESULT) writeFileSync(process.env.TEAM_REVIEW_RESULT, JSON.stringify(report) + '\n');
     if (report.blocked) process.exitCode = 1;
   } else {
     const event = JSON.parse(readFileSync(first, 'utf8'));
     const team = JSON.parse(readFileSync(second, 'utf8'));
     const report = reviewPacket({ head: event.pull_request.head.sha, body: event.pull_request.body }, team);
-    summary(['### PR review packet', `Candidate \`${report.head}\``,
+    summary(['### PR review packet', `Candidate \`${report.head}\``, `P${report.severity} ${report.label}`,
       ...(report.readyForHuman ? ['- 판단·검증 기록이 있어 최종 검토할 수 있습니다.'] : report.missing.map(item => '- ' + item))].join('\n'));
     if (!report.readyForHuman) process.exitCode = 1;
   }
