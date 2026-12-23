@@ -90,8 +90,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
   return {
     get number() { return number; },
-    async alertHead() {
-      if (!number) return null;
+    async alertHead(candidate) {
+      if (!number || candidate !== previous) return null;
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {

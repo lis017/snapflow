@@ -319,7 +319,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    const alert = await delivery?.alertHead();
+    const alert = await delivery?.alertHead(result.head);
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head, result.issue, alert.assertEvidence);

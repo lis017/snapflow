@@ -70,14 +70,14 @@ test('the GitHub alert posts once and skips a stale candidate', async () => {
     if (input) comments.push({ user: { id: 11 }, body: input.body });
     return { data: comments };
   };
-  await postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue);
-  await postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue);
+  await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue), /requires the reviewed candidate/);
+  await postReviewAlert(request, spec, 'original', 'original', issue);
+  await postReviewAlert(request, spec, 'original', 'original', issue);
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /@maintainer.*P1/);
-  assert.match(comments[0].body, /unpublished-candidate/);
-  assert.match(comments[0].body, /현재 PR 커밋에는 반영되지 않았습니다/);
+  assert.match(comments[0].body, /original/);
   body = 'edited requirements';
-  await assert.rejects(postReviewAlert(request, spec, 'original', 'unpublished-candidate', issue, pull => {
+  await assert.rejects(postReviewAlert(request, spec, 'original', 'original', issue, pull => {
     if (pull.body !== 'reviewed requirements') throw new Error('owner alert evidence changed');
   }), /owner alert evidence changed/);
   head = 'new-candidate';
