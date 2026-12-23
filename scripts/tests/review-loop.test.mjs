@@ -311,6 +311,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let landedTree = 'same-verified-tree';
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
+  let removeReviewDuringCI = false;
   let remoteHead = head;
   let runBase = base;
   let evidenceMatches = false;
@@ -326,9 +327,12 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
-    if (path.endsWith('/jobs')) return { data: { jobs: [{ name: 'review', conclusion: 'success',
+    if (path.endsWith('/jobs')) {
+      if (removeReviewDuringCI) reviewerId = 123;
+      return { data: { jobs: [{ name: 'review', conclusion: 'success',
       steps: [{ conclusion: 'success',
         name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
+    }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? ['verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
       id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name === 'verify' ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
@@ -371,6 +375,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
   failedSameBody = false;
   paginated = true;
+  removeReviewDuringCI = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'review-record-required');
+  reviewerId = 99;
+  removeReviewDuringCI = false;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
   evidenceMatches = false;
