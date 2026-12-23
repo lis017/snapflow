@@ -41,6 +41,22 @@ class ModelRoutingReplayTests {
         }
     }
 
+    @Test
+    void applicationInvitationGoesStraightToThePrimaryModel() throws Exception {
+        var sample = new Sample("invitation", "[가상 체험단] 신청 안내\n방문일: 2026-12-26",
+                "2026-12-26", null, null, "primary");
+        var builder = RestClient.builder();
+        var provider = MockRestServiceServer.bindTo(builder).build();
+        var meters = new SimpleMeterRegistry();
+        expect(provider, PRIMARY, reply(sample, sample.visit(), null, null).replace("SELECTED", "APPLIED").replace("선정", "신청"));
+        var result = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters)
+                .extract(sample.source(), null, REFERENCE, () -> {});
+        provider.verify();
+        assertEquals(0, calls(meters, "economy"));
+        assertEquals(1, calls(meters, "primary"));
+        assertNull(result.status().value());
+    }
+
     static List<Sample> samples() {
         return List.of(
                 sample("one-visit", "방문일: 2026-12-26", "2026-12-26", null, null, "economy"),

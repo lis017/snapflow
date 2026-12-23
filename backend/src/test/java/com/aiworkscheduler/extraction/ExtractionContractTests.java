@@ -2,6 +2,7 @@ package com.aiworkscheduler.extraction;
 
 import com.aiworkscheduler.account.AccountPrincipal;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.startsWith;
@@ -163,6 +165,61 @@ class ExtractionContractTests {
         mvc.perform(multipart(ROUTE).param("text", source)).andExpect(status().isBadGateway())
                 .andExpect(MockMvcResultMatchers.content().string(""));
     }
+
+    @Test
+    void textStatusRequiresAnAffirmativeSourceClause() throws Exception {
+        record Scenario(String text, String inferred, String quote, boolean keep) {}
+        var scenarios = List.of(
+                new Scenario("[가상 체험단] 선정 안내", "SELECTED", "선정", true),
+                new Scenario("신청이 완료되었습니다.", "APPLIED", "신청", true),
+                new Scenario("방문 완료", "VISITED", "방문 완료", true),
+                new Scenario("리뷰 작성 완료", "REVIEW_COMPLETED", "리뷰 작성 완료", true),
+                new Scenario("상태: 신청", "APPLIED", "신청", true),
+                new Scenario("[가상 체험단] 선정되었습니다. 방문일은 2026-12-20입니다.", "SELECTED", "선정되었습니다.", true),
+                new Scenario("선정 안내", "APPLIED", "선정", false),
+                new Scenario("신청 안내", "APPLIED", "신청", false),
+                new Scenario("리뷰 완료 예정", "REVIEW_COMPLETED", "리뷰 완료", false),
+                new Scenario("미선정 안내", "SELECTED", "선정", false),
+                new Scenario("선정되었습니다?", "SELECTED", "선정되었습니다", false),
+                new Scenario("방문 완료. 리뷰 완료.", "VISITED", "방문 완료", false),
+                new Scenario("선정되었습니다. 이후 선정이 취소되었습니다.", "SELECTED", "선정되었습니다", false),
+                new Scenario("선정되었습니다. 이후 선정을 취소했습니다.", "SELECTED", "선정되었습니다", false),
+                new Scenario("[선정 가상 체험단] 방문일: 2026-12-20", "SELECTED", "선정", false),
+                new Scenario("방문 완료", "VISITED", "완료", false));
+        var json = new ObjectMapper();
+        for (Scenario scenario : scenarios) {
+            var envelope = (ObjectNode) json.readTree(
+                    fixture("responses-completed.json").getContentAsString(StandardCharsets.UTF_8));
+            var part = (ObjectNode) envelope.at("/output/0/content/0");
+            var fields = (ObjectNode) json.readTree(part.path("text").asText());
+            fields.set("status", json.createObjectNode().put("value", scenario.inferred()).put("evidence", scenario.quote()));
+            part.put("text", fields.toString());
+            provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(envelope.toString(), MediaType.APPLICATION_JSON));
+        }
+        boolean baseline = Boolean.getBoolean("extraction.status.baseline");
+        for (Scenario scenario : scenarios) {
+            var response = mvc.perform(multipart(ROUTE).param("text", scenario.text())).andExpect(status().isOk());
+            if (baseline || scenario.keep()) {
+                response.andExpect(MockMvcResultMatchers.jsonPath("$.status.value").value(scenario.inferred()));
+            } else {
+                response.andExpect(MockMvcResultMatchers.jsonPath("$.status.value").isEmpty())
+                        .andExpect(MockMvcResultMatchers.jsonPath("$.status.evidence").value(scenario.quote()));
+            }
+        }
+        System.out.printf("TEXT_STATUS_EVIDENCE baseline=%s valid=6/6 unsupported_filled=%d/10%n", baseline, baseline ? 10 : 0);
+    }
+
+    @Test
+    void rejectedStatusMatchesTheBrowserReviewFixture() throws Exception {
+        String envelope = fixture("responses-completed.json").getContentAsString(StandardCharsets.UTF_8)
+                .replace("SELECTED", "APPLIED");
+        provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(envelope, MediaType.APPLICATION_JSON));
+        mvc.perform(multipart(ROUTE).param("text", source).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.content().json(
+                        fixture("draft-review-unconfirmed-status.json").getContentAsString(StandardCharsets.UTF_8), true));
+    }
+
 
     private static MockMultipartFile sampleImage() throws IOException {
         var bytes = new ByteArrayOutputStream();
