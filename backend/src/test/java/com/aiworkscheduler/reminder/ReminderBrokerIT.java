@@ -12,6 +12,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -45,6 +46,8 @@ import static org.mockito.Mockito.when;
 class ReminderBrokerIT {
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4.13");
     private static final CyclicBarrier OVERLAP = Boolean.getBoolean("broker.it.overlap") ? new CyclicBarrier(2) : null;
+    // Both applications configure the same JVM Logback context during startup and cleanup.
+    private static final Object CONTEXT_LIFECYCLE = new Object();
 
     @BeforeAll
     static void startDatabase() throws SQLException {
@@ -113,12 +116,12 @@ class ReminderBrokerIT {
     private void compare(String mode, GenericContainer<?> broker, String brokerAddress) throws Exception {
         long start = System.nanoTime();
         String schema = "broker" + mode;
-        try (var context = new SpringApplicationBuilder(SchedulerApplication.class, MailFixture.class).run(
-                "--spring.config.location=file:src/main/resources/application.properties",
-                "--spring.datasource.url=" + jdbcUrl(schema), "--spring.datasource.username=" + schema,
-                "--spring.datasource.password=" + MYSQL.getPassword(), "--server.port=-1",
-                "--app.reminders.scheduler-enabled=false", "--app.reminder-events.initial-delay=PT1H",
-                "--app.reminder-events.mode=" + mode, brokerAddress)) {
+        var context = startContext(mode, schema, brokerAddress);
+        try (AutoCloseable closeContext = () -> {
+            synchronized (CONTEXT_LIFECYCLE) {
+                context.close();
+            }
+        }) {
             var jdbc = context.getBean(JdbcClient.class);
             var jobs = context.getBean(ReminderJobs.class);
             var outbox = context.getBean(ReminderOutbox.class);
@@ -235,6 +238,17 @@ class ReminderBrokerIT {
                     mode, received(jdbc, baseline.id()) ? 1 : 0, after - before, TimeUnit.NANOSECONDS.toMillis(resumed - outageStart), recoveredMs);
         }
         System.out.printf("BROKER_IT phase=scenario mode=%s elapsed_ms=%d%n", mode, millisSince(start));
+    }
+
+    private static ConfigurableApplicationContext startContext(String mode, String schema, String brokerAddress) {
+        synchronized (CONTEXT_LIFECYCLE) {
+            return new SpringApplicationBuilder(SchedulerApplication.class, MailFixture.class).run(
+                    "--spring.config.location=file:src/main/resources/application.properties",
+                    "--spring.datasource.url=" + jdbcUrl(schema), "--spring.datasource.username=" + schema,
+                    "--spring.datasource.password=" + MYSQL.getPassword(), "--server.port=-1",
+                    "--app.reminders.scheduler-enabled=false", "--app.reminder-events.initial-delay=PT1H",
+                    "--app.reminder-events.mode=" + mode, brokerAddress);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)
