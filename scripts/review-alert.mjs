@@ -112,15 +112,22 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
       throw error;
     }
   }
+  const body = [
+    marker,
+    '담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity + ' 건에 담당자 판단이 필요하다고 확인했습니다.',
+    '',
+    details,
+    evidence + assurance,
+  ].join('\n');
   const { data: author } = await request('/user');
   for (let page = 1; ; page++) {
     const { data, more } = await request(comments + '?per_page=100&page=' + page);
     const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
     if (previous) {
       await requireCurrent();
-      if (previous.body.includes(evidence)) return;
+      if (previous.body === body) return;
       const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
-        body: marker + '\n두 봇이 수정된 PR 근거에서 동일한 담당자 판단을 확인했습니다.\n\n' + details + '\n' + evidence + assurance,
+        body,
       }, 'PATCH');
       await verifyWrite(refreshed);
       return;
@@ -128,7 +135,6 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     if (!more) break;
   }
   await requireCurrent();
-  const { data: posted } = await request(comments, { body: marker + '\n담당자 ' + recipient + ' · 두 봇이 같은 P' + finding.severity
-    + ' 건에 담당자 판단이 필요하다고 확인했습니다.\n\n' + details + '\n' + evidence + assurance });
+  const { data: posted } = await request(comments, { body });
   await verifyWrite(posted);
 }
