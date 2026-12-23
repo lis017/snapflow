@@ -78,7 +78,7 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, publish, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
   let objection;
@@ -93,8 +93,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     }
     const outsideTeamRepair = teamResult?.blocked && canRepair
       && teamResult.findings.some(row => row.severity < 2 && !canRepair(row.path));
+    if (failedCheck || outsideTeamRepair) pull = await readPublished?.(candidate.head);
     const { team, pr } = failedCheck || outsideTeamRepair
-      ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck) ?? { findings: [] } }
+      ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
         : await review(candidate, objection, teamResult, pull);
     record({ head: candidate.head, team, pr });
@@ -270,8 +271,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       },
       publish: delivery && ((candidate, team) => delivery.publish(candidate, team)),
       canRepair: path => editable.includes(path),
-      diagnose: (candidate, objection, team, failedCheck) =>
-        modelReview(candidate, objection, team, null, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
+      readPublished: delivery && (head => delivery.readPublished(head)),
+      diagnose: (candidate, objection, team, failedCheck, pull) =>
+        modelReview(candidate, objection, team, pull, failedCheck ? failureOutput : 'team policy blocker outside repair scope').pr,
       review: modelReview,
       confirmHuman(candidate, issue, findings, pull) {
         worktree.assertCandidate(candidate);

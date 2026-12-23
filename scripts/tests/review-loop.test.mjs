@@ -581,13 +581,21 @@ test('a reproducible prepublication failure is repaired before the PR is updated
 
 test('a team blocker outside edit scope can reach independent owner confirmation', async () => {
   const issue = { id: 'protected-contract', severity: 0, path: 'backend/src/main/java/security/App.java', line: 8 };
+  const published = { number: 8, body: 'The acceptance criteria for the published PR' };
   const result = await runReviewLoop({
     initial: { head: 'head', tree: 'tree', sensitive: [issue.path] },
     teamCheck: () => ({ blocked: true, findings: [issue] }),
     canRepair: () => false,
     publish: () => assert.fail('A failing team rule must not be published'),
-    diagnose: () => ({ findings: [issue], humanDecision: issue }),
-    confirmHuman: () => ({ humanDecision: issue }),
+    readPublished: head => { assert.equal(head, 'head'); return published; },
+    diagnose: (_, __, ___, ____, evidence) => {
+      assert.equal(evidence, published);
+      return { findings: [issue], humanDecision: issue };
+    },
+    confirmHuman: (_, __, ___, evidence) => {
+      assert.equal(evidence, published);
+      return { humanDecision: issue };
+    },
     repair: () => assert.fail('A protected source edit cannot be automatic'),
     review: () => assert.fail('The normal PR review has no published candidate'),
   });
