@@ -209,7 +209,8 @@ export function openReviewWorktree(workspace, baseRef) {
   }
   const hasLocation = (head, issue) => {
     if (!changed(head).has(issue.path)) return false;
-    const source = [head, base].find(ref => git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path));
+    const source = [head, base].find(ref => /^[0-7]+ blob /.test(
+      git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path)));
     return !!source && issue.line <= git('show', source + ':' + issue.path).replace(/\r?\n$/, '').split(/\r?\n/).length;
   };
   function materialize(expected) {

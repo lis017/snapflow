@@ -123,7 +123,7 @@ test('pre-PR domain blocker must be repaired before publication and an independe
   assert.deepEqual(result, { status: 'verified', head: 'confirmed-date', repairs: 2 });
 });
 
-test('a real git rename selects both policy areas and resolves a removed source line without making it editable', () => {
+test('Git rename and file-to-directory changes preserve removed source locations', () => {
   const home = mkdtempSync(join(tmpdir(), 'snapflow-policy-test-'));
   const repo = join(home, 'repo');
   const workspace = join(home, 'candidate');
@@ -139,12 +139,15 @@ test('a real git rename selects both policy areas and resolves a removed source 
     git(repo, 'config', 'user.name', 'Review Fixture');
     git(repo, 'config', 'commit.gpgsign', 'false');
     write(repo, extraction);
+    const replaced = 'review-source.txt';
+    writeFileSync(join(repo, replaced), 'source line\n'.repeat(8));
     git(repo, 'add', '-A');
     git(repo, 'commit', '-m', 'base');
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
-    git(workspace, 'rm', extraction);
+    git(workspace, 'rm', extraction, replaced);
+    write(workspace, replaced + '/child.txt');
     git(workspace, 'add', '-A');
     git(workspace, 'commit', '-m', 'move fixture');
     const worktree = openReviewWorktree(workspace, base);
@@ -154,6 +157,8 @@ test('a real git rename selects both policy areas and resolves a removed source 
     assert.deepEqual(worktree.editable, [reminder]);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 2 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 8 }), true);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 9 }), false);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
