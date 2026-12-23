@@ -9,6 +9,16 @@ assert.ok(['blind', 'guarded'].includes(mode) && !extra.length);
 const guarded = mode === 'guarded' ? await import('../../ops-opensearch/rollover.mjs') : undefined;
 const image = 'opensearchproject/opensearch:2.19.4';
 const docker = (...args) => execFileSync('docker', args, { encoding:'utf8', timeout:30000 }).trim();
+
+function prepareImage() {
+  try {
+    execFileSync('docker', ['image', 'inspect', image], { timeout:30_000, stdio:'ignore' });
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    execFileSync('docker', ['pull', image], { timeout:180_000, stdio:'inherit' });
+  }
+}
+
 const name = 'snapflow-os-' + randomUUID();
 let owned = false;
 
@@ -118,8 +128,10 @@ async function trial(search, round) {
   console.log(JSON.stringify({ mode, round, ...metrics, cutoverWithMismatch: true }));
 }
 
+prepareImage();
+
 try {
-  docker('run','--rm','-d','--name',name,'--cpus','2','--memory','1200m','--publish','127.0.0.1::9200',
+  docker('run','--pull=never','--rm','-d','--name',name,'--cpus','2','--memory','1200m','--publish','127.0.0.1::9200',
     '-e','discovery.type=single-node','-e','DISABLE_SECURITY_PLUGIN=true','-e','DISABLE_INSTALL_DEMO_CONFIG=true',
     '-e','OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m',image);
   owned = true;
