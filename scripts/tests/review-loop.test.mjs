@@ -336,6 +336,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   artifactMatches = true;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
   merged = true;
+  artifactMatches = false;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'checks-pending' });
+  artifactMatches = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged', sha: landed });
   liveBody = 'edited before manual merge';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request), { status: 'merged-unverified' });
