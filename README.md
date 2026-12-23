@@ -56,6 +56,8 @@ node scripts/verify.mjs frontend
 
 착수 시 [측정 양식](docs/measurements/task-template.md)에 수용 기준, 작업 범위, 유형과 난이도를 기록한다. 검증 결과와 측정값은 작업 기록에 남긴다.
 
+README와 공개 포트폴리오 문서의 내용 수정은 [문서 전용 Verify의 범위와 재현](docs/measurements/public-docs-verification.md)에서 확인할 수 있다.
+
 ## 공개 스테이징
 
 [Kubernetes 배포, 자동 스모크 테스트와 롤백 검증](deploy/kubernetes/README.md)
