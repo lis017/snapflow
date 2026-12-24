@@ -135,7 +135,12 @@ test('prepares a batch and runs independent tasks before their dependent', async
   git(repo, 'config', 'user.name', 'Queue fixture');
   git(repo, 'config', 'user.email', 'fixture@example.invalid');
   git(repo, 'config', 'commit.gpgsign', 'false');
-  git(repo, 'commit', '--allow-empty', '-qm', 'fixture base');
+  mkdirSync(join(repo, 'docs', 'measurements'), { recursive: true });
+  for (const id of ['alpha', 'beta', 'after']) {
+    writeFileSync(join(repo, 'docs', 'measurements', id + '.md'), 'Initial note\n');
+  }
+  git(repo, 'add', 'docs');
+  git(repo, 'commit', '-qm', 'fixture base');
   const base = git(repo, 'rev-parse', 'HEAD');
   const prepare = fileURLToPath(new URL('../prepare-task-queue.mjs', import.meta.url));
   const manifest = join(root, 'manifest.json');
@@ -143,7 +148,7 @@ test('prepares a batch and runs independent tasks before their dependent', async
     id, dependsOn, goal: 'Write a synthetic result', level: 'quick', author: 'fixture',
     requirements: [{ id: 'result', text: 'Write the task id' }],
     criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-    scope: [id + '.txt'], resources: [], dependencies: [],
+    scope: ['docs/measurements/' + id + '.md'], resources: [], dependencies: [],
     budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
   });
   const submit = (id, tasks, parent = root) => {
