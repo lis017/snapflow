@@ -1,5 +1,36 @@
 # 개인 개발 작업 명세와 무인 검수 큐
 
+## 여러 작업을 한 번에 준비하기
+
+저장소에서 작업 목록 JSON을 하나 작성한다. 기존 `task.json` 예시에서 `worktree`와
+`base`를 뺀 객체를 작업별로 `tasks`에 넣는다. 배치 최상위에는 고유한
+`id`, 작업들이 공유하는 전체 40자리 기준 커밋 `base`, `tasks` 배열을 둔다.
+예를 들어 `provider`와 `independent`의 `dependsOn`은 빈 배열로 두고,
+`consumer`에는 `"dependsOn": ["provider"]`를 적는다. 같은 DB나 포트를 쓰는
+작업에 동일한 `resources` 이름을 넣으면 동시에 실행되지 않는다.
+
+```powershell
+$queueHome = Join-Path $env:LOCALAPPDATA 'SnapFlowTaskQueues'
+New-Item -ItemType Directory -Force -Path $queueHome | Out-Null
+$batch = node scripts/prepare-task-queue.mjs C:/path/to/batch.json $queueHome | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '작업 큐 준비 실패' }
+node scripts/run-task-queue.mjs $batch.queue 3 3600
+Get-Content -LiteralPath (Join-Path $batch.queue 'report.json') -Raw
+```
+
+준비 명령은 의존성 ID와 순환을 검사하고 `queue/<배치 ID>/<작업 ID>` 브랜치와
+전용 worktree를 만든다. 모든 작업의 `pin`을 마친 뒤에만 `batch-<배치 ID>/queue`를
+공개한다. 작업별 경로나 브랜치는 준비 결과에서 확인할 수 있다. 준비만으로 모델을
+호출하지 않는다. 준비를 다시 할 때는 새 배치 ID를 사용하고, 이미 준비된 작업을
+재개할 때는 같은 `run-task-queue.mjs` 명령을 실행한다. 큐는 완료된 후보를
+다시 작업자에게 보내지 않는다.
+
+`dependsOn`은 큐 실행 순서를 뜻한다. 선행 작업의 Git 변경을 후속 브랜치로
+자동 전달하지 않는다. 코드 계약을 공유하는 경우 이미 반영된 공통 기준 SHA를
+사용하거나, 선행 작업을 끝낸 뒤 해당 커밋을 기준으로 후속 배치를 준비한다.
+준비 중 프로세스가 강제 종료되면 `.preparing`과 이미 생성한 worktree가 남을 수
+있다. 그 경로를 실행기에 넘기지 말고, 상태를 확인한 뒤 새 배치 ID로 준비한다.
+
 ## 사용 흐름
 
 1. 여러 개발 목표나 ChatGPT 대화를 그대로 전달한다. 요구사항과 수용 기준을 좋은 문장으로 다시 써서 넘길 필요는 없다. 작업을 받는 Codex가 원본의 결정·요구사항·금지 범위·미결정 사항을 구분하고, 요구사항별 ID와 수용 기준을 만든다. 구현 전에 문제 재현과 기준선을 남긴다.

@@ -101,6 +101,14 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
   return { output, tokens: telemetry.usage?.total ?? null };
 }
 
+export function validateWorkerBudget({ workerSeconds, tokens, repairs } = {}) {
+  if (!Number.isSafeInteger(workerSeconds) || workerSeconds < 1 || workerSeconds > 28800
+    || !Number.isSafeInteger(tokens) || tokens < 1
+    || !Number.isSafeInteger(repairs) || repairs < 0 || repairs > 2) {
+    throw new Error('Specify workerSeconds (1–28800), tokens and repairs (0–2)');
+  }
+}
+
 export async function runQueue(queueDir, execute = codexWorker, { concurrency = 3, runSeconds = 8 * 3600, integrationDir } = {}) {
   const queue = resolve(queueDir);
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 15) throw new Error('Concurrency must be 1–15');
@@ -127,12 +135,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         history.spentSeconds = history.reservedThroughSeconds;
         delete history.reservedThroughSeconds;
       }
+      validateWorkerBudget(spec.budget);
       const { workerSeconds, tokens, repairs } = spec.budget;
-      if (!Number.isSafeInteger(workerSeconds) || workerSeconds < 1 || workerSeconds > 28800
-        || !Number.isSafeInteger(tokens) || tokens < 1
-        || !Number.isSafeInteger(repairs) || repairs < 0 || repairs > 2) {
-        throw new Error('Specify workerSeconds (1–28800), tokens and repairs (0–2)');
-      }
       const brief = decision('spec', dir);
       let status = current(task);
       const startHead = status.head;
