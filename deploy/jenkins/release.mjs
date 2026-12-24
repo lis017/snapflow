@@ -74,4 +74,3 @@ try {
   }
   throw releaseError;
 }
-
