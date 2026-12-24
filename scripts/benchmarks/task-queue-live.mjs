@@ -15,8 +15,8 @@ mkdirSync(queue);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 const put = (path, contents) => writeFileSync(join(repo, path), contents);
 const tasks = [
-  { id: 'short-doc', level: 'quick', file: 'note.md', check: 'diff',
-    task: 'Replace the single placeholder line in note.md with exactly: Run node --test before integration.',
+  { id: 'short-doc', level: 'auto', file: 'README.md', check: 'diff',
+    task: 'Replace the single placeholder line in README.md with exactly: Run node --test before integration.',
     cases: [['normal', 'The exact instruction replaces the placeholder']] },
   { id: 'validate-slots', level: 'feature', file: 'slots.mjs', check: 'node-test',
     task: 'Implement normalizeSlots(input) in slots.mjs. Return an integer for simple ASCII decimal digit strings from 1 through 12 inclusive, including leading zeros. Return null for anything else. Preserve the export and change only slots.mjs.',
@@ -32,7 +32,7 @@ try {
   git(repo, 'config', 'user.email', 'fixture@example.invalid');
   git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'core.autocrlf', 'false');
-  put('note.md', 'TODO\n');
+  put('README.md', 'TODO\n');
   put('slots.mjs', 'export const normalizeSlots = input => Number(input);\n');
   put('slots.test.mjs', `import assert from 'node:assert/strict';
 import { normalizeSlots } from './slots.mjs';
@@ -61,7 +61,7 @@ assert.equal(normalizeSlots('12'), 12);
   const result = await runQueue(queue, undefined, { concurrency: 2, runSeconds: 240 });
   console.log(JSON.stringify({ case: 'live-codex-queue', tokenBudget, ...result }));
   assert.ok(result.tasks.every(task => task.status === 'ready'));
-  assert.equal(git(join(root, 'short-doc'), 'show', 'HEAD:note.md'), 'Run node --test before integration.');
+  assert.equal(git(join(root, 'short-doc'), 'show', 'HEAD:README.md'), 'Run node --test before integration.');
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
 } finally {
   rmSync(root, { recursive: true, force: true });
