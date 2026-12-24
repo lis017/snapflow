@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { runQueue } from '../run-task-queue.mjs';
+import { approveBudget, runQueue } from '../run-task-queue.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const runner = new URL('../run-task-queue.mjs', import.meta.url).href;
@@ -108,7 +108,7 @@ test('a terminated supervisor does not grant the same worker time twice', async 
     }));
     execFileSync(process.execPath, [gate, 'pin', task]);
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      import { runQueue } from ${JSON.stringify(runner)};
+      import { approveBudget, runQueue } from ${JSON.stringify(runner)};
       await runQueue(process.argv[1], async () => process.exit(86));
     `, queue], { encoding: 'utf8', timeout: 30_000 });
     assert.equal(child.status, 86, child.stderr);
@@ -120,8 +120,9 @@ test('a terminated supervisor does not grant the same worker time twice', async 
     let resumedCalls = 0;
     const resumed = await runQueue(queue, async () => { resumedCalls++; return { tokens: 0 }; });
     assert.equal(resumedCalls, 0, 'the restarted supervisor reused the reserved worker seconds');
-    assert.equal(resumed.tasks[0].status, 'blocked');
+    assert.equal(resumed.tasks[0].status, 'approval-needed');
     assert.equal(resumed.tasks[0].reason, 'Worker wall-time budget exhausted');
+    assert.equal(resumed.tasks[0].accountedTokens, 100);
     assert.equal(git(worktree, 'rev-parse', 'HEAD'), base);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -195,7 +196,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     supervisor = fixtureProcess(`
       import { writeFileSync } from "node:fs";
       import { join } from "node:path";
-      import { runQueue } from RUNNER_URL;
+      import { approveBudget, runQueue } from RUNNER_URL;
       await runQueue(process.argv[1], async ({ spec, leaseEnv }) => {
         writeFileSync(join(spec.worktree, "README.md"), spec.id + "\\n");
         if (spec.id === "done") return { tokens: 7 };
@@ -235,6 +236,10 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
       assert.notEqual(status(id), 'ready');
     }
     const committedHead = git(join(root, 'committed'), 'rev-parse', 'HEAD');
+    const paused = await runQueue(queue, async () => assert.fail('unknown usage must require approval'));
+    const checkpoint = paused.tasks.find(task => task.id === 'pending').approval;
+    assert.equal(checkpoint.reason, 'tokens');
+    approveBudget(queue, 'pending', checkpoint.id, { tokens: 200, workerSeconds: 300, repairs: 1 });
     const resumedCalls = [];
     const resumed = await runQueue(queue, async ({ spec, remainingSeconds }) => {
       resumedCalls.push(spec.id);
