@@ -1,0 +1,33 @@
+services:
+  db:
+    image: mysql:8.4.13
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: snapflow_staging
+      MYSQL_USER: snapflow_staging
+      MYSQL_PASSWORD: ${STAGING_DB_PASSWORD:?Set the staging database credential}
+      MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+    healthcheck:
+      test: ['CMD-SHELL', 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - staging-db:/var/lib/mysql
+
+  app:
+    image: ${STAGING_IMAGE:?Set the staging image}
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:mysql://db:3306/snapflow_staging
+      DB_USERNAME: snapflow_staging
+      DB_PASSWORD: ${STAGING_DB_PASSWORD:?Set the staging database credential}
+      SESSION_COOKIE_SECURE: 'false'
+      REMINDER_SCHEDULER_ENABLED: 'false'
+      RELEASE_ID: ${STAGING_RELEASE:?Set the staging Git SHA}
+    ports:
+      - '127.0.0.1:18089:8080'
+
+volumes:
+  staging-db:
+
