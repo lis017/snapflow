@@ -21,21 +21,23 @@ AST의 호출, 트랜잭션 선언, 수신 객체 선언을 변경 라인과 대
 
 ## 자동 수정과 재검증
 
-Codex CLI에 로그인한 환경에서 커밋된 PR 후보가 있는 깨끗한 전용 worktree를 지정한다. Git diff는 실행기가 읽어 PR 리뷰 봇에 전달한다. AI 수정기는 지적된 소스에 대한 텍스트 교체를 제안하며, 실행기는 후보가 이미 변경한 파일에서 위치가 하나로 확인될 때만 적용한다. 두 봇은 수정 내용을 새 후보로 다시 검토한다. 남은 판정이 P2/P3이면 `node scripts/verify.mjs`로 확인하고 `verified`를 반환한다. AI 수정은 한 실행에서 최대 두 번이며 반복된 내용, 허용 범위 이탈, 실행 실패 또는 검증 실패에서 통과하지 않는다. `REVIEW_ROUND`에 각 후보와 봇별 판정이 남는다.
+신뢰한 제어 체크아웃에서 작업한다. 시작 전에 현재 main을 포함하는 커밋을 제품 후보의 깨끗한 linked worktree에 준비한다. 제어 체크아웃과 후보 체크아웃은 분리한다. 자동 실행기는 소유자가 확인한 같은 저장소 후보에 적용한다.
 
-GitHub Actions는 후보 SHA별 팀 정책과 PR 본문의 판단·비교·검증 증거를 검사한다. PR 본문에 필요한 기록이 빠진 경우 P1로 표시한다. AI 호출과 소스 수정은 신뢰한 로컬 worktree에서 실행하며, PR 본문의 판단이나 검증 결과는 확인된 근거로 기록한다. 자동 수정 결과의 커밋·푸시는 PR 작업자가 처리한다.
+- 1번 봇은 트랜잭션 정책 검사, 수용 검증과 별도 도메인 규칙 검수를 PR 게시 전에 실행한다. P0/P1을 수정하면 팀 규칙과 수용 검증을 다시 실행한다. 이 검증이 통과하면 GitHub에 PR을 열거나 기존 PR의 후보를 갱신한다.
+- 2번 봇은 GitHub에서 다시 읽은 PR 본문과 해당 SHA의 diff로 독립 리뷰한다. P0/P1은 기존 변경 안의 허용 소스에서만 고친다. 새 트리를 검증하고 같은 PR에 올린 뒤 2번 봇이 다시 확인한다. 전체 수정 한도는 두 번이다. GitHub의 PR 브랜치 쓰기와 main 조회는 별개다. 푸시와 main 변경이 겹치면 PR에는 수정 후보를 보존하고 candidate-moved로 멈춘다. 예약 작업이 최신 기준으로 다시 검증하기 전에는 검수 기록·승인 알림·병합 준비 상태를 만들지 않는다.
+- CI·검수 코드, 의존성, 배포 설정, 인증·보안, DB 마이그레이션 등 보호 경로는 자동 수정과 자동 병합 대상에서 제외한다. 보호 파일이 변경되면 로컬에서는 팀 정책과 Git diff만 검사하고 실행 검증은 GitHub CI에 맡긴다. 보호 변경의 승인 요청은 두 봇의 같은 위치 승인 판정과 정확한 SHA 및 본문의 GitHub CI 통과가 모두 확인되면 해당 PR에 한 번 기록한다. 두 봇이 발견한 별도 결함에 담당자 판단이 필요하면 검수한 현재 PR에 차단 사유로 보고한다. 이 기록은 후보를 계속 차단한다. GitHub 댓글 기록과 PR 상태 조회를 한 번의 요청에 묶을 수 없어 댓글은 멘션 없이 남긴다. 공개 PR에는 후보·기준·본문 지문과 파일 위치를 남긴다. 모델이 작성한 판단·영향·재현은 자격 증명이나 입력의 원문을 다시 인용할 수 있어 게시하지 않는다. 예약 작업은 기록 뒤 상태를 재확인한 결과와 상세 근거를 Windows 알림으로 담당자에게 전한다. 검수기 또는 워크플로가 바뀐 경우 CI는 후보 자체에서 실행한 결과다. 이 경우 승인 알림에 검증 범위를 밝히고 담당자가 검수 경계를 승인한다. GitHub에서 담당자가 승인하고 병합할 때까지 유지한다. 아직 게시되지 않은 후보의 중대한 예외는 로컬 실행 결과와 예약 작업의 알림으로 보고한다.
+- 직접 실행기와 Windows 예약 작업은 일반 PR의 검수 결과를 저장하고 최신 SHA와 본문이 유지되는 동안 Verify와 PR review evidence 통과 여부를 확인한다. CI와 검수 기록이 일치하면 병합 가능 상태를 반환한다. 현재 개인 계정 저장소의 GitHub PR 병합 API는 후보 SHA만 고정할 수 있으므로 프로그램은 병합 요청을 보내지 않는다. 담당자가 병합한 뒤 예약 작업은 GitHub의 병합 결과와 검수 트리 일치 여부를 기록한다. PR 본문은 병합 후에도 편집할 수 있어 병합 당시의 본문 확인과는 구분한다.
 
-소유자 판단이 필요한 P0/P1은 첫 리뷰 봇이 근거와 위치를 제시하고, 별도 읽기 전용 봇이 안전하게 수정할 수 있는지도 확인한다. 같은 결함 ID·등급·경로·줄에 합의하면 PR에서 담당자를 멘션한다. 반론이 들어오면 첫 봇이 같은 후보를 한 번 더 검토한다. 불일치가 남으면 `needs-agreement`이며 후보를 통과시키거나 알림을 보내지 않는다. 수용 검증 실패와 실행 오류도 자동 멘션 경로에 포함되지 않는다.
+기존 PR은 JSON에 { "repo": "lis017/snapflow", "pr": 8, "recipient": "lis017" } 형식으로 지정한다. 새 PR은 pr 대신 branch, title, body를 넣는다. body는 저장소 PR 템플릿의 판단·비교·수용 기준 및 재현 결과를 채운 문자열이다. BASE_SHA에는 최신 대상 커밋의 전체 SHA를 사용한다.
 
-알림 설정은 선택 인자인 `ALERT_JSON`의 `repo`, `pr`, `recipient`에 입력한다. GitHub Credential Manager 또는 `GH_TOKEN`은 예외 합의 후에만 사용한다. 원격 PR이 시작 SHA와 일치할 때만 댓글을 남기며 같은 결함을 재실행하면 기존 댓글을 확인한다. 두 봇의 예외 합의가 있었으나 설정이 없으면 `alert-unconfigured` 상태다.
+    node scripts/review-loop.mjs BASE_SHA /path/to/candidate-worktree DELIVERY_JSON
+    node scripts/review-delivery.mjs VERIFIED_RECEIPT.json
+    node --test scripts/tests/review-loop.test.mjs
+    node scripts/benchmarks/team-review-replay.mjs guarded
 
-```sh
-node scripts/review-loop.mjs origin/main /path/to/pr-worktree ALERT_JSON
-node --test scripts/tests/review-loop.test.mjs
-node scripts/team-review.mjs team BASE HEAD
-node scripts/benchmarks/team-review-replay.mjs baseline
-node scripts/benchmarks/team-review-replay.mjs guarded
-```
+직접 실행은 일반 PR 검증 뒤 최대 약 6분 CI를 기다린다. 검수 CI는 현재 후보·기준·본문 지문이 일치하는 실행 결과를 사용한다. 검수 워크플로는 체크아웃과 도구 설치에 앞서 본문 지문을 기록한다. 더 최근 실행이 지문을 기록하기 전에 끝나면 본문을 판별할 수 있을 때까지 승인과 병합 준비를 보류한다. CI 대기 뒤에는 출력에 기록된 영수증 경로로 같은 검수의 병합 준비 상태를 다시 확인할 수 있다. 직접 실행 중 같은 커밋의 본문이 바뀌면 한 번 새로 검수한다. 직접 실행에서 PR 커밋이나 기준 브랜치가 바뀌면 candidate-moved 상태로 종료한다. 예약 작업이 같은 저장소에서 소유자가 연 새 후보를 별도 작업 트리에서 다시 검수한다. 예약 작업은 본문 변경 때 기존 영수증을 폐기하고 최신 본문을 검수하며, 기준 브랜치가 바뀌면 갱신된 후보를 검수한다. 예약 작업은 deferMerge 값을 true로 전달하고 저장한 영수증을 후속 실행에서 처리한다.
+
+ChatGPT에 로그인한 Codex CLI와 Git Credential Manager를 사용한다. Windows 예약 작업은 로그인 시와 15분 간격으로 확인한다. PC가 꺼져 있으면 예약 검수도 대기한다. 자동 검수 성공과 자동 병합 성공은 각각 기록한다.
 
 ## 실측
 
