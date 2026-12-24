@@ -29,7 +29,9 @@ for (const { file, contents } of cases) {
       git(repo, 'config', 'user.name', 'Queue fixture');
       git(repo, 'config', 'user.email', 'fixture@example.invalid');
       git(repo, 'config', 'commit.gpgsign', 'false');
-      git(repo, 'commit', '--allow-empty', '-qm', 'fixture base');
+      writeFileSync(join(repo, 'README.md'), 'Initial note\n');
+      git(repo, 'add', 'README.md');
+      git(repo, 'commit', '-qm', 'fixture base');
       const base = git(repo, 'rev-parse', 'HEAD');
       for (const id of ['damaged', 'dependent', 'independent']) {
         const worktree = join(root, id);
@@ -40,7 +42,7 @@ for (const { file, contents } of cases) {
           id, goal: 'Write a synthetic result', worktree, base, level: 'quick', author: 'fixture',
           requirements: [{ id: 'result', text: 'Write the task id' }],
           criteria: [{ id: 'result', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-          scope: ['result.txt'], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
+          scope: ['README.md'], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
           budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
         }));
         execFileSync(process.execPath, [gate, 'pin', task]);
@@ -51,7 +53,7 @@ for (const { file, contents } of cases) {
       const calls = [];
       const worker = async ({ spec }) => {
         calls.push(spec.id);
-        writeFileSync(join(spec.worktree, 'result.txt'), spec.id + '\n');
+        writeFileSync(join(spec.worktree, 'README.md'), spec.id + '\n');
         return { tokens: 7 };
       };
       const report = await runQueue(queue, worker);
@@ -91,15 +93,17 @@ test('a terminated supervisor does not grant the same worker time twice', async 
     mkdirSync(task, { recursive: true });
     const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
     git(repo, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'README.md'), 'Initial note\n');
+    git(repo, 'add', 'README.md');
     git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-      '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture base');
+      '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture base');
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
     writeFileSync(join(task, 'task.json'), JSON.stringify({
       id: 'crash', goal: 'Write a result', worktree, base, level: 'quick', author: 'fixture',
       requirements: [{ id: 'result', text: 'Write the result' }],
       criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-      scope: ['result.txt'], resources: [], dependencies: [],
+      scope: ['README.md'], resources: [], dependencies: [],
       budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 1 },
     }));
     execFileSync(process.execPath, [gate, 'pin', task]);
