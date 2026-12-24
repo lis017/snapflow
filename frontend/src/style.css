@@ -54,6 +54,7 @@ button.danger { color: #9f282c; border-color: #e8bdbe; }
 .section-heading { margin-bottom: 1rem; }
 .panel { background: #fff; border: 1px solid var(--edge); border-radius: .8rem; padding: clamp(.85rem, 3vw, 1.4rem); }
 .panel > h2 { margin-bottom: .8rem; }
+#editor-title { scroll-margin-block-start: 1rem; }
 
 .auth-page { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
 .auth-panel { width: min(100%, 25rem); padding: clamp(1.25rem, 5vw, 2rem); }

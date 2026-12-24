@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
@@ -73,10 +73,17 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef(false);
   const registrationKey = useRef<string | null>(null);
   const editTag = campaign ? campaign.editTag ?? campaign.version : undefined;
   const needsRefresh = Boolean(campaign && editTag === undefined);
+
+  useLayoutEffect(() => {
+    if (!campaign || draft || !editorHeading.current) return;
+    editorHeading.current.focus({ preventScroll: true });
+    editorHeading.current.scrollIntoView({ block: 'start' });
+  }, [campaign, draft]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -165,7 +172,7 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
 
   return (
     <section className="panel" aria-labelledby="editor-title">
-      <h2 id="editor-title">{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
+      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign && !draft ? -1 : undefined}>{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
       {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
       <form onSubmit={save}>
         {draft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
@@ -195,6 +202,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -254,6 +262,12 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
       });
     return () => request.abort();
   }, [draft, draftName, hasOlderPages, matchRetry, onSignedOut]);
+
+  useLayoutEffect(() => {
+    if (editor !== null || tab !== 'campaigns') return;
+    editTrigger.current?.focus();
+    editTrigger.current = null;
+  }, [editor, tab]);
 
   async function loadMore() {
     if (nextBefore === null || nextRequest.current || editor !== null || extracting || deleteId !== null) return;
@@ -415,7 +429,12 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                     {deleteError && <p role="alert" className="error">{deleteError}</p>}
                   </> : <>
                     <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 수정'}
-                      onClick={() => { setNotice(''); setDeleteId(null); setEditor(campaign); }}>수정</button>
+                      onClick={(event) => {
+                        editTrigger.current = event.currentTarget;
+                        setNotice('');
+                        setDeleteId(null);
+                        setEditor(campaign);
+                      }}>수정</button>
                     <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 삭제'}
                       onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
