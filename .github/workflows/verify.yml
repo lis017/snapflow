@@ -43,7 +43,7 @@ jobs:
             export BROWSER_EXECUTABLE="$(command -v google-chrome)"
             node scripts/verify.mjs --registration-review
           fi
-      - name: Verify the isolated browser workspace
+      - name: Verify mobile registration and session lifecycle in Chromium
         id: browser_workspace
         if: steps.impact.outputs.registration == 'true'
         run: |
