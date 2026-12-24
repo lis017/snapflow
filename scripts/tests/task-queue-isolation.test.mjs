@@ -173,7 +173,9 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     git(repo, 'config', 'user.name', 'Queue fixture');
     git(repo, 'config', 'user.email', 'fixture@example.invalid');
     git(repo, 'config', 'commit.gpgsign', 'false');
-    git(repo, 'commit', '--allow-empty', '-qm', 'fixture base');
+    writeFileSync(join(repo, 'README.md'), 'Initial note\n');
+    git(repo, 'add', 'README.md');
+    git(repo, 'commit', '-qm', 'fixture base');
     const base = git(repo, 'rev-parse', 'HEAD');
     for (const id of ['done', 'pending', 'returned', 'committed']) {
       const worktree = join(root, id);
@@ -184,7 +186,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
         id, goal: 'Write a result', worktree, base, level: 'quick', author: 'fixture',
         requirements: [{ id: 'result', text: 'Write the result' }],
         criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-        scope: ['result.txt'], resources: [], dependencies: [], dependsOn: id === 'done' ? [] : [id === 'pending' ? 'done' : 'pending'],
+        scope: ['README.md'], resources: [], dependencies: [], dependsOn: id === 'done' ? [] : [id === 'pending' ? 'done' : 'pending'],
         budget: { verificationSeconds: 30, verificationRuns: 2, workerSeconds: 300, tokens: 100, repairs: 0 },
       }));
       execFileSync(process.execPath, [gate, 'pin', task]);
@@ -195,7 +197,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
       import { join } from "node:path";
       import { runQueue } from RUNNER_URL;
       await runQueue(process.argv[1], async ({ spec, leaseEnv }) => {
-        writeFileSync(join(spec.worktree, "result.txt"), spec.id + "\\n");
+        writeFileSync(join(spec.worktree, "README.md"), spec.id + "\\n");
         if (spec.id === "done") return { tokens: 7 };
         writeFileSync(process.argv[2], JSON.stringify(leaseEnv));
         console.log("ready");
@@ -223,8 +225,8 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     // Replay the two checkpoints on either side of the supervisor's Git commit.
     for (const id of ['returned', 'committed']) {
       const cwd = join(root, id);
-      writeFileSync(join(cwd, 'result.txt'), id + '\n');
-      git(cwd, 'add', 'result.txt');
+      writeFileSync(join(cwd, 'README.md'), id + '\n');
+      git(cwd, 'add', 'README.md');
       const pendingResult = { head: base, tree: git(cwd, 'write-tree') };
       if (id === 'committed') git(cwd, 'commit', '-qm', 'work: committed');
       writeFileSync(join(queue, id, 'queue-state.json'), JSON.stringify({
@@ -236,7 +238,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     const resumedCalls = [];
     const resumed = await runQueue(queue, async ({ spec, remainingSeconds }) => {
       resumedCalls.push(spec.id);
-      assert.equal(readFileSync(join(spec.worktree, 'result.txt'), 'utf8'), 'pending\n');
+      assert.equal(readFileSync(join(spec.worktree, 'README.md'), 'utf8'), 'pending\n');
       assert.ok(remainingSeconds > 0 && remainingSeconds < 300);
       return { tokens: 8 };
     });
