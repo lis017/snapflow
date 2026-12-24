@@ -3,6 +3,7 @@ package com.aiworkscheduler.extraction;
 import com.aiworkscheduler.account.AccountPrincipal;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
@@ -47,17 +49,19 @@ class ExtractionContractTests {
     private ExtractionCallQuota quota;
     private MockMvc mvc;
     private String source;
+    private SimpleMeterRegistry meters;
 
     @BeforeEach
     void setup() throws IOException {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
         quota = mock(ExtractionCallQuota.class);
+        meters = new SimpleMeterRegistry();
         var account = mock(AccountPrincipal.class);
         when(account.id()).thenReturn(41L);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(account, "fixture"));
         mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"), quota))
+                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model", "", true, meters), quota))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
     }
@@ -109,6 +113,17 @@ class ExtractionContractTests {
                 .andExpect(status().isOk())
                 .andExpect(MockMvcResultMatchers.content().json(
                         fixture("draft-review.json").getContentAsString(StandardCharsets.UTF_8), true));
+    }
+
+    @Test
+    void structuredTextReturnsTheDraftWithoutReservingAProviderCall() throws Exception {
+        mvc.perform(multipart(ROUTE).param("text",
+                        fixture("structured-message.txt").getContentAsString(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.content().json(
+                        fixture("draft-structured.json").getContentAsString(StandardCharsets.UTF_8), true));
+        verifyNoInteractions(quota);
+        assertEquals(1, meters.get("snapflow.extraction.structured_text").counter().count());
     }
 
     @Test

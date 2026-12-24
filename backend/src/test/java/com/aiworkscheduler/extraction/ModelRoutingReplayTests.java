@@ -36,8 +36,10 @@ class ModelRoutingReplayTests {
     @Test
     void replayTheSameLabeledCases() throws Exception {
         for (Sample sample : samples()) {
-            run(sample, false);
-            run(sample, true);
+            run(sample, false, false);
+            run(sample, true, false);
+            run(sample, false, true);
+            run(sample, true, true);
         }
     }
 
@@ -49,7 +51,7 @@ class ModelRoutingReplayTests {
         var provider = MockRestServiceServer.bindTo(builder).build();
         var meters = new SimpleMeterRegistry();
         expect(provider, PRIMARY, reply(sample, sample.visit(), null, null).replace("SELECTED", "APPLIED").replace("선정", "신청"));
-        var result = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters)
+        var result = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, true, meters)
                 .extract(sample.source(), null, REFERENCE, () -> {});
         provider.verify();
         assertEquals(0, calls(meters, "economy"));
@@ -79,17 +81,36 @@ class ModelRoutingReplayTests {
         );
     }
 
+    @Test
+    void structuredDraftUsesTheOriginalQuoteForEachExplicitStatus() {
+        var cases = Map.of(
+                "신청 완료", "APPLIED",
+                "선정되었습니다!", "SELECTED",
+                "방문을 완료했습니다", "VISITED",
+                "리뷰 작성 완료", "REVIEW_COMPLETED"
+        );
+        for (var entry : cases.entrySet()) {
+            String source = "[가상 체험단] " + entry.getKey() + "\n방문일: 2026-12-26";
+            var draft = RoutingEvidence.fromText(source).localDraft(source, REFERENCE);
+            assertNotNull(draft, entry.getKey());
+            assertEquals(new Draft.Field(entry.getValue(), entry.getKey()), draft.status());
+        }
+        String contactInName = "[가상 team@example.test] 선정 안내\n방문일: 2026-12-26";
+        assertNull(RoutingEvidence.fromText(contactInName).localDraft(contactInName, REFERENCE));
+    }
+
     private static Sample sample(String id, String body, String visit, String review, String reapply, String route) {
         return new Sample(id, "[가상 체험단] 선정 안내\n" + body, visit, review, reapply, route);
     }
 
-    private static void run(Sample sample, boolean routed) throws Exception {
+    private static void run(Sample sample, boolean routed, boolean structuredText) throws Exception {
         var builder = RestClient.builder();
         var provider = MockRestServiceServer.bindTo(builder).build();
         var meters = new SimpleMeterRegistry();
         String normal = reply(sample, sample.visit, sample.review, sample.reapply);
-        boolean usesEconomy = routed && !sample.route.equals("primary");
-        boolean usesPrimary = !usesEconomy || !sample.route.equals("economy");
+        boolean local = structuredText && !sample.route.equals("primary");
+        boolean usesEconomy = !local && routed && !sample.route.equals("primary");
+        boolean usesPrimary = !local && (!usesEconomy || !sample.route.equals("economy"));
         if (usesEconomy) {
             var economyBody = switch (sample.route) {
                 case "omission" -> reply(sample, null, null, null);
@@ -100,14 +121,25 @@ class ModelRoutingReplayTests {
             expect(provider, ECONOMY, economyBody);
         }
         if (usesPrimary) expect(provider, PRIMARY, normal);
-        var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, routed ? ECONOMY : "", meters);
-        Draft result = extraction.extract(sample.source, null, REFERENCE, () -> {});
+        var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY,
+                routed ? ECONOMY : "", structuredText, meters);
+        var reservations = new AtomicInteger();
+        Draft result = extraction.extract(sample.source, null, REFERENCE, reservations::incrementAndGet);
         assertGold(sample, result);
+        if (local) {
+            assertEquals("선정 안내", result.status().evidence());
+            assertEquals(new Draft.Field("가상 체험단", "가상 체험단"), result.name());
+            assertEquals(sample.visit, result.visitDate().evidence());
+            assertEquals(sample.review, result.reviewDueDate().evidence());
+            assertEquals(sample.reapply, result.reapplyDate().evidence());
+        }
         provider.verify();
         assertEquals(usesPrimary ? 1 : 0, calls(meters, "primary"), sample.id);
         assertEquals(usesEconomy ? 1 : 0, calls(meters, "economy"), sample.id);
+        assertEquals((int) (calls(meters, "primary") + calls(meters, "economy")), reservations.get(), sample.id);
         System.out.printf("MODEL_ROUTE_REPLAY %s %s primary=%d economy=%d fields=5/5%n",
-                routed ? "routed" : "baseline", sample.id, (int) calls(meters, "primary"), (int) calls(meters, "economy"));
+                (structuredText ? "structured-" : "") + (routed ? "routed" : "baseline"),
+                sample.id, (int) calls(meters, "primary"), (int) calls(meters, "economy"));
     }
 
     static void assertGold(Sample sample, Draft result) {
@@ -210,7 +242,7 @@ class ModelRoutingReplayTests {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(10, 15, BufferedImage.TYPE_INT_RGB), "png", bytes);
         var image = new MockMultipartFile("image", "sample.png", "image/png", bytes.toByteArray());
-        var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, meters);
+        var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, true, meters);
         assertGold(sample, extraction.extract(null, image, REFERENCE, () -> {}));
         assertEquals(0, calls(meters, "economy"));
         assertEquals(1, calls(meters, "primary"));
