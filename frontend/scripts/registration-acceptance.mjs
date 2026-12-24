@@ -173,4 +173,5 @@ export async function verifyRegistration(page, month, {
     await page.screenshot({ path: screenshot, fullPage: true });
   }
   console.log('Registration acceptance: 5/5');
+  return { name, date: updatedDate };
 }
