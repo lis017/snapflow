@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
-import { runQueue } from '../run-task-queue.mjs';
+import { approveBudget, runQueue } from '../run-task-queue.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-replay-'));
@@ -53,7 +53,7 @@ assert.ok(value > 0);`);
       requirements: [{ id: 'quantity', text: 'Write fixture value 2 to ' + fixturePath(name, level) }],
       criteria: kinds.map(kind => ({ id: kind, kind, requirement: 'quantity', check: level === 'quick' ? 'diff' : 'node-test', expected: kind })),
       scope: [fixturePath(name, level)], dependsOn, resources, dependencies: [],
-      budget: { verificationSeconds: 20, verificationRuns: 3, workerSeconds: 90, tokens: 1000, repairs: 1 },
+      budget: { verificationSeconds: 20, verificationRuns: 3, workerSeconds: 90, tokens: 1000, repairs: name === 'repair' ? 2 : 1 },
     };
     writeFileSync(join(dir, 'task.json'), JSON.stringify(spec));
     const pinned = JSON.parse(execFileSync(process.execPath, [gate, 'pin', dir], { encoding: 'utf8', windowsHide: true }));
@@ -88,7 +88,7 @@ assert.ok(value > 0);`);
 
   const first = await runQueue(queue, worker, { concurrency: 3 });
   assert.deepEqual(Object.fromEntries(first.tasks.map(row => [row.id, row.status])),
-    { depends: 'queued', origin: 'ready', repair: 'ready', resume: 'blocked', shared: 'ready', waiting: 'approval-needed' });
+    { depends: 'queued', origin: 'ready', repair: 'ready', resume: 'approval-needed', shared: 'ready', waiting: 'approval-needed' });
   assert.equal(first.tasks.find(task => task.id === 'repair').workerCalls, 3);
   assert.ok(maxActive > 1 && maxActive <= 3);
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
@@ -96,6 +96,10 @@ assert.ok(value > 0);`);
 
   const integrationDir = join(root, 'integration');
   git(repo, 'worktree', 'add', '-qb', 'integrate/fixture', integrationDir, base);
+  const paused = first.tasks.find(task => task.id === 'resume');
+  assert.equal(paused.approval.reason, 'usage');
+  assert.equal(paused.accountedTokens, 1000);
+  approveBudget(queue, 'resume', paused.approval.id, { tokens: 2000, workerSeconds: 90, repairs: 1 });
   const second = await runQueue(queue, worker, { concurrency: 3, integrationDir });
   assert.deepEqual(Object.fromEntries(second.tasks.map(row => [row.id, row.status])),
     { depends: 'queued', origin: 'ready', repair: 'ready', resume: 'ready', shared: 'ready', waiting: 'approval-needed' });
