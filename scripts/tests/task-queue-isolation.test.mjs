@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,7 +70,6 @@ for (const { file, contents } of cases) {
       assert.equal(git(join(root, 'damaged'), 'rev-parse', 'HEAD'), base);
       assert.equal(git(join(root, 'dependent'), 'rev-parse', 'HEAD'), base);
       assert.deepEqual(JSON.parse(readFileSync(join(queue, 'report.json'), 'utf8')), report);
-      assert.equal(existsSync(join(queue, 'run.lock')), false);
 
       if (original === null) rmSync(path);
       else writeFileSync(path, original);
@@ -112,8 +112,11 @@ test('a terminated supervisor does not grant the same worker time twice', async 
       await runQueue(process.argv[1], async () => process.exit(86));
     `, queue], { encoding: 'utf8', timeout: 30_000 });
     assert.equal(child.status, 86, child.stderr);
-    // This fixture worker runs inside the exited supervisor, so no process can still own the lock.
-    rmSync(join(queue, 'run.lock'));
+    const historyFile = join(task, 'queue-state.json');
+    const history = JSON.parse(readFileSync(historyFile, 'utf8'));
+    // A history written by an older supervisor has no reservation timestamp.
+    delete history.reservationStartedAt;
+    writeFileSync(historyFile, JSON.stringify(history));
     let resumedCalls = 0;
     const resumed = await runQueue(queue, async () => { resumedCalls++; return { tokens: 0 }; });
     assert.equal(resumedCalls, 0, 'the restarted supervisor reused the reserved worker seconds');
@@ -121,6 +124,149 @@ test('a terminated supervisor does not grant the same worker time twice', async 
     assert.equal(resumed.tasks[0].reason, 'Worker wall-time budget exhausted');
     assert.equal(git(worktree, 'rev-parse', 'HEAD'), base);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function fixtureProcess(source, ...args) {
+  return spawn(process.execPath, ['--input-type=module', '-e', source, ...args], {
+    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+  });
+}
+
+async function fixtureReady(child) {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), 45_000);
+  try {
+    const status = await Promise.race([
+      once(child.stdout, 'data', { signal: deadline.signal }).then(([data]) => data.toString().trim()),
+      once(child, 'exit', { signal: deadline.signal }).then(([code]) => String(code)),
+    ]);
+    assert.equal(status, 'ready');
+  } finally {
+    clearTimeout(timer);
+    deadline.abort();
+  }
+}
+
+async function killFixture(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+
+test('force-killed supervisor resumes without replaying ready work or admitting an old child', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-kill-'));
+  const repo = join(root, 'repo');
+  const queue = join(root, 'queue');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const status = id => {
+    const result = spawnSync(process.execPath, [gate, 'status', join(queue, id)], { encoding: 'utf8' });
+    return JSON.parse(result.stdout).status;
+  };
+  let supervisor;
+  let orphan;
+  try {
+    mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'user.name', 'Queue fixture');
+    git(repo, 'config', 'user.email', 'fixture@example.invalid');
+    git(repo, 'config', 'commit.gpgsign', 'false');
+    writeFileSync(join(repo, 'README.md'), 'Initial note\n');
+    git(repo, 'add', 'README.md');
+    git(repo, 'commit', '-qm', 'fixture base');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    for (const id of ['done', 'pending', 'returned', 'committed']) {
+      const worktree = join(root, id);
+      const task = join(queue, id);
+      mkdirSync(task, { recursive: true });
+      git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
+      writeFileSync(join(task, 'task.json'), JSON.stringify({
+        id, goal: 'Write a result', worktree, base, level: 'quick', author: 'fixture',
+        requirements: [{ id: 'result', text: 'Write the result' }],
+        criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
+        scope: ['README.md'], resources: [], dependencies: [], dependsOn: id === 'done' ? [] : [id === 'pending' ? 'done' : 'pending'],
+        budget: { verificationSeconds: 30, verificationRuns: 2, workerSeconds: 300, tokens: 100, repairs: 0 },
+      }));
+      execFileSync(process.execPath, [gate, 'pin', task]);
+    }
+    const leaseFile = join(root, 'previous-lease.json');
+    supervisor = fixtureProcess(`
+      import { writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { runQueue } from RUNNER_URL;
+      await runQueue(process.argv[1], async ({ spec, leaseEnv }) => {
+        writeFileSync(join(spec.worktree, "README.md"), spec.id + "\\n");
+        if (spec.id === "done") return { tokens: 7 };
+        writeFileSync(process.argv[2], JSON.stringify(leaseEnv));
+        console.log("ready");
+        await new Promise(resolve => setTimeout(resolve, 60_000));
+      }, { concurrency: 1 });
+    `.replace('RUNNER_URL', JSON.stringify(runner)), queue, leaseFile);
+    await fixtureReady(supervisor);
+    assert.equal(status('done'), 'ready');
+    assert.notEqual(status('pending'), 'ready');
+    await assert.rejects(runQueue(queue), /Queue is busy/);
+
+    const leaseModule = new URL('../task-queue-lease.mjs', import.meta.url).href;
+    orphan = fixtureProcess(`
+      import { readFileSync } from "node:fs";
+      import { joinQueueLease } from LEASE_URL;
+      joinQueueLease(JSON.parse(readFileSync(process.argv[1], "utf8")));
+      console.log("ready");
+      await new Promise(resolve => setTimeout(resolve, 60_000));
+    `.replace('LEASE_URL', JSON.stringify(leaseModule)), leaseFile);
+    await fixtureReady(orphan);
+    await killFixture(supervisor);
+    await assert.rejects(runQueue(queue), /a child from its previous run is still active/);
+    await killFixture(orphan);
+
+    // Replay the two checkpoints on either side of the supervisor's Git commit.
+    for (const id of ['returned', 'committed']) {
+      const cwd = join(root, id);
+      writeFileSync(join(cwd, 'README.md'), id + '\n');
+      git(cwd, 'add', 'README.md');
+      const pendingResult = { head: base, tree: git(cwd, 'write-tree') };
+      if (id === 'committed') git(cwd, 'commit', '-qm', 'work: committed');
+      writeFileSync(join(queue, id, 'queue-state.json'), JSON.stringify({
+        calls: [{ phase: 'implement', status: 'finished', tokens: 7 }], spentSeconds: 1, pendingResult,
+      }));
+      assert.notEqual(status(id), 'ready');
+    }
+    const committedHead = git(join(root, 'committed'), 'rev-parse', 'HEAD');
+    const resumedCalls = [];
+    const resumed = await runQueue(queue, async ({ spec, remainingSeconds }) => {
+      resumedCalls.push(spec.id);
+      assert.equal(readFileSync(join(spec.worktree, 'README.md'), 'utf8'), 'pending\n');
+      assert.ok(remainingSeconds > 0 && remainingSeconds < 300);
+      return { tokens: 8 };
+    });
+    assert.deepEqual(resumedCalls, ['pending']);
+    assert.deepEqual(resumed.counts, { ready: 4 });
+    assert.deepEqual(Object.fromEntries(resumed.tasks.map(task => [task.id, task.workerCalls])),
+      { committed: 1, done: 1, pending: 2, returned: 1 });
+    assert.equal(git(join(root, 'committed'), 'rev-parse', 'HEAD'), committedHead);
+    assert.equal(status('pending'), 'ready');
+
+    const late = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { readFileSync } from "node:fs";
+      import { joinQueueLease } from LEASE_URL;
+      joinQueueLease(JSON.parse(readFileSync(process.argv[1], "utf8")));
+    `.replace('LEASE_URL', JSON.stringify(leaseModule)), leaseFile], { encoding: 'utf8' });
+    assert.equal(late.status, 1);
+    assert.match(late.stderr, /launched by a previous run/);
+
+    // A new invocation reuses the candidate-bound receipts without calling a worker.
+    const repeated = await runQueue(queue, async ({ spec }) => {
+      resumedCalls.push(spec.id);
+      throw new Error('Ready work must be skipped');
+    });
+    assert.deepEqual(repeated.counts, { ready: 4 });
+    assert.deepEqual(resumedCalls, ['pending']);
+  } finally {
+    await killFixture(supervisor);
+    await killFixture(orphan);
     rmSync(root, { recursive: true, force: true });
   }
 });
