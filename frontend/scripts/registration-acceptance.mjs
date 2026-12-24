@@ -70,6 +70,30 @@ export async function verifyRegistration(page, month, {
   console.log('PASS 키 충돌: 같은 키에 다른 내용은 HTTP 409');
 
   console.log('REGISTRATION_CHECK_START edit');
+  const { headerName, token } = await (await page.request.get('/api/auth/csrf')).json();
+  for (let index = 1; index <= 8; index++) {
+    const response = await page.request.post(endpoint, {
+      headers: { [headerName]: token, 'Idempotency-Key': randomUUID() },
+      data: { name: '편집 화면 이동 검증 ' + index, status: 'APPLIED' },
+    });
+    assert.equal(response.status(), 201);
+  }
+  await page.reload();
+  const editButton = page.getByRole('button', { name: name + ' 수정', exact: true });
+  const editorHeading = page.getByRole('heading', { name: '체험단 수정', exact: true });
+  await editButton.scrollIntoViewIfNeeded();
+  assert.ok(await page.getByRole('heading', { name: '내 체험단', exact: true })
+    .evaluate((heading) => heading.getBoundingClientRect().bottom <= 0), '목록 상단이 화면 밖이어야 함');
+  await editButton.click();
+  const entry = await editorHeading.evaluate((heading) => ({
+    visible: heading.getBoundingClientRect().top >= 0 && heading.getBoundingClientRect().bottom <= innerHeight,
+    focused: document.activeElement === heading,
+  }));
+  assert.deepEqual(entry, { visible: true, focused: true }, '수정 직후 편집 제목이 화면 안에서 포커스를 받아야 함');
+  await page.getByLabel('방문일', { exact: true }).fill(updatedDate);
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  assert.equal(await editButton.evaluate((button) => document.activeElement === button), true, '취소 뒤 원래 수정 버튼에 포커스 복귀');
+  assert.equal((await (await page.request.get(endpoint + '/' + replay.ids[0])).json()).visitDate, date, '취소 뒤 원래 방문일 유지');
   const staleContext = ticket === 'campaign-stale-edit'
     ? await page.context().browser().newContext({
       baseURL: page.url(),
@@ -85,7 +109,9 @@ export async function verifyRegistration(page, month, {
     await stalePage.getByRole('button', { name: name + ' 수정', exact: true }).click();
     await stalePage.getByLabel('체험단 이름', { exact: true }).fill('다른 탭에서 수정');
   }
-  await page.getByRole('button', { name: name + ' 수정', exact: true }).click();
+  await editButton.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await nameInput.evaluate((input) => document.activeElement === input), true, '키보드로 수정한 뒤 첫 입력에 접근');
   await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
   await page.getByLabel('방문일', { exact: true }).fill(updatedDate);
   await page.getByRole('button', { name: '저장', exact: true }).click();
@@ -95,7 +121,8 @@ export async function verifyRegistration(page, month, {
   assert.equal(updated?.status, 'SELECTED', '수정한 상태를 서버에 저장해야 함');
   assert.equal(updated?.visitDate, updatedDate, '수정한 방문일을 서버에 저장해야 함');
   await card.getByText(updatedDate, { exact: true }).waitFor();
-  console.log('PASS 수정: 조회 API의 저장된 상태 SELECTED와 방문일이 편집값·목록 화면과 모두 일치');
+  assert.equal(await editButton.evaluate((button) => document.activeElement === button), true, '저장 뒤 원래 수정 버튼에 포커스 복귀');
+  console.log('PASS 수정: 긴 목록의 편집 진입·키보드 이동·저장 및 취소 후 포커스 복귀, 목록과 조회 API의 저장 값 일치');
 
   if (stalePage) {
     try {
