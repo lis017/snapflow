@@ -13,6 +13,10 @@ const checks = {
   common: ['scripts/verify.mjs'],
   registration: ['scripts/verify.mjs', '--registration-review'],
 };
+const vueChecks = {
+  'vue-build': ['ops-vue/node_modules/vite/bin/vite.js', 'build', 'ops-vue'],
+  'vue-activity': ['frontend/scripts/vue-activity.mjs', 'windowed', 'ops-vue/dist'],
+};
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const ref = /^[0-9a-f]{40}$/;
@@ -74,11 +78,22 @@ function matchingMeasurement(record, worktree, revision) {
   }
 }
 
+const vueStyle = 'ops-vue/src/style.css';
+const quickPath = path => path === 'README.md' || path === 'docs/portfolio-ai-native.md' || path === vueStyle
+  || (/^docs\/measurements\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.md$/u.test(path) && !path.endsWith('/agents.md'));
+
+function requireExecutableCriteria(spec, level) {
+  must(level === 'quick' || ['normal', 'failure', 'boundary'].every(kind =>
+    spec.criteria.some(row => row.kind === kind && row.check !== 'diff')),
+  'Independent review requires executable normal, failure and boundary criteria');
+}
+
 function context(directory) {
   const spec = read(join(directory, 'task.json'));
+  const requestedLevel = spec.level === undefined ? 'auto' : spec.level;
   must(id.test(spec.id) && typeof spec.goal === 'string' && spec.goal.trim()
     && typeof spec.author === 'string' && spec.author.trim() && ref.test(spec.base)
-    && ['quick', 'feature', 'deep', 'external'].includes(spec.level), 'Invalid task identity, level or base');
+    && ['auto', 'quick', 'feature', 'deep', 'external'].includes(requestedLevel), 'Invalid task identity, level or base');
   must(Array.isArray(spec.requirements) && spec.requirements.length
     && spec.requirements.every(row => id.test(row.id) && typeof row.text === 'string' && row.text.trim())
     && new Set(spec.requirements.map(row => row.id)).size === spec.requirements.length, 'Invalid source requirements');
@@ -88,10 +103,11 @@ function context(directory) {
       && spec.requirements.some(req => req.id === row.requirement))
     && new Set(spec.criteria.map(row => row.id)).size === spec.criteria.length
     && spec.requirements.every(req => spec.criteria.some(row => row.requirement === req.id)), 'Requirement without an exact acceptance criterion');
-  must(spec.level === 'quick' || ['normal', 'failure', 'boundary'].every(kind => spec.criteria.some(row => row.kind === kind && row.check !== 'diff')),
-    'A feature needs an executable normal, failure and boundary criterion');
   must(spec.level !== 'deep' || measurement(spec.baseline), 'Deep work needs a measured baseline before pinning');
   must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(relativeFile), 'Use explicit repository-relative scope paths');
+  let level = requestedLevel;
+  if (level === 'auto' || level === 'quick') level = spec.scope.every(quickPath) ? 'quick' : 'feature';
+  requireExecutableCriteria(spec, level);
   must(Array.isArray(spec.dependencies) && spec.dependencies.every(value => ref.test(value))
     && Array.isArray(spec.resources) && spec.resources.every(value => id.test(value))
     && (spec.dependsOn === undefined || (Array.isArray(spec.dependsOn) && spec.dependsOn.every(value => id.test(value) && value !== spec.id))),
@@ -112,7 +128,7 @@ function context(directory) {
   const currentPolicy = policy(worktree, spec.scope);
   const pinned = { spec: digest(spec), policy: currentPolicy, base: spec.base, worktree, branch };
   const binding = digest([pinned, head]);
-  return { spec, worktree, repo, head, pinned, binding };
+  return { spec, worktree, repo, head, pinned, binding, level };
 }
 
 function candidate(context) {
@@ -124,15 +140,22 @@ function candidate(context) {
   for (const dependency of spec.dependencies) {
     must(git(worktree, 'merge-base', dependency, head).trim() === dependency, 'Missing prerequisite commit');
   }
-  const names = git(worktree, 'diff', '--no-renames', '--name-only', '-z', spec.base, head, '--').split('\0').filter(Boolean);
-  must(names.length && names.every(name => spec.scope.some(scope => inScope(name, scope))), 'Missing change or candidate edits outside the approved scope');
+  const raw = git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', spec.base, head, '--');
+  const records = raw.slice(0, -1).split('\0');
+  must(raw.endsWith('\0') && records.length % 2 === 0, 'Missing or incomplete candidate diff');
+  const paths = records.filter((_, index) => index % 2 === 1);
+  must(paths.every(name => spec.scope.some(scope => inScope(name, scope))), 'Candidate edits outside the approved scope');
+  const quick = paths.every((path, index) => quickPath(path)
+    && /^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M$/u.test(records[index * 2]));
+  return { paths, quick };
 }
 
 function assess(directory, action = 'status') {
   const info = context(directory);
   const { spec, worktree, repo, head, pinned, binding } = info;
+  let level = info.level;
   const report = (status, reason, extra) => ({ id: spec.id, status, reason, head, repo, scope: spec.scope,
-    resources: spec.resources, worktree, ...extra });
+    resources: spec.resources, worktree, level, ...extra });
   if (action === 'pin') {
     must(head === spec.base && !git(worktree, 'status', '--porcelain'), 'Pin before editing the clean baseline');
     writeFileSync(join(directory, 'pin.json'), JSON.stringify(pinned, null, 2) + '\n', { flag: 'wx' });
@@ -149,16 +172,20 @@ function assess(directory, action = 'status') {
     }
   }
   if (action !== 'verify' && head === spec.base) return report('queued', 'Waiting for a committed candidate');
-  candidate(info);
+  const { paths, quick } = candidate(info);
+  if (level === 'quick' && !quick) level = 'feature';
+  requireExecutableCriteria(spec, level);
+  const selected = [...new Set(['diff', ...spec.criteria.map(row => row.check),
+    ...(paths.includes(vueStyle) ? Object.keys(vueChecks) : []),
+  ])];
   let receipt = current;
   if (action === 'verify') {
     const attempts = (current?.attempts ?? 0) + 1;
     if (attempts > spec.budget.verificationRuns) return report('blocked', 'Verification retry budget exhausted');
     const expires = performance.now() + spec.budget.verificationSeconds * 1000;
-    const selected = [...new Set(['diff', ...spec.criteria.map(row => row.check)])];
     const observations = [];
     for (const name of selected) {
-      const args = checks[name];
+      const args = checks[name] ?? vueChecks[name];
       const started = performance.now();
       const remaining = Math.floor(expires - started);
       if (remaining <= 0) {
@@ -183,9 +210,9 @@ function assess(directory, action = 'status') {
     return report(receipt.attempts >= spec.budget.verificationRuns ? 'blocked' : 'repair-needed',
       'A verification failed', { checks: receipt.observations });
   }
-  must(['diff', ...new Set(spec.criteria.map(row => row.check))].every(name =>
+  must(selected.every(name =>
     receipt.observations.some(row => row.name === name && row.status === 'passed')), 'Missing passing machine check');
-  if (spec.level === 'quick') return report('ready', 'Current candidate cleared applicable verification');
+  if (level === 'quick') return report('ready', 'Low-risk candidate cleared applicable verification');
   const review = optional(join(directory, 'review.json'));
   if (review?.binding !== binding || typeof review.reviewer !== 'string' || !review.reviewer.trim()
     || review.reviewer.trim().toLowerCase() === spec.author.trim().toLowerCase()
@@ -227,13 +254,13 @@ if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || 
   for (const task of tasks.filter(row => row.status === 'queued')) {
     if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
   }
-  console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason }) => ({ id, status, reason })),
+  console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
     next: next.map(task => task.id) }));
 } else if (action === 'spec') {
   const info = context(realpathSync(where));
   must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
-  const { goal, requirements, criteria, scope, budget, level, baseline } = info.spec;
-  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level, baseline }, null, 2));
+  const { goal, requirements, criteria, scope, budget, baseline } = info.spec;
+  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline }, null, 2));
 } else {
   const result = evaluate(resolve(where), action);
   console.log(JSON.stringify(result));

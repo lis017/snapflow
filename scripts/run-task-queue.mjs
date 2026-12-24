@@ -259,11 +259,11 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     const statuses = new Map(tasks.map(task => [task.spec.id, current(task)]));
     const rows = tasks.map(task => {
       const id = task.spec.id;
-      const { status, reason } = statuses.get(id);
+      const { status, reason, level } = statuses.get(id);
       const waiting = (task.spec.dependsOn ?? []).filter(dependency => statuses.get(dependency)?.status !== 'ready');
       const calls = task.history.calls;
       return { id, status: errors.has(id) ? 'blocked' : status, reason: errors.get(id) ?? reason,
-        waiting, workerCalls: calls.length,
+        waiting, level, workerCalls: calls.length, reviewCalls: calls.filter(call => call.phase === 'review').length,
         tokens: calls.length && calls.every(call => Number.isSafeInteger(call.tokens))
           ? calls.reduce((sum, call) => sum + call.tokens, 0) : null };
     });
