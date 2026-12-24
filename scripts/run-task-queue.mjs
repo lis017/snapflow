@@ -1,9 +1,11 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { acquireQueueLease } from './task-queue-lease.mjs';
 
+const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
 const logger = fileURLToPath(new URL('./codex-session.mjs', import.meta.url));
 const integrationScript = fileURLToPath(new URL('./integrate-worktree.mjs', import.meta.url));
@@ -42,17 +44,29 @@ function loadTask(queue, folder) {
   if (!Array.isArray(history?.calls) || !Number.isSafeInteger(history.spentSeconds) || history.spentSeconds < 0
     || (history.reservedThroughSeconds !== undefined
       && (!Number.isSafeInteger(history.reservedThroughSeconds) || history.reservedThroughSeconds <= history.spentSeconds))
+    || (history.reservationStartedAt !== undefined && (history.reservedThroughSeconds === undefined
+      || !Number.isSafeInteger(history.reservationStartedAt) || history.reservationStartedAt < 0))
     || !history.calls.every(call => ['implement', 'review'].includes(call?.phase)
       && ['interrupted', 'finished'].includes(call.status)
       && (call.tokens === null || (Number.isSafeInteger(call.tokens) && call.tokens >= 0)))) {
     return { folder, spec, reason: 'Invalid worker history in queue-state.json' };
   }
+  const pending = history.pendingResult;
+  const sha = /^[a-f0-9]{40}$/;
+  const last = history.calls.at(-1);
+  if (pending !== undefined && (last?.status !== 'finished' || !sha.test(pending?.head ?? '')
+    || (pending.tree !== undefined && !sha.test(pending.tree))
+    || (last.phase === 'review' && (typeof pending.binding !== 'string' || !pending.output
+      || typeof pending.output !== 'object' || Array.isArray(pending.output))))) {
+    return { folder, spec, reason: 'Invalid pending worker result in queue-state.json' };
+  }
   return { dir, spec, state, history };
 }
 
-function decision(action, dir) {
+function decision(action, dir, env) {
+  const args = env ? [childEntry, gate, action, dir] : [gate, action, dir];
   try {
-    return JSON.parse(execFileSync(process.execPath, [gate, action, dir], { encoding: 'utf8', windowsHide: true }));
+    return JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, env }));
   } catch (error) {
     if (error.stdout) return JSON.parse(error.stdout);
     throw error;
@@ -78,7 +92,7 @@ function overlaps(a, b) {
     || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => inScope(path, other) || inScope(other, path))));
 }
 
-async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt }) {
+async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt, leaseEnv }) {
   const promptFile = join(taskDir, `prompt-${phase}-${attempt}.txt`);
   const finalFile = join(taskDir, `final-${phase}-${attempt}.txt`);
   const instructions = phase === 'review'
@@ -88,13 +102,13 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
     lastFailure ? 'Previous result:\n' + JSON.stringify(lastFailure) : '',
   ].join('\n'), { flag: 'wx' });
   const shell = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...leaseEnv }).filter(([key]) =>
     !/^(?:OPENAI_API_KEY$|AZURE_OPENAI_API_KEY$|AWS_|GITHUB_TOKEN$|GH_TOKEN$)/i.test(key)));
-  const { stdout } = await executeFile(process.execPath, [logger, 'run', '--prompt-file', promptFile,
+  const { stdout } = await executeFile(process.execPath, [childEntry, logger, 'run', '--prompt-file', promptFile,
     '--log-dir', join(taskDir, 'telemetry'), '--timeout-ms', String(remainingSeconds * 1000),
     '--', '-a', 'never', 'exec', '--json', '--color', 'never', ...shell, '--no-subagents',
     '-s', phase === 'review' ? 'read-only' : 'workspace-write', '-o', finalFile, '-'], {
-    cwd: spec.worktree, env, timeout: (remainingSeconds + 15) * 1000, windowsHide: true,
+    cwd: spec.worktree, env, windowsHide: true,
   });
   const telemetry = JSON.parse(stdout);
   const output = phase === 'review' ? read(finalFile) : null;
@@ -104,10 +118,12 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
 export async function runQueue(queueDir, execute = codexWorker, { concurrency = 3, runSeconds = 8 * 3600, integrationDir } = {}) {
   const queue = resolve(queueDir);
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 15) throw new Error('Concurrency must be 1–15');
-  const lockPath = join(queue, 'run.lock');
-  const lock = openSync(lockPath, 'wx');
+  const lease = acquireQueueLease(queue);
+  const childEnv = { ...process.env, ...lease.env };
+  const writeGit = (cwd, ...args) => execFileSync(process.execPath, [childEntry, '--git', ...args], {
+    cwd, env: childEnv, encoding: 'utf8', windowsHide: true,
+  });
   const start = performance.now();
-  writeFileSync(lock, String(process.pid));
   const active = new Map();
   try {
     const entries = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory())
@@ -121,11 +137,17 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     async function work(task) {
       const { dir, spec, state, history } = task;
       const started = performance.now();
+      let chargedElapsed = 0;
       const persist = () => save(state, history);
-      // A prior worker may have used its full allocation before the supervisor exited.
       if (history.reservedThroughSeconds !== undefined) {
-        history.spentSeconds = history.reservedThroughSeconds;
+        const elapsedMs = Date.now() - history.reservationStartedAt;
+        // Missing legacy timestamps or a reversed clock retain the full reservation.
+        history.spentSeconds = Number.isFinite(elapsedMs) && elapsedMs >= 0
+          ? Math.min(history.reservedThroughSeconds, history.spentSeconds + Math.max(1, Math.ceil(elapsedMs / 1000)))
+          : history.reservedThroughSeconds;
         delete history.reservedThroughSeconds;
+        delete history.reservationStartedAt;
+        persist();
       }
       const { workerSeconds, tokens, repairs } = spec.budget;
       if (!Number.isSafeInteger(workerSeconds) || workerSeconds < 1 || workerSeconds > 28800
@@ -135,16 +157,49 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       }
       const brief = decision('spec', dir);
       let status = current(task);
-      const startHead = status.head;
       const pendingPaths = stopIfOutOfScope(spec);
       if (pendingPaths.length && !history.calls.some(call => call.phase === 'implement')) {
         throw new Error('Uncommitted changes predate the queue; preserve them for the user');
       }
       try {
         while (remainingRun() > 0) {
+          const pending = history.pendingResult;
+          if (pending) {
+            decision('spec', dir);
+            const last = history.calls.at(-1);
+            const head = git(spec.worktree, 'rev-parse', 'HEAD');
+            if (last.phase === 'review') {
+              if (head !== pending.head || read(join(dir, 'verification.json')).binding !== pending.binding) {
+                throw new Error('Candidate or verification changed before review could be recorded');
+              }
+              save(join(dir, 'review.json'), { ...pending.output, binding: pending.binding,
+                reviewer: 'queue-review-session-' + history.calls.length });
+            } else if (head === pending.head) {
+              const changes = stopIfOutOfScope(spec);
+              if (!changes.length) {
+                delete history.pendingResult;
+                persist();
+                throw new Error('Worker returned no implementation changes');
+              }
+              writeGit(spec.worktree, 'add', '-A', '--', ...changes);
+              pending.tree = git(spec.worktree, 'write-tree');
+              persist();
+              writeGit(spec.worktree, 'commit', '-m', 'work: ' + spec.id);
+            } else if (!pending.tree || stopIfOutOfScope(spec).length
+              || git(spec.worktree, 'show', '-s', '--format=%P %T', head) !== pending.head + ' ' + pending.tree) {
+              throw new Error('Candidate HEAD changed before the worker result could be committed');
+            }
+            delete history.pendingResult;
+            persist();
+            status = current(task);
+            if (last.phase === 'review' && status.status === 'review-needed') {
+              throw new Error('Reviewer did not supply the required criterion or measurement evidence');
+            }
+            continue;
+          }
           if (status.status === 'ready' || status.status === 'approval-needed') return;
           if (status.status === 'verification-needed') {
-            status = decision('verify', dir);
+            status = decision('verify', dir, childEnv);
             continue;
           }
           const recoverable = pendingPaths.length && status.reason === 'Commit candidate changes first';
@@ -160,53 +215,31 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
             throw new Error('Token budget spent or previous usage unavailable');
           }
           const elapsed = Math.floor((performance.now() - started) / 1000);
-          const seconds = Math.min(workerSeconds - history.spentSeconds - elapsed, remainingRun());
+          const seconds = Math.min(workerSeconds - history.spentSeconds - (elapsed - chargedElapsed), remainingRun());
           if (seconds < 1) throw new Error('Worker wall-time budget exhausted');
           const record = { phase, status: 'interrupted', tokens: null };
           history.calls.push(record);
-          history.reservedThroughSeconds = history.spentSeconds + elapsed + seconds;
+          history.spentSeconds += elapsed - chargedElapsed;
+          chargedElapsed = elapsed;
+          history.reservedThroughSeconds = history.spentSeconds + seconds;
+          history.reservationStartedAt = Date.now();
           persist();
           const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
           const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
           decision('spec', dir);
           const outcome = await execute({ taskDir: dir, phase, spec,
             brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds,
-            lastFailure: status, attempt: history.calls.length });
+            lastFailure: status, attempt: history.calls.length, leaseEnv: lease.env });
           record.tokens = outcome.tokens;
           record.status = 'finished';
+          history.pendingResult = { head: worktreeHead,
+            ...(phase === 'review' && { binding: receipt.binding, output: outcome.output }) };
           persist();
-          decision('spec', dir);
-          if (git(spec.worktree, 'rev-parse', 'HEAD') !== worktreeHead) {
-            throw new Error('Candidate HEAD changed while the worker was running');
-          }
-          if (phase === 'review') {
-            if (current(task).status !== 'review-needed'
-              || read(join(dir, 'verification.json')).binding !== receipt.binding) {
-              throw new Error('Candidate or review receipt changed during independent review');
-            }
-            save(join(dir, 'review.json'), { ...outcome.output, binding: receipt.binding,
-              reviewer: 'queue-review-session-' + history.calls.length });
-          } else {
-            const changes = stopIfOutOfScope(spec);
-            if (changes.length) {
-              const head = git(spec.worktree, 'rev-parse', 'HEAD');
-              if (head !== (status.head ?? startHead)) throw new Error('Worker changed Git history');
-              git(spec.worktree, 'add', '-A', '--', ...changes);
-              git(spec.worktree, 'commit', '-m', `work: ${spec.id}`);
-            } else if (git(spec.worktree, 'rev-parse', 'HEAD') === (status.head ?? startHead)) {
-              throw new Error('Worker returned no implementation changes');
-            } else {
-              throw new Error('Worker changed Git history');
-            }
-            status = decision('verify', dir);
-            continue;
-          }
-          status = current(task);
-          if (status.status === 'review-needed') throw new Error('Reviewer did not supply the required criterion or measurement evidence');
         }
       } finally {
-        history.spentSeconds += Math.ceil((performance.now() - started) / 1000);
+        history.spentSeconds += Math.ceil((performance.now() - started) / 1000) - chargedElapsed;
         delete history.reservedThroughSeconds;
+        delete history.reservationStartedAt;
         persist();
       }
     }
@@ -245,8 +278,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         try {
           if (row.status !== 'ready') throw new Error('Task became stale before integration');
           const requirements = task.spec.dependencies.flatMap(sha => ['--requires', sha]);
-          execFileSync(process.execPath, [integrationScript, row.head, ...requirements], {
-            cwd: resolve(integrationDir), stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+          execFileSync(process.execPath, [childEntry, integrationScript, row.head, ...requirements], {
+            cwd: resolve(integrationDir), env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024, windowsHide: true,
           });
           integration.push({ id: task.spec.id, candidate: row.head, status: 'passed' });
           merged.add(task.spec.id);
@@ -284,8 +317,11 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     save(join(queue, 'report.json'), report);
     return report;
   } finally {
-    closeSync(lock);
-    unlinkSync(lockPath);
+    try {
+      await Promise.all([...active.values()].map(worker => worker.promise));
+    } finally {
+      lease.release();
+    }
   }
 }
 
