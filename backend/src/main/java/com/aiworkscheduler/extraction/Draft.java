@@ -16,15 +16,20 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         if (result == null || !result.isObject() || result.size() != FIELDS.size()) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
-        Field name = read(result, "name", source);
-        Field status = read(result, "status", source);
+        return new Draft(read(result, "name"), read(result, "status"), read(result, "visitDate"),
+                read(result, "reviewDueDate"), read(result, "reapplyDate")).validated(source, reference);
+    }
+
+    Draft validated(String source, LocalDate reference) {
+        Field supportedName = name.supportedBy(source);
         ScheduleEvidence evidence = ScheduleEvidence.from(source, reference);
         return new Draft(
-                name.value() != null && name.value().length() <= 150 && name.evidence().contains(name.value()) ? name : Field.EMPTY,
-                validatedStatus(status, source),
-                validatedDate(read(result, "visitDate", source), reference, evidence, ScheduleEvidence.Role.VISIT),
-                validatedDate(read(result, "reviewDueDate", source), reference, evidence, ScheduleEvidence.Role.REVIEW_DEADLINE),
-                validatedDate(read(result, "reapplyDate", source), reference, evidence, ScheduleEvidence.Role.REAPPLY_ELIGIBILITY)
+                supportedName.value() != null && supportedName.value().length() <= 150
+                        && supportedName.evidence().contains(supportedName.value()) ? supportedName : Field.EMPTY,
+                validatedStatus(status.supportedBy(source), source),
+                validatedDate(visitDate.supportedBy(source), reference, evidence, ScheduleEvidence.Role.VISIT),
+                validatedDate(reviewDueDate.supportedBy(source), reference, evidence, ScheduleEvidence.Role.REVIEW_DEADLINE),
+                validatedDate(reapplyDate.supportedBy(source), reference, evidence, ScheduleEvidence.Role.REAPPLY_ELIGIBILITY)
         );
     }
 
@@ -50,15 +55,10 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         return new Field(null, field.evidence());
     }
 
-    private static Field read(JsonNode result, String field, String source) {
+    private static Field read(JsonNode result, String field) {
         JsonNode node = result.path(field);
         if (!node.isObject() || node.size() != 2) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
-        String value = nullableText(node.path("value"));
-        String evidence = nullableText(node.path("evidence"));
-        if (evidence == null || evidence.length() > 180 || (source != null && !source.contains(evidence))) {
-            return Field.EMPTY;
-        }
-        return new Field(value, evidence);
+        return new Field(nullableText(node.path("value")), nullableText(node.path("evidence")));
     }
 
     private static String nullableText(JsonNode node) {
@@ -70,5 +70,12 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
 
     record Field(String value, String evidence) {
         private static final Field EMPTY = new Field(null, null);
+
+        private Field supportedBy(String source) {
+            if (evidence == null || evidence.length() > 180 || (source != null && !source.contains(evidence))) {
+                return EMPTY;
+            }
+            return this;
+        }
     }
 }

@@ -66,16 +66,16 @@ try {
   const photo = page.getByLabel('사진 선택하고 분석', { exact: true });
   const draftHeading = page.getByRole('heading', { name: 'AI 초안 확인' });
 
-  async function requestTextDraft() {
+  async function requestTextDraft(message = source) {
     await page.getByRole('button', { name: 'AI로 등록' }).click();
     await page.getByRole('button', { name: '텍스트', exact: true }).click();
-    await page.getByLabel('문자 내용').fill(source);
+    await page.getByLabel('문자 내용').fill(message);
     await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
     await page.getByRole('button', { name: '분석하고 검토하기' }).click();
   }
 
-  async function textDraft() {
-    await requestTextDraft();
+  async function textDraft(message = source) {
+    await requestTextDraft(message);
     await draftHeading.waitFor();
   }
 
@@ -269,6 +269,30 @@ try {
   assert.equal((await savedCampaigns()).find((item) => item.name === '상태를 확인한 가상 체험단').status, 'SELECTED');
   console.log('TEXT_STATUS_BROWSER unconfirmedCreates=0 explicitCreates=1');
 
+  const structuredSource = (await readFile(fixture('structured-message.txt'), 'utf8')).trimEnd();
+  const structuredDraft = JSON.parse(await readFile(fixture('draft-structured.json'), 'utf8'));
+  await page.route('**/api/campaigns/extract', async (route) => {
+    assert.ok(route.request().postDataBuffer().includes(Buffer.from(structuredSource.split('\n')[0].trim())));
+    await route.fulfill({ json: structuredDraft });
+  });
+  const savedBeforeStructured = await savedCampaigns();
+  await textDraft(structuredSource);
+  assert.deepEqual(await savedCampaigns(), savedBeforeStructured);
+  const fields = page.getByRole('table', { name: '등록 초안' });
+  for (const [label, field] of [
+    ['체험단 이름', 'name'], ['상태', 'status'], ['방문일', 'visitDate'],
+    ['리뷰 마감일', 'reviewDueDate'], ['재지원 가능일', 'reapplyDate'],
+  ]) {
+    assert.equal(await fields.getByLabel(label, { exact: true }).inputValue(), structuredDraft[field].value);
+    await fields.getByText(`근거 · ${structuredDraft[field].evidence}`, { exact: true }).waitFor();
+  }
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('heading', { name: structuredDraft.name.value, exact: true }).waitFor();
+  const savedAfterStructured = await savedCampaigns();
+  assert.equal(savedAfterStructured.length, savedBeforeStructured.length + 1);
+  assert.equal(savedAfterStructured.find((item) => item.name === structuredDraft.name.value).reviewDueDate,
+    structuredDraft.reviewDueDate.value);
+  console.log('STRUCTURED_TEXT_BROWSER fields=5/5 evidence=5/5 savedBeforeConfirm=0 savedAfterConfirm=1');
 
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
