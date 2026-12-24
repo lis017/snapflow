@@ -1,0 +1,8 @@
+EXPLAIN
+-> Limit: 51 row(s)  (cost=0.399 rows=50.8) (actual time=995..995 rows=51 loops=1)\n    -> Filter: (campaign.owner_id = 2)  (cost=0.399 rows=50.8) (actual time=995..995 rows=51 loops=1)\n        -> Index scan on campaign using PRIMARY (reverse)  (cost=0.399 rows=104) (actual time=0.0177..816 rows=300051 loops=1)\n
+EXPLAIN
+-> Limit: 51 row(s)  (cost=22193 rows=51) (actual time=0.946..0.958 rows=51 loops=1)\n    -> Index lookup on campaign using campaign_owner_idx (owner_id=2) (reverse)  (cost=22193 rows=199090) (actual time=0.945..0.954 rows=51 loops=1)\n
+EXPLAIN
+-> Limit: 51 row(s)  (cost=16863 rows=51) (actual time=897..897 rows=51 loops=1)\n    -> Filter: ((campaign.owner_id = 1) and (campaign.id < 400000))  (cost=16863 rows=145790) (actual time=897..897 rows=51 loops=1)\n        -> Index range scan on campaign using PRIMARY over (id < 400000) (reverse)  (cost=16863 rows=298635) (actual time=0.0597..708 rows=250050 loops=1)\n
+EXPLAIN
+-> Limit: 51 row(s)  (cost=0.71 rows=1) (actual time=0.025..0.141 rows=51 loops=1)\n    -> Index range scan on campaign using campaign_owner_idx over (owner_id = 1 AND id < 400000) (reverse), with index condition: ((campaign.owner_id = 1) and (campaign.id < 400000))  (cost=0.71 rows=1) (actual time=0.0238..0.138 rows=51 loops=1)\n

@@ -45,7 +45,9 @@ class CampaignStore {
     }
 
     List<Campaign> pageRows(long owner, Long before, int limit) {
-        var query = jdbc.sql("SELECT " + COLUMNS + " FROM campaign WHERE owner_id = :owner"
+        // Keep the cursor inside the account range even when a global ID scan has a lower estimated cost.
+        var query = jdbc.sql("SELECT /*+ INDEX(campaign campaign_owner_idx) */ " + COLUMNS
+                        + " FROM campaign WHERE owner_id = :owner"
                         + (before == null ? "" : " AND id < :before") + " ORDER BY id DESC LIMIT :limit")
                 .param("owner", owner)
                 .param("limit", limit);

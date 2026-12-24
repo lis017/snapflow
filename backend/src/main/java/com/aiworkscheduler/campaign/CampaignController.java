@@ -4,6 +4,7 @@ import com.aiworkscheduler.reminder.Reminders;
 import com.aiworkscheduler.account.AccountPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +31,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 @RestController
 @RequestMapping("/api/campaigns")
@@ -39,9 +41,13 @@ class CampaignController {
     private final Reminders reminders;
     private final CampaignAudit audit;
     private final DraftConfirmationMetrics draftMetrics;
+    private final Semaphore statisticsSlots;
 
     CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit,
-                       DraftConfirmationMetrics draftMetrics) {
+                       DraftConfirmationMetrics draftMetrics,
+                       @Value("${app.campaign.statistics.max-concurrent-queries:3}") int statisticsConcurrency) {
+        if (statisticsConcurrency < 1) throw new IllegalArgumentException("Statistics concurrency must be positive");
+        this.statisticsSlots = new Semaphore(statisticsConcurrency);
         this.store = store;
         this.reminders = reminders;
         this.audit = audit;
@@ -211,7 +217,16 @@ class CampaignController {
 
     @GetMapping("/statistics")
     CampaignStore.Statistics statistics(@AuthenticationPrincipal AccountPrincipal user, @RequestParam String month) {
-        return store.statistics(user.id(), parseMonth(month));
+        YearMonth selected = parseMonth(month);
+        // Keep concurrent aggregations from queuing on the connection pool shared with other routes.
+        if (!statisticsSlots.tryAcquire()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        try {
+            return store.statistics(user.id(), selected);
+        } finally {
+            statisticsSlots.release();
+        }
     }
 
     private YearMonth parseMonth(String value) {
