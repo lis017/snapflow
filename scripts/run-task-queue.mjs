@@ -40,6 +40,8 @@ function loadTask(queue, folder) {
     history = { calls: [], spentSeconds: 0 };
   }
   if (!Array.isArray(history?.calls) || !Number.isSafeInteger(history.spentSeconds) || history.spentSeconds < 0
+    || (history.reservedThroughSeconds !== undefined
+      && (!Number.isSafeInteger(history.reservedThroughSeconds) || history.reservedThroughSeconds <= history.spentSeconds))
     || !history.calls.every(call => ['implement', 'review'].includes(call?.phase)
       && ['interrupted', 'finished'].includes(call.status)
       && (call.tokens === null || (Number.isSafeInteger(call.tokens) && call.tokens >= 0)))) {
@@ -120,6 +122,11 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       const { dir, spec, state, history } = task;
       const started = performance.now();
       const persist = () => save(state, history);
+      // A prior worker may have used its full allocation before the supervisor exited.
+      if (history.reservedThroughSeconds !== undefined) {
+        history.spentSeconds = history.reservedThroughSeconds;
+        delete history.reservedThroughSeconds;
+      }
       const { workerSeconds, tokens, repairs } = spec.budget;
       if (!Number.isSafeInteger(workerSeconds) || workerSeconds < 1 || workerSeconds > 28800
         || !Number.isSafeInteger(tokens) || tokens < 1
@@ -157,6 +164,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           if (seconds < 1) throw new Error('Worker wall-time budget exhausted');
           const record = { phase, status: 'interrupted', tokens: null };
           history.calls.push(record);
+          history.reservedThroughSeconds = history.spentSeconds + elapsed + seconds;
           persist();
           const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
           const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
@@ -198,6 +206,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         }
       } finally {
         history.spentSeconds += Math.ceil((performance.now() - started) / 1000);
+        delete history.reservedThroughSeconds;
         persist();
       }
     }

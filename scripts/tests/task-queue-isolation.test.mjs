@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,10 +8,12 @@ import { test } from 'node:test';
 import { runQueue } from '../run-task-queue.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
+const runner = new URL('../run-task-queue.mjs', import.meta.url).href;
 const cases = [
   { file: 'task.json', contents: '{' },
   { file: 'queue-state.json', contents: '{' },
   { file: 'queue-state.json', contents: '{"calls":null,"spentSeconds":0}' },
+  { file: 'queue-state.json', contents: '{"calls":[],"spentSeconds":3,"reservedThroughSeconds":2}' },
 ];
 
 for (const { file, contents } of cases) {
@@ -77,3 +79,44 @@ for (const { file, contents } of cases) {
     }
   });
 }
+
+test('a terminated supervisor does not grant the same worker time twice', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-crash-'));
+  try {
+    const repo = join(root, 'repo');
+    const worktree = join(root, 'candidate');
+    const queue = join(root, 'queue');
+    const task = join(queue, 'crash');
+    mkdirSync(repo);
+    mkdirSync(task, { recursive: true });
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture base');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
+    writeFileSync(join(task, 'task.json'), JSON.stringify({
+      id: 'crash', goal: 'Write a result', worktree, base, level: 'quick', author: 'fixture',
+      requirements: [{ id: 'result', text: 'Write the result' }],
+      criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
+      scope: ['result.txt'], resources: [], dependencies: [],
+      budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 1 },
+    }));
+    execFileSync(process.execPath, [gate, 'pin', task]);
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { runQueue } from ${JSON.stringify(runner)};
+      await runQueue(process.argv[1], async () => process.exit(86));
+    `, queue], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(child.status, 86, child.stderr);
+    // This fixture worker runs inside the exited supervisor, so no process can still own the lock.
+    rmSync(join(queue, 'run.lock'));
+    let resumedCalls = 0;
+    const resumed = await runQueue(queue, async () => { resumedCalls++; return { tokens: 0 }; });
+    assert.equal(resumedCalls, 0, 'the restarted supervisor reused the reserved worker seconds');
+    assert.equal(resumed.tasks[0].status, 'blocked');
+    assert.equal(resumed.tasks[0].reason, 'Worker wall-time budget exhausted');
+    assert.equal(git(worktree, 'rev-parse', 'HEAD'), base);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
