@@ -16,7 +16,7 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
     throw new Error('Invalid GitHub alert finding');
   }
   const request = githubRequest();
-  await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
+  return withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
     originalHead, candidate, finding, assertEvidence, candidateDefinesCI), undefined, repo + '/' + pr);
 }
 
@@ -113,7 +113,9 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     '',
     details,
     evidence + assurance,
-    '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
+    finding.id === 'sensitive-change'
+      ? '이 요청은 위 후보·기준·PR 본문이 유지되고 현재 필수 CI가 모두 성공한 경우에만 유효합니다.'
+      : '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
   ].join('\n');
   const { data: author } = await request('/user');
   async function findPrevious() {
@@ -137,11 +139,11 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const previous = await findPrevious();
   if (previous) {
     await recheckComment(previous);
-    if (previous.body !== body) {
-      await saveComment('/repos/' + repo + '/issues/comments/' + previous.id, 'PATCH');
-    }
-    return;
+    if (previous.body === body) return false;
+    await saveComment('/repos/' + repo + '/issues/comments/' + previous.id, 'PATCH');
+    return true;
   }
   await requireCurrent();
   await saveComment(comments, 'POST');
+  return true;
 }

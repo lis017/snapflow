@@ -31,11 +31,13 @@ export async function recheckEvidence(run) {
 const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
 const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
 const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
-export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path) || deployManifest.test(path);
+const executableConfig = /(?:^|\/)(?:scripts|\.codex)\/|(?:^|\/)(?:vite|vitest|webpack|rollup|playwright|jest|postcss|tailwind|eslint|babel)\.config\.[cm]?[jt]s$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path)
+  || deployManifest.test(path) || executableConfig.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
-  execFileSync('git', ['push', '--force-with-lease=' + destination + ':' + (previous ?? ''),
+  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'push', '--force-with-lease=' + destination + ':' + (previous ?? ''),
     'https://github.com/' + repo + '.git', head + ':' + destination], {
     cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
     timeout: 120_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -76,9 +78,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
   };
+  const acceptsDraft = pull => !pull.draft || managedDraft(pull);
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || (pull.draft && !managedDraft(pull))) throw new CandidateMoved('PR is closed or draft');
+    if (pull.state !== 'open' || !acceptsDraft(pull)) throw new CandidateMoved('PR is closed or draft');
     if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
@@ -136,7 +139,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || (current.draft && !managedDraft(current)) || current.head.sha !== candidate
+        if (current.state !== 'open' || !acceptsDraft(current) || Boolean(current.draft) !== Boolean(pull.draft)
+          || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -146,7 +150,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
       if (!blockingReport && binding && binding !== reviewedEvidence) return null;
-      return { head: pull.head.sha, assertEvidence };
+      return { head: pull.head.sha, draft: Boolean(pull.draft), assertEvidence };
     },
     async publish(candidate, team) {
       await baseCurrent();
@@ -234,18 +238,22 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
-    async protectedCI(head, { attempts = 24 } = {}) {
+    async protectedCI(head, { attempts = 24, draft } = {}) {
       let last = 'checks-pending';
       for (let attempt = 0; attempt < attempts; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
-        if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+        if (evidenceHash(pull) !== reviewedEvidence || (draft !== undefined && Boolean(pull.draft) !== draft)) {
+          throw new StaleEvidence('Protected PR evidence changed during CI');
+        }
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
         if (!waitingCI(last)) {
           await baseCurrent();
           const latest = await inspect(head);
-          if (evidenceHash(latest) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+          if (evidenceHash(latest) !== reviewedEvidence || Boolean(latest.draft) !== Boolean(pull.draft)) {
+            throw new StaleEvidence('Protected PR evidence changed during CI');
+          }
           return last;
         }
         if (attempt + 1 < attempts) await wait(15_000);
@@ -304,6 +312,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
   }
+  applicable.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
     return { status: 'ci-failed' };
@@ -311,6 +320,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   if (verifyRun?.conclusion !== 'success') {
     return { status: 'checks-pending' };
   }
+  const expectedReview = 'Reviewed PR body ' + evidence + ' state ' + (pull.draft ? 'draft' : 'ready');
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
@@ -323,7 +333,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
+    if (fingerprint.name !== expectedReview) continue;
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
@@ -340,17 +350,22 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
   }
-  const hasReviewRecord = async (before) => {
+  const getReviewRecord = async () => {
     const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
     return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
       && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence)
-      && (before === undefined || Date.parse(posted.data.submitted_at) < before);
+      ? posted.data : null;
   };
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
-    if (!Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
+    const reviewRecordTime = Date.parse((await getReviewRecord())?.submitted_at);
+    const sameEvidence = evidenceHash(pull) === evidence;
+    if (sameEvidence && Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
+      return { status: 'manual-merge-timing-ambiguous', sha: pull.merge_commit_sha };
+    }
+    if (!sameEvidence || !Number.isFinite(mergedAt) || !(reviewRecordTime < mergedAt)
       || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
       return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     }
@@ -359,7 +374,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
       sha: pull.merge_commit_sha, reviewedTreeMatches };
   };
-  const sameCandidate = data => data.state === 'open' && (!data.draft || managedDraft(data)) && data.base.repo.full_name === repo
+  const sameCandidate = data => data.state === 'open' && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
     && data.head.repo?.full_name === repo;
   const refreshStatus = data => {
@@ -373,7 +388,8 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const initialStatus = refreshStatus(initial);
   if (initialStatus) return { status: initialStatus };
   const pull = initial;
-  if (!await hasReviewRecord()) return { status: 'review-record-required' };
+  if (pull.draft && !managedDraft(pull)) return { status: 'manual-draft' };
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
@@ -387,41 +403,20 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (!managedDraft(pull) && pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
   const ci = await requiredCI(request, api, pull, base, head, evidence);
   if (ci.status !== 'ci-passed') return ci;
-  if (!await hasReviewRecord()) return { status: 'review-record-required' };
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
-  if (managedDraft(snapshot)) {
-    if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    let promotionError;
-    try {
-      const { data: promoted } = await request('/graphql', {
-        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-        variables: { id: snapshot.node_id },
-      });
-      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-        throw new Error('GitHub did not confirm the reviewed draft was marked ready');
-      }
-    } catch (error) {
-      promotionError = error;
-    }
-    const { data: ready } = await request(path);
-    if (ready.draft && promotionError) throw promotionError;
-    const changed = refreshStatus(ready);
-    if (changed) {
-      if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
-        const { data: restored } = await request('/graphql', {
-          query: 'mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-          variables: { id: snapshot.node_id },
-        });
-        if (restored?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true) {
-          throw new Error('GitHub did not restore the draft after the PR changed');
-        }
-      }
-      return { status: changed };
-    }
-    if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
+  const latestCI = await requiredCI(request, api, snapshot, base, head, evidence);
+  if (latestCI.status !== 'ci-passed') return latestCI;
+  const { data: confirmed } = await request(path);
+  const confirmedStatus = refreshStatus(confirmed);
+  if (confirmedStatus) return { status: confirmedStatus };
+  if (Boolean(confirmed.draft) !== Boolean(snapshot.draft)) return { status: 'checks-pending' };
+  // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
+  if (managedDraft(confirmed)) return { status: 'draft-reviewed' };
+  if (confirmed.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
@@ -445,7 +440,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
     const result = await resumeMerge(receipt);
     console.log(JSON.stringify(result));
-    if (!['ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
+    if (!['draft-reviewed', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

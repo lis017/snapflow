@@ -10,7 +10,7 @@ import { notifyReviewAlert } from './review-alert.mjs';
 import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence, CandidateMoved } from './review-delivery.mjs';
 
 const maxRepairs = 2;
-const maxInputBytes = 160_000;
+const maxInputBytes = 170_000;
 const splitPaths = output => output.split('\0').filter(Boolean);
 const findingFields = ['id', 'ruleId', 'severity', 'path', 'line', 'message', 'impact', 'reproduction'];
 const humanSchema = paths => ({ anyOf: [{ type: 'null' }, {
@@ -229,7 +229,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
 
 export function openReviewWorktree(workspace, baseRef) {
   const cwd = realpathSync(workspace);
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', windowsHide: true,
     maxBuffer: 16 * 1024 * 1024 });
   const commit = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
   if (relative(cwd, realpathSync(git('rev-parse', '--show-toplevel').trim()))
@@ -509,19 +509,19 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     const alert = await delivery.alertHead(result.head, { blockingReport: !approval });
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (approval) {
-      const ci = await delivery.protectedCI(result.head);
+      const ci = await delivery.protectedCI(result.head, { draft: alert.draft });
       if (ci !== 'ci-passed') return { ...result, status: ci };
     }
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
-    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
+    const notified = await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
       result.issue, async pull => {
         alert.assertEvidence(pull);
-        if (approval && await delivery.protectedCI(result.head, { attempts: 1 }) !== 'ci-passed') {
+        if (approval && await delivery.protectedCI(result.head, { attempts: 1, draft: alert.draft }) !== 'ci-passed') {
           throw new Error('The current protected CI has not passed');
         }
       }, candidateDefinesCI);
-    return result;
+    return { ...result, notified };
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
     throw error;
@@ -546,7 +546,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
     const { description, issue, ...report } = result;
-    if (description && ['needs-human', 'needs-human-local'].includes(result.status)) {
+    if (description && result.notified !== false && ['needs-human', 'needs-human-local'].includes(result.status)) {
       if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
         const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
         privateReview('owner', local);
@@ -555,7 +555,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
     }
     console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));
-    if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
+    if (!['verified', 'draft-reviewed', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
