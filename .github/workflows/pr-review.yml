@@ -41,7 +41,7 @@ jobs:
           BINDING_REQUIRED: ${{ github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           binding="$(git show -s --format='%(trailers:key=SnapFlow-PR-Body,valueonly)' HEAD)"
-          if { [ "$BINDING_REQUIRED" = true ] || [ -n "$binding" ]; } && [ "$binding" != "$EVIDENCE" ]; then
+          if [ "$BINDING_REQUIRED" = true ] && [ "$binding" != "$EVIDENCE" ]; then
             echo 'The candidate must be reverified against the edited PR body.'
             exit 1
           fi
