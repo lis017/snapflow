@@ -96,7 +96,8 @@ class SearchAnswer {
         var tasks = queries.stream().map(query -> CompletableFuture.supplyAsync(
                 () -> providers.find(query), searches).exceptionally(failure -> null)).toList();
         var sources = new ArrayList<Source>();
-        var seen = new HashSet<String>();
+        record SourceKey(String kind, String url, String imageUrl) {}
+        var seen = new HashSet<SourceKey>();
         int failures = 0;
         for (var task : tasks) {
             var hits = task.join();
@@ -105,7 +106,7 @@ class SearchAnswer {
                 continue;
             }
             for (var hit : hits) {
-                if (seen.add(hit.kind() + ":" + hit.url())) {
+                if (seen.add(new SourceKey(hit.kind(), hit.url(), "image".equals(hit.kind()) ? hit.imageUrl() : null))) {
                     sources.add(new Source(sources.size() + 1, hit.kind(), hit.title(), hit.url(), hit.snippet(), hit.imageUrl()));
                 }
             }

@@ -96,6 +96,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
         </label>
         <label>참고 이미지 (선택)
           <input ref={imageInput} type="file" accept="image/png,image/jpeg" onChange={event => {
+            submitted.current = false;
             setImage(event.target.files?.[0]); setConsent(false); setAnswer(undefined); setError('');
           }} />
         </label>
