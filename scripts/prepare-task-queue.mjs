@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateTaskSpec } from './task-completion.mjs';
 import { validateWorkerBudget } from './run-task-queue.mjs';
 import { assertTrustedTaskBase, isTaskScopePath, sameWriteScope, usesCaseInsensitivePaths } from './task-policy.mjs';
 
@@ -56,6 +57,13 @@ function validateBatch(batch, foldsCase) {
   }
 
   if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch, foldsCase);
+  for (const task of batch.tasks) {
+    try {
+      validateTaskSpec({ ...task, base: batch.base });
+    } catch (error) {
+      throw new Error(task.id + ': ' + error.message);
+    }
+  }
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));

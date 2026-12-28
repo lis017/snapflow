@@ -391,6 +391,7 @@ test('prepares a batch and runs independent tasks before their dependent', async
   git(repo, 'add', 'docs');
   git(repo, 'commit', '-qm', 'fixture base');
   const base = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', base);
   const prepare = fileURLToPath(new URL('../prepare-task-queue.mjs', import.meta.url));
   const manifest = join(root, 'manifest.json');
   const task = (id, dependsOn = []) => ({
