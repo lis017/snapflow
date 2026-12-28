@@ -431,11 +431,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
       id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, path: '.github/workflows/' + (name.includes('verify') ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
-      pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
+      pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], updated_at: '2026-01-01T00:00:00Z', status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
       conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
     return { data: { number: 8, state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
-      merged, merge_commit_sha: landed,
+      merged, merged_at: '2026-01-02T00:00:00Z', merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
     } };
@@ -495,6 +495,9 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-unverified', sha: landed });
   reviewerId = 99;
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-unverified', sha: landed });
+  evidenceMatches = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
   landedTree = 'different-tree';

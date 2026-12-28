@@ -270,13 +270,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
 }
 
-async function requiredCI(request, api, pull, base, head, evidence) {
+async function requiredCI(request, api, pull, base, head, evidence, completedBy) {
   const pr = pull.number;
   const applicable = [];
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      run.head_sha === head && run.head_branch === pull.head.ref
+      (!completedBy || (run.status === 'completed' && Date.parse(run.updated_at) <= Date.parse(completedBy)))
+      && run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
@@ -323,7 +324,10 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
-    if (!await hasReviewRecord()) return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
+    if (!await hasReviewRecord() || !Number.isFinite(Date.parse(pull.merged_at))
+      || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
+      return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
+    }
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     const reviewedTreeMatches = reviewed.data.tree.sha === landed.data.tree.sha;
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
