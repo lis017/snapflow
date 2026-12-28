@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -80,6 +80,19 @@ function findingLocation(finding) {
 
 function privateReview(type, evidence) {
   if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') writeSync(3, JSON.stringify({ type, evidence }) + '\n');
+}
+
+function notifyLocalOwner(issue, description) {
+  if (process.platform !== 'win32') return;
+  const message = [
+    '두 검수 봇이 같은 P' + issue.severity + ' 건에 담당자 판단이 필요하다고 확인했습니다.',
+    issue.path + ':' + issue.line, description.message, description.impact, description.reproduction,
+  ].filter(Boolean).map(value => value.replaceAll(String.fromCharCode(0), '').slice(0, 220)).join('\n');
+  const popup = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+    '$null = (New-Object -ComObject WScript.Shell).Popup($env:SNAPFLOW_REVIEW_LOCAL_NOTICE, 60, "SnapFlow 검수 알림", 48)'],
+  { detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, SNAPFLOW_REVIEW_LOCAL_NOTICE: message } });
+  popup.on('error', () => console.error('Windows 검수 알림을 표시할 수 없습니다.'));
+  popup.unref();
 }
 
 function reportRound({ head, team, pr, stage }) {
@@ -463,9 +476,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
     const { description, issue, ...report } = result;
-    if (description && process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
-      const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
-      privateReview('owner', local);
+    if (description && ['needs-human', 'needs-human-local'].includes(result.status)) {
+      if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
+        const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
+        privateReview('owner', local);
+      } else {
+        notifyLocalOwner(issue, description);
+      }
     }
     console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));
     if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
