@@ -268,6 +268,49 @@ class SchedulerApplicationTests {
     }
 
     @Test
+    void searchesOnlyOwnedCampaignsAndDeduplicatesOverlappingFilters() throws Exception {
+        var owner = signUpAndLogin("search-owner@example.test");
+        var other = signUpAndLogin("search-other@example.test");
+        for (String name : java.util.List.of("카페 디저트", "카페 방문", "무관한 일정")) {
+            mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.createObjectNode().put("name", name).put("status", "APPLIED").toString()))
+                    .andExpect(status().isCreated());
+        }
+        mvc.perform(write(post("/api/campaigns"), other).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"카페 다른 계정\",\"status\":\"SELECTED\"}")).andExpect(status().isCreated());
+
+        mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"query\":\"카페 또는 디저트\"}"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.mode").value("keyword"))
+                .andExpect(jsonPath("$.matches.length()").value(2))
+                .andExpect(jsonPath("$.matches[0].campaign.name").value("카페 디저트"))
+                .andExpect(jsonPath("$.matches[0].matchedBranches.length()").value(2))
+                .andExpect(jsonPath("$.matches[1].campaign.name").value("카페 방문"));
+        mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"query\":\"없는 키워드\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.matches.length()").value(0));
+        mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"query\":\"가|나|다|라|마\"}")).andExpect(status().isBadRequest());
+        for (int index = 0; index < 26; index++) {
+            for (String term : java.util.List.of("카페", "디저트")) {
+                mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.createObjectNode().put("name", term + " 최근 " + index).put("status", "APPLIED").toString()))
+                        .andExpect(status().isCreated());
+            }
+        }
+        mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"query\":\"카페 또는 디저트\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.limited").value(true))
+                .andExpect(jsonPath("$.matches.length()").value(25))
+                .andExpect(jsonPath("$.matches[0].campaign.name").value("카페 디저트"))
+                .andExpect(jsonPath("$.matches[0].matchedBranches.length()").value(2));
+        mvc.perform(write(post("/api/campaigns/search"), new MockHttpSession())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"카페\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor() throws Exception {
         MockHttpSession owner = signUpAndLogin("page-owner@example.test");
         MockHttpSession other = signUpAndLogin("page-other@example.test");
