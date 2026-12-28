@@ -30,7 +30,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
   const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(10000);
-  const extraction = page.getByRole('button', { name: 'AI로 등록', exact: true });
+  const extraction = page.getByRole('button', { name: /^(AI로 등록|스크린샷으로 등록)$/ });
   const device = page.getByRole('button', { name: '기기에서 분석', exact: true });
   const submitLocal = page.getByRole('button', { name: '기기에서 초안 만들기', exact: true });
   const draft = page.getByRole('heading', { name: 'AI 초안 확인', exact: true });

@@ -116,7 +116,7 @@ try {
       const allTabs = collected();
       await page.getByRole('button', { name: '내 체험단', exact: true }).click();
       await page.getByRole('button', { name: '취소', exact: true }).click();
-      await page.getByRole('button', { name: 'AI로 등록', exact: true }).click();
+      await page.getByRole('button', { name: /^(AI로 등록|스크린샷으로 등록)$/ }).click();
       await page.getByRole('heading', { name: 'AI로 등록 초안 만들기', exact: true }).waitFor();
       await page.getByRole('button', { name: '직접 등록', exact: true }).click();
       await page.getByRole('textbox', { name: '체험단 이름' }).waitFor();
