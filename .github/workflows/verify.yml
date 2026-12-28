@@ -141,7 +141,7 @@ jobs:
           (cd frontend && VITE_SENTRY_DSN=http://fixture@127.0.0.1:18463/42 VITE_SENTRY_RELEASE=snapflow-local-observation npm run build -- --outDir "$RUNNER_TEMP/sentry-fixture")
           node frontend/scripts/sentry-screen.mjs sentry "$RUNNER_TEMP/sentry-fixture"
           node frontend/scripts/sentry-screen.mjs unavailable "$RUNNER_TEMP/sentry-fixture"
-      - name: Verify campaign paging, reminder inquiry and Kakao sign-in in Chromium
+      - name: Verify core product flows in Chromium
         if: steps.impact.outputs.public_docs != 'true'
         working-directory: frontend
         run: |
@@ -154,7 +154,10 @@ jobs:
             if curl -fsS "$SMOKE_BASE_URL" -o /dev/null; then break; fi
             sleep 1
           done
+          curl -fsS "$SMOKE_BASE_URL" -o /dev/null
           node scripts/inquiry-lifecycle.mjs guarded
           node scripts/kakao-login-smoke.mjs candidate
           node scripts/kakao-login-smoke.mjs options-recovery
           node scripts/campaign-cursor-dashboard.mjs candidate
+          node scripts/campaign-search-acceptance.mjs
+          node scripts/schedule-recommendations-acceptance.mjs
