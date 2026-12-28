@@ -439,6 +439,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       if (settlement.status === 'stale-review') throw new StaleEvidence('PR changed during merge polling');
       return { ...receipt, ...settlement, receipt: output };
     }
+    await delivery.readProposal();
     if (result.status !== 'needs-human') return result;
     const approval = result.issue.id === 'sensitive-change';
     const alert = await delivery.alertHead(result.head, { blockingReport: !approval });

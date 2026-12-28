@@ -112,6 +112,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   return {
     get number() { return number; },
     async readProposal() {
+      await baseCurrent();
       if (!number) return { number: null, body };
       const pull = await inspect(previous);
       if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the first review');
