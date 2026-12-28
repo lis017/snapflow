@@ -129,7 +129,7 @@ function readBatch(manifest, repo) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  if (batch.requests !== undefined && batch.base !== git(repo, 'rev-parse', 'HEAD')) {
+  if (batch.base !== git(repo, 'rev-parse', 'HEAD')) {
     const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, 'refs/remotes/origin/main'], {
       cwd: repo, windowsHide: true, stdio: 'ignore',
     });
