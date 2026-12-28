@@ -45,7 +45,7 @@ for (const { file, contents } of cases) {
           id, goal: 'Write a synthetic result', worktree, base, level: 'quick', author: 'fixture',
           requirements: [{ id: 'result', text: 'Write the task id' }],
           criteria: [{ id: 'result', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-          scope: ['README.md', registration], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
+          scope: ['README.md'], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
           budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
         }));
         execFileSync(process.execPath, [gate, 'pin', task]);
@@ -58,9 +58,6 @@ for (const { file, contents } of cases) {
         assert.equal(brief.domainPolicy.policyBase, base);
         assert.deepEqual(brief.domainPolicy.policyByPath['README.md'].instructionPaths, ['AGENTS.md']);
         assert.equal(brief.domainPolicy.repositoryPolicy['AGENTS.md'], 'Pinned queue instruction');
-        assert.ok(brief.domainPolicy.policyByPath[registration].ruleIds.includes('draft-confirmation'));
-        assert.ok(brief.domainPolicy.policyByPath[registration].ruleIds.includes('manual-fallback'));
-        assert.ok(!brief.domainPolicy.policyByPath['README.md'].ruleIds.includes('draft-confirmation'));
         calls.push(spec.id);
         writeFileSync(join(spec.worktree, 'README.md'), spec.id + '\n');
         return { tokens: 7 };
@@ -89,6 +86,55 @@ for (const { file, contents } of cases) {
     }
   });
 }
+
+test('feature worker receives registration rules only for the controller before implementation', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-policy-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const worktree = join(root, 'repo');
+  const queue = join(root, 'queue');
+  const task = join(queue, 'registration');
+  mkdirSync(worktree);
+  mkdirSync(task, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: worktree, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'feature/registration');
+  git('config', 'user.name', 'Queue fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  writeFileSync(join(worktree, 'README.md'), 'Initial note\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture base');
+  const base = git('rev-parse', 'HEAD');
+  const store = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignStore.java';
+  writeFileSync(join(task, 'task.json'), JSON.stringify({
+    id: 'registration', goal: 'Confirm campaign drafts', worktree, base, level: 'feature', author: 'fixture',
+    requirements: [{ id: 'save', text: 'Save only confirmed campaigns and allow manual entry' }],
+    criteria: [
+      { kind: 'normal', expected: 'Save a confirmed draft' },
+      { kind: 'failure', expected: 'Allow manual entry after extraction fails' },
+      { kind: 'boundary', expected: 'Keep an unconfirmed draft unsaved' },
+    ].map(row => ({ ...row, id: row.kind, requirement: 'save', check: 'registration' })),
+    scope: [registration, store, 'README.md'], dependsOn: [], resources: [], dependencies: [],
+    budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
+  }));
+  const pin = spawnSync(process.execPath, [gate, 'pin', task], { encoding: 'utf8' });
+  assert.equal(pin.status, 0, pin.stdout || pin.stderr);
+
+  const stop = 'Stop after inspecting the first worker brief';
+  const report = await runQueue(queue, async ({ phase, brief, attempt }) => {
+    assert.equal(phase, 'implement');
+    assert.equal(attempt, 1);
+    assert.equal(brief.domainPolicy.policyBase, base);
+    const { policyByPath } = brief.domainPolicy;
+    for (const rule of ['draft-confirmation', 'manual-fallback']) {
+      assert.ok(policyByPath[registration].ruleIds.includes(rule), rule);
+      for (const path of [store, 'README.md']) {
+        assert.ok(!policyByPath[path].ruleIds.includes(rule), `${rule} leaked into ${path}`);
+      }
+    }
+    throw new Error(stop);
+  });
+  assert.equal(report.tasks[0].reason, stop);
+});
 
 test('a terminated supervisor does not grant the same worker time twice', async () => {
   const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-crash-'));
