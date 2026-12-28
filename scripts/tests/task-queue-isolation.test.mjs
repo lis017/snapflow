@@ -109,6 +109,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
     }
     assert.ok(brief.verification.observations.every(row => row.status === 'passed'));
     return { tokens: 7, output: {
+      policyFindings: [],
       criteria: brief.criteria.map(({ id }) => ({ id, passed: true, reason: 'Synthetic criterion passed' })),
     } };
   });

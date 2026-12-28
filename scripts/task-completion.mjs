@@ -222,7 +222,7 @@ function assess(directory, action = 'status') {
       && typeof row.reason === 'string' && row.reason.trim()).length === 1)) {
     return report('review-needed', 'A separate review matching every criterion and the current candidate is required');
   }
-  const policyFindings = review.policyFindings ?? [];
+  const policyFindings = review.policyFindings;
   if (!Array.isArray(policyFindings) || policyFindings.some(row => !row
     || !Number.isInteger(row.severity) || row.severity < 0 || row.severity > 3
     || !isTaskScopePath(row.path) || typeof row.reason !== 'string' || !row.reason.trim())) {
