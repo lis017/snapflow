@@ -136,11 +136,21 @@ try {
     await page.getByRole('alert').filter({ hasText: '확실한 날짜를 찾지 못했습니다' }).waitFor();
     assert.equal(await draft.count(), 0);
     assert.equal(requests.length, beforeFailure);
+    const overlong = '방문일: 2028-03-01\n' + ' '.repeat(6000) + '\n위 방문은 취소되었습니다.';
+    await input('문자 내용').fill('');
+    await input('문자 내용').focus();
+    await page.keyboard.insertText(overlong);
+    assert.equal(await input('문자 내용').inputValue(), overlong);
+    await submitLocal.click();
+    await page.getByRole('alert').filter({ hasText: '6,000자를 넘습니다' }).waitFor();
+    assert.equal(await draft.count(), 0);
+    assert.equal(requests.length, beforeFailure);
+
     await page.getByRole('button', { name: '직접 등록', exact: true }).click();
     await page.getByRole('heading', { name: '체험단 등록', exact: true }).waitFor();
     assert.equal(await input('방문일').inputValue(), '');
     await cancel.click();
-    console.log('DEVICE_BROWSER ambiguousDrafts=0 fallbackRequests=0 manualReady=1');
+    console.log('DEVICE_BROWSER ambiguousDrafts=0 overlongDrafts=0 fallbackRequests=0 manualReady=1');
 
     if (process.argv.includes('--cloud-regression')) {
       const smoke = spawn(process.execPath, [fileURLToPath(new URL('./extraction-smoke.mjs', import.meta.url))], {

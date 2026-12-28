@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
-import { deviceDraft } from './device-dates';
+import { deviceDraft, MAX_DEVICE_SOURCE_LENGTH } from './device-dates';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const unavailableMessages = {
@@ -254,14 +254,18 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         {tabs}
         <form onSubmit={(event) => {
           event.preventDefault();
-          const source = String(new FormData(event.currentTarget).get('text') ?? '').trim();
+          const source = String(new FormData(event.currentTarget).get('text') ?? '');
+          if (source.length > MAX_DEVICE_SOURCE_LENGTH) {
+            setError('안내문이 6,000자를 넘습니다. 내용을 확인한 뒤 직접 등록할 수 있습니다.');
+            return;
+          }
           const draft = deviceDraft(source);
           if (draft) onDraft(draft, 'device');
           else setError('확실한 날짜를 찾지 못했습니다. 직접 등록하거나 텍스트 탭에서 서버 분석을 선택할 수 있습니다.');
         }}>
           <div className="extraction-fields">
             <label>문자 내용
-              <textarea name="text" rows={5} maxLength={6000} required
+              <textarea name="text" rows={5} required
                 placeholder="체험단 안내를 붙여넣어 주세요." onChange={() => setError('')} />
             </label>
             <p className="muted">기기에서 연도가 있는 방문일, 리뷰 마감일, 재지원 가능일을 찾아요. 입력한 문자는 전송하지 않아요.</p>

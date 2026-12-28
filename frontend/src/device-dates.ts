@@ -2,6 +2,8 @@ import type { Draft, DraftField } from './api';
 import { dateContextFeatures } from './device-date-features.mjs';
 import model from './device-date-model.json' with { type: 'json' };
 
+export const MAX_DEVICE_SOURCE_LENGTH = 6000;
+
 const cues = {
   visitDate: '방문(?:\\s*(?:예정|예약|약속))?\\s*(?:날짜|일)',
   reviewDueDate: '(?:리뷰|후기)(?:\\s*(?:작성|제출|등록))?\\s*(?:마감(?:\\s*(?:날짜|일))?|기한)',
@@ -27,7 +29,7 @@ const uncertain = /또는|혹은|이나|및|부터|사이|[~～–—/]|취소|�
 const standaloneDate = new RegExp(listStart + '$', 'u');
 const reservationDay = /방문\s*예약\s*(?:날짜|일)/u;
 const explicitlyScheduled = new RegExp('^\\s*로\\s*' + confirmation + endOfStatement, 'u');
-const correction = /취소|정정|변경|연기|무효|새\s*(?:일정|날짜)|불가|중\s*결정|임시|보류|미정|미확정|잠정|예상|조율|않|아니|아닌|아닙|없|제외|예시|후보|추후/;
+const correction = /취소|정정|변경|연기|무효|새\s*(?:일정|날짜)|불가|중\s*결정|임시|보류|미정|미확정|확정\s*전|잠정|예상|조율|않|아니|아닌|아닙|없|제외|예시|후보|추후/;
 const dateLike = /[0-9]{4}[-./년]|[0-9]{1,2}\s*(?:[월일]|[./-]\s*[0-9]{1,2})|오늘|내일|모레|이번\s*주|다음\s*주|요일/;
 const alternate = /^\s*(?:또는|혹은|아니면|[~～–—]|[-−]\s*(?=[0-9]))/;
 const neutralLine = /^(?:(?:안녕하세요|감사합니다|고맙습니다|이상입니다|(?:체험단\s*)?(?:안내|공지)입니다)[.!]?)?$/;
@@ -54,7 +56,7 @@ function canonicalDate(evidence: string) {
 }
 
 export function deviceDraft(source: string): Draft | null {
-  if (source.length > 6000 || correction.test(source)) return null;
+  if (source.length > MAX_DEVICE_SOURCE_LENGTH || correction.test(source)) return null;
   const blank = { value: null, evidence: null };
   const fields: Record<Role, DraftField> = { visitDate: blank, reviewDueDate: blank, reapplyDate: blank };
   const blocked = new Set<Role>();
