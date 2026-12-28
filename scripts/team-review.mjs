@@ -22,6 +22,7 @@ export function teamReview(cwd, baseRef, headRef) {
   const files = git(cwd, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=AMT', base, head, '--')
     .split('\0').filter(path => path.startsWith('backend/src/main/java/') && path.endsWith('.java'));
   const findings = [];
+  const observations = [];
   if (files.length) {
     const scratch = mkdtempSync(join(tmpdir(), 'snapflow-team-policy-'));
     try {
@@ -59,14 +60,16 @@ export function teamReview(cwd, baseRef, headRef) {
         const introducedByDeletion = oldCount === 0 && ranges[index].some(([, count]) => count === 0);
         if (introducedByDeletion || intersects(start, end) || intersects(annotationStart, annotationEnd)
           || intersects(declarationStart, declarationEnd)) {
-          findings.push({ severity: Number(p), path: files[index], line: Number(start), receiver, operation });
+          const location = { path: files[index], line: Number(start), receiver, operation };
+          if (p === '2') observations.push(location);
+          else findings.push({ severity: Number(p), ...location });
         }
       }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   }
-  return { base, head, javaFiles: files.length, findings, ...reviewDecision(findings) };
+  return { base, head, javaFiles: files.length, findings, observations, ...reviewDecision(findings) };
 }
 
 export function reviewPacket({ head, body }, team) {
@@ -100,11 +103,15 @@ export function reviewPacket({ head, body }, team) {
   if (!verification.some(line => /^\s*-\s+재현:\s+\S/.test(line) && !line.includes('실행한 명령 또는 현재 후보의 CI 결과 위치'))) {
     missing.push('재현 명령 또는 검증 결과 위치 누락');
   }
-  const findings = missing.map(message => ({
-    severity: message === '팀 검수 P0/P1 미해결' && team.severity === 0 ? 0 : 1, message,
-  }));
+  const findings = team.head === head ? (team.findings ?? []) : [];
   const decision = reviewDecision(findings);
-  return { head, readyForHuman: !decision.blocked, missing, findings, ...decision };
+  const blocked = missing.length > 0;
+  const label = blocked && decision.severity === null ? '검증 실패' : decision.label;
+  return { head, readyForHuman: !blocked, missing, findings, ...decision, label, blocked };
+}
+
+function decisionTitle({ severity, label }) {
+  return severity === null ? label : `P${severity} ${label}`;
 }
 
 function summary(text) {
@@ -120,15 +127,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (mode === 'team') {
     const report = teamReview(process.cwd(), first, second);
     const rows = report.findings.map(row => `- P${row.severity} ${severityLabels[row.severity]} \`${row.path}:${row.line}\` ${row.receiver}.${row.operation}`);
-    summary(['### Team policy', `Candidate \`${report.head}\``, `P${report.severity} ${report.label}`,
-      ...rows, '- 검사 범위는 변경된 Java의 직접 호출입니다.'].join('\n'));
+    const notes = report.observations.map(row => `- 참고 \`${row.path}:${row.line}\` ${row.receiver}.${row.operation}의 트랜잭션 내 실행 여부 확인 필요`);
+    summary(['### Team policy', `Candidate \`${report.head}\``, decisionTitle(report),
+      ...rows, ...notes, '- 검사 범위는 변경된 Java의 직접 호출입니다.'].join('\n'));
     if (process.env.TEAM_REVIEW_RESULT) writeFileSync(process.env.TEAM_REVIEW_RESULT, JSON.stringify(report) + '\n');
     if (report.blocked) process.exitCode = 1;
   } else {
     const event = JSON.parse(readFileSync(first, 'utf8'));
     const team = JSON.parse(readFileSync(second, 'utf8'));
     const report = reviewPacket({ head: event.pull_request.head.sha, body: event.pull_request.body }, team);
-    summary(['### PR review packet', `Candidate \`${report.head}\``, `P${report.severity} ${report.label}`,
+    summary(['### PR review packet', `Candidate \`${report.head}\``, decisionTitle(report),
       ...(report.readyForHuman ? ['- 판단·검증 기록이 있어 최종 검토할 수 있습니다.'] : report.missing.map(item => '- ' + item))].join('\n'));
     if (!report.readyForHuman) process.exitCode = 1;
   }
