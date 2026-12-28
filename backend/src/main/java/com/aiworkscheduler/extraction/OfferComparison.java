@@ -34,6 +34,9 @@ class OfferComparison {
     private static final Pattern COST = label("본인\\h*부담(?:금)?|자부담|추가\\h*결제(?:금액)?");
     private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
     private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
+    private static final Pattern TIME_LINE = Pattern.compile(
+            "^(?:(?:[0-9]{1,2} *[:시])|(?:오전|오후) *[0-9]|정오|자정).*$");
+    private static final Pattern VALUE_PREFIX = Pattern.compile("^(?:[0-9?+−₩]|미정|없음|공지 예정).*$");
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
     private static final Pattern DATE_AND_TIME = Pattern.compile(
             "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2}))?");
@@ -91,7 +94,7 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^(?:(?:[-*•▪◦·–—]|[0-9]{1,2}[.)]) *)?(?:" + name + ")");
+        return Pattern.compile("^(?:[\\p{P}\\p{S} ]|[0-9]{1,2}[.)])*(?:" + name + ")");
     }
 
     private static String clean(String value) {
@@ -140,21 +143,34 @@ class OfferComparison {
     private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
         Evidence unparsed = null;
-        var lines = LINES.matcher(source);
-        while (lines.find()) {
-            String line = lines.group();
+        var lines = LINES.matcher(source).results().toList();
+        for (int index = 0; index < lines.size(); index++) {
+            var original = lines.get(index);
+            String line = original.group();
             int delimiter = firstColon(line);
             String label = clean(delimiter < 0 ? line : line.substring(0, delimiter));
             var known = pattern.matcher(label);
             if (!known.lookingAt()) continue;
-            T value = delimiter >= 0 && known.end() == label.length()
-                    ? normalize.apply(line.substring(delimiter + 1)) : null;
-            var evidence = new Evidence(line, lines.start(), lines.end());
+            String suffix = label.substring(known.end()).strip();
+            if (!suffix.isEmpty() && !VALUE_PREFIX.matcher(suffix).matches()) continue;
+            String valueText = delimiter >= 0 && suffix.isEmpty() ? line.substring(delimiter + 1) : "";
+            int evidenceEnd = original.end();
+            if (pattern == DEADLINE && index + 1 < lines.size() && date(valueText) != null
+                    && !normalizedValue(valueText).contains(":")) {
+                var following = lines.get(index + 1);
+                String time = normalizedValue(following.group());
+                if (TIME_LINE.matcher(time).matches()) {
+                    valueText += " " + time;
+                    evidenceEnd = following.end();
+                }
+            }
+            T value = normalize.apply(valueText);
+            var evidence = new Evidence(source.substring(original.start(), evidenceEnd), original.start(), evidenceEnd);
             if (value == null) {
                 if (unparsed == null) unparsed = evidence;
             } else choices.putIfAbsent(value, evidence);
         }
-        if (choices.isEmpty()) return new Fact<>(null, State.MISSING, List.of());
+        if (choices.isEmpty()) return new Fact<>(null, State.MISSING, unparsed == null ? List.of() : List.of(unparsed));
         if (choices.size() == 1) {
             var only = choices.entrySet().iterator().next();
             if (unparsed != null) return new Fact<>(null, State.CONFLICT, List.of(only.getValue(), unparsed));
