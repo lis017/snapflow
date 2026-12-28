@@ -3,35 +3,70 @@ import type { FormEvent } from 'react';
 import { ApiError, api } from './api';
 
 type Draft = { title: string; body: string };
+export type BlogDraftAvailability = { enabled: boolean; openRouter: boolean; connected: boolean };
 
-function generationError(error: unknown) {
+function generationError(error: unknown, openRouter: boolean) {
   if (error instanceof ApiError) {
     if (error.status === 404) return '체험단을 찾을 수 없어요. 목록을 새로고침해 주세요.';
-    if (error.status === 429) return '오늘의 AI 사용 한도에 도달했어요. 내일 다시 시도해 주세요.';
+    if (error.status === 429) return openRouter ? 'OpenRouter 무료 사용 한도에 도달했어요. 잠시 후 다시 시도해 주세요.'
+      : '오늘의 AI 사용 한도에 도달했어요. 내일 다시 시도해 주세요.';
     if (error.status === 503) return '블로그 초안 기능을 지금 사용할 수 없어요.';
     if (error.status === 422) return '이 입력으로 초안을 만들 수 없어요. 내용을 바꿔 다시 시도해 주세요.';
   }
   return '초안을 만들지 못했어요. 입력은 그대로 있으니 다시 시도해 주세요.';
 }
 
-export function BlogDraftEditor({ campaignId, example, onExampleChange, onSignedOut }: {
+export function BlogDraftEditor({ campaignId, example, onExampleChange, onSignedOut,
+  openRouter, connected, onDisconnected }: {
   campaignId: number;
   example: string;
   onExampleChange: (value: string) => void;
   onSignedOut: () => void;
+  openRouter: boolean;
+  connected: boolean;
+  onDisconnected: () => void;
 }) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [changingConnection, setChangingConnection] = useState(false);
+  const awaitingConnection = openRouter && !connected;
+  const generationDisabled = generating || changingConnection || awaitingConnection;
   const request = useRef<AbortController | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
 
+  async function changeConnection() {
+    if (changingConnection || generating) return;
+    setChangingConnection(true);
+    setError('');
+    setNotice('');
+    try {
+      if (connected) {
+        await api('/campaigns/blog-draft/openrouter', { method: 'DELETE' });
+        onDisconnected();
+        setNotice('OpenRouter 연결을 해제했어요.');
+      } else {
+        const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST' });
+        const authorization = new URL(url);
+        if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
+          throw new Error('Unexpected OpenRouter authorization URL');
+        }
+        location.assign(authorization.href);
+        return;
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+    }
+    setChangingConnection(false);
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || !example.trim() || !notes.trim()) return;
+    if (request.current || generationDisabled || !example.trim() || !notes.trim()) return;
     const controller = new AbortController();
     request.current = controller;
     setGenerating(true);
@@ -49,7 +84,10 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else setError(generationError(cause));
+      else if (openRouter && cause instanceof ApiError && cause.status === 412) {
+        onDisconnected();
+        setError('OpenRouter 연결이 만료됐어요. 다시 연결해 주세요.');
+      } else setError(generationError(cause, openRouter));
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setGenerating(false);
@@ -68,17 +106,25 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
 
   return (
     <div className="blog-draft">
+      {openRouter && <div className="blog-draft-fields">
+        <p className="muted">{connected ? 'OpenRouter에 연결됐어요.' :
+          'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
+        <button type="button" disabled={generating || changingConnection} onClick={() => void changeConnection()}>
+          {connected ? 'OpenRouter 연결 해제' : 'OpenRouter 연결'}
+        </button>
+        <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter에서 키 관리</a>
+      </div>}
       <form className="blog-draft-fields" onSubmit={generate}>
-        <p className="muted">본인이 작성한 글만 예시로 넣어 주세요. 예시, 이번 메모와 일정의 이름·상태·방문 예정일은 초안 생성을 위해 OpenAI로 전송돼요. 예시는 이 화면에서 다시 쓸 수 있어요.</p>
+        <p className="muted">본인이 작성한 글만 예시로 넣어 주세요. 예시, 이번 메모와 일정의 이름·상태·방문 예정일은 초안 생성을 위해 {openRouter ? 'OpenRouter로' : 'OpenAI로'} 전송돼요. 예시는 이 화면에서 다시 쓸 수 있어요.</p>
         <label>내 글 문체 예시
           <textarea value={example} onChange={(event) => onExampleChange(event.target.value)}
-            rows={4} required maxLength={3000} disabled={generating} />
+            rows={4} required maxLength={3000} disabled={generationDisabled} />
         </label>
         <label>이번 체험 메모
           <textarea value={notes} onChange={(event) => setNotes(event.target.value)}
-            rows={3} required maxLength={1500} disabled={generating} />
+            rows={3} required maxLength={1500} disabled={generationDisabled} />
         </label>
-        <button className="primary" type="submit" disabled={generating || !example.trim() || !notes.trim()}>
+        <button className="primary" type="submit" disabled={generationDisabled || !example.trim() || !notes.trim()}>
           {generating ? '초안 만드는 중…' : error ? '초안 다시 시도' : draft ? '새 초안 만들기' : '초안 생성'}
         </button>
         {error && <p className="error" role="alert">{error}</p>}

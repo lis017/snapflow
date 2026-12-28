@@ -1,4 +1,5 @@
 import { BlogDraftEditor } from './BlogDraftEditor';
+import type { BlogDraftAvailability } from './BlogDraftEditor';
 import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
@@ -205,7 +206,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [loadingNext, setLoadingNext] = useState(false);
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
-  const [blogDraftEnabled, setBlogDraftEnabled] = useState(false);
+  const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
+  const blogDraftEnabled = blogAvailability?.enabled;
+  const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
+    : location.hash === '#blog-openrouter-error' ? 'failed' : null);
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
@@ -231,11 +235,17 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const hasCampaigns = campaigns.length > 0;
 
   useEffect(() => {
+    if (location.hash === '#blog-openrouter-connected' || location.hash === '#blog-openrouter-error') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!hasCampaigns) return;
     const request = new AbortController();
-    api<{ enabled: boolean }>('/campaigns/blog-draft/availability', { signal: request.signal })
-      .then(({ enabled }) => { if (!request.signal.aborted) setBlogDraftEnabled(enabled); })
-      .catch(() => { if (!request.signal.aborted) setBlogDraftEnabled(false); });
+    api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal: request.signal })
+      .then((availability) => { if (!request.signal.aborted) setBlogAvailability(availability); })
+      .catch(() => { if (!request.signal.aborted) setBlogAvailability(null); });
     return () => request.abort();
   }, [hasCampaigns, retry]);
   const checkingMatches = Boolean(matchName && hasOlderPages && historicalMatches === null);
@@ -371,6 +381,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
       </header>
       <main className="shell workspace">
         {logoutError && <p role="alert" className="error">{logoutError}</p>}
+        {blogOAuthResult === 'connected' && blogAvailability?.connected &&
+          <p role="status">OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.</p>}
+        {blogOAuthResult === 'failed' &&
+          <p role="alert" className="error">OpenRouter에 연결하지 못했어요. 체험단 카드에서 다시 연결해 주세요.</p>}
         <nav className="view-switch" aria-label="보기 선택">
           <button aria-pressed={tab === 'campaigns'} onClick={() => setTab('campaigns')}>내 체험단</button>
           <button aria-pressed={tab === 'schedule'} onClick={() => setTab('schedule')}>월간 일정</button>
@@ -473,9 +487,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                       onClick={() => { setNotice(''); setDeleteError(''); if (blogCampaignId === campaign.id) setBlogCampaignId(null); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
-                {blogDraftEnabled && blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
+                {blogAvailability?.enabled && blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
                   <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
-                    onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut} />
+                    onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
+                    openRouter={blogAvailability.openRouter} connected={blogAvailability.connected}
+                    onDisconnected={() => setBlogAvailability((current) => current && { ...current, connected: false })} />
                 </div>}
               </li>
             ))}
