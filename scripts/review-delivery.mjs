@@ -197,6 +197,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         number = data.number;
         pin.pr = number;
       }
+      await baseCurrent();
       const pull = await inspect(previous);
       if (pull.body !== reviewedBody) throw new StaleEvidence('PR evidence changed during publication');
       reviewedEvidence = evidenceHash(pull);

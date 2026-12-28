@@ -894,7 +894,7 @@ test('a base move during a PR-branch push retains the candidate without approvin
   const request = async (path, input) => {
     assert.equal(input, undefined, 'A moved base cannot receive a review or approval');
     if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: remoteBase } } };
-    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: remoteBase, repo: { full_name: repo } },
+    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: 'feat/demo', sha: remote, repo: { full_name: repo } } } };
   };
   const delivery = await openDelivery({ repo, recipient: 'owner', pr: 24 },
