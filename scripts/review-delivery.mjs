@@ -78,9 +78,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
   };
+  const acceptsDraft = pull => !pull.draft || managedDraft(pull) || spec.pr === pull.number;
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || (pull.draft && !managedDraft(pull))) throw new CandidateMoved('PR is closed or draft');
+    if (pull.state !== 'open' || !acceptsDraft(pull)) throw new CandidateMoved('PR is closed or draft');
     if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
@@ -138,7 +139,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || (current.draft && !managedDraft(current)) || current.head.sha !== candidate
+        if (current.state !== 'open' || !acceptsDraft(current) || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -388,12 +389,17 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (finalStatus) return { status: finalStatus };
   if (managedDraft(snapshot)) {
     if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    const { data: promoted } = await request('/graphql', {
-      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-      variables: { id: snapshot.node_id },
-    });
-    if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-      throw new Error('GitHub did not mark the reviewed draft ready');
+    let promotionError;
+    try {
+      const { data: promoted } = await request('/graphql', {
+        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+        variables: { id: snapshot.node_id },
+      });
+      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+        throw new Error('GitHub did not mark the reviewed draft ready');
+      }
+    } catch (error) {
+      promotionError = error;
     }
     const { data: ready } = await request(path);
     const changed = refreshStatus(ready);
@@ -409,6 +415,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
       }
       return { status: changed };
     }
+    if (ready.draft && promotionError) throw promotionError;
     if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
   } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
