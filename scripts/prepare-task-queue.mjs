@@ -130,15 +130,15 @@ function pin(directory) {
   }
 }
 
-function readBatch(manifest, repo) {
+function readBatch(manifest, repo, trustedBase) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, 'refs/remotes/origin/main'], {
+  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, trustedBase ?? 'refs/remotes/origin/main'], {
     cwd: repo, windowsHide: true, stdio: 'ignore',
   });
   if (trusted.error) throw trusted.error;
-  if (trusted.status !== 0) throw new Error('Use a batch base in the fetched origin/main history');
+  if (trusted.status !== 0) throw new Error('Use the fetched origin/main history or an operator-verified --trusted-base');
   for (const task of batch.tasks) {
     const prerequisites = task.dependencies ?? [];
     if (!Array.isArray(prerequisites) || prerequisites.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
@@ -215,15 +215,17 @@ function prepareBatch(batch, repo, outputParent) {
 }
 
 const args = process.argv.slice(2);
+const hasTrustedBase = args[0] === '--trusted-base';
+const trustedBase = hasTrustedBase ? args.splice(0, 2)[1] : undefined;
 const planOnly = args[0] === '--plan';
 const [manifest, output, ...extra] = planOnly ? args.slice(1) : args;
-if (!manifest || (planOnly ? output !== undefined : !output || extra.length)) {
-  console.error('Usage: node scripts/prepare-task-queue.mjs --plan MANIFEST | MANIFEST EXISTING_OUTPUT_PARENT');
+if ((hasTrustedBase && !shaPattern.test(trustedBase ?? '')) || !manifest || (planOnly ? output !== undefined : !output || extra.length)) {
+  console.error('Usage: node scripts/prepare-task-queue.mjs [--trusted-base SHA] [--plan] MANIFEST [EXISTING_OUTPUT_PARENT]');
   process.exitCode = 2;
 } else {
   try {
     const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
-    const batch = readBatch(manifest, repo);
+    const batch = readBatch(manifest, repo, trustedBase);
     console.log(JSON.stringify(planOnly ? preview(batch) : prepareBatch(batch, repo, output), null, 2));
   } catch (error) {
     console.error(error.message);
