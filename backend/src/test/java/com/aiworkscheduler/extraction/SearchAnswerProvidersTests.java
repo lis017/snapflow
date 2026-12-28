@@ -34,6 +34,11 @@ class SearchAnswerProvidersTests {
                           {"url":"javascript:example","title":"Rejected"}
                         ]}
                         """, MediaType.APPLICATION_JSON));
+        http.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/fixture-model:generateContent"))
+                .andExpect(jsonPath("$.contents[0].parts[1].inlineData.data").value("AA=="))
+                .andRespond(withSuccess("""
+                        {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"[]"}]}}]}
+                        """, MediaType.APPLICATION_JSON));
 
         assertEquals(0, providers.plan("question", "data:image/png;base64,AA==").size());
         var web = providers.find(new SearchAnswer.Query("web", "care tips")).getFirst();
@@ -42,6 +47,7 @@ class SearchAnswerProvidersTests {
         var image = providers.find(new SearchAnswer.Query("image", "flower"));
         assertEquals(1, image.size());
         assertEquals("https://example.test/image.png", image.getFirst().imageUrl());
+        assertEquals(0, providers.answer("question", "data:image/png;base64,AA==", java.util.List.of()).size());
         http.verify();
     }
 }

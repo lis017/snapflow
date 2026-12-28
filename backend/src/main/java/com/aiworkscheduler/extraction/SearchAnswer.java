@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @RestController
 class SearchAnswer {
     private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
-            "@|(?:\\p{Nd}[\\p{Zs}().+\\-]*+){8,}\\p{Nd}");
+            "@|(?:\\p{Nd}[\\p{Zs}().+/·\\-]*+){8,}\\p{Nd}");
 
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
@@ -114,7 +114,7 @@ class SearchAnswer {
         if (sources.isEmpty()) return new Answer(failures > 0 ? "unavailable" : "empty", List.of(), List.of());
         List<Section> sections;
         try {
-            sections = sections(providers.answer(question, sources), sources);
+            sections = sections(providers.answer(question, photo, sources), sources);
         } catch (RuntimeException failure) {
             sections = List.of();
         }
