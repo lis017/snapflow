@@ -388,37 +388,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
-  if (managedDraft(snapshot)) {
-    if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    let promotionError;
-    try {
-      const { data: promoted } = await request('/graphql', {
-        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-        variables: { id: snapshot.node_id },
-      });
-      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-        throw new Error('GitHub did not mark the reviewed draft ready');
-      }
-    } catch (error) {
-      promotionError = error;
-    }
-    const { data: ready } = await request(path);
-    const changed = refreshStatus(ready);
-    if (changed) {
-      if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
-        const { data: restored } = await request('/graphql', {
-          query: 'mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-          variables: { id: snapshot.node_id },
-        });
-        if (restored?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true) {
-          throw new Error('GitHub did not restore the draft after the PR changed');
-        }
-      }
-      return { status: changed };
-    }
-    if (ready.draft && promotionError) throw promotionError;
-    if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
+  if (managedDraft(snapshot)) return { status: 'draft-reviewed' };
+  if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
@@ -442,7 +414,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
     const result = await resumeMerge(receipt);
     console.log(JSON.stringify(result));
-    if (!['ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
+    if (!['draft-reviewed', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -504,7 +504,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
     }
     console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));
-    if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
+    if (!['verified', 'draft-reviewed', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
