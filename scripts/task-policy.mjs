@@ -9,8 +9,8 @@ export function isTaskScopePath(path) {
 }
 
 export function sameWriteScope(left, right) {
-  const first = left.toLowerCase();
-  const second = right.toLowerCase();
+  const first = process.platform === 'win32' ? left.toLowerCase() : left;
+  const second = process.platform === 'win32' ? right.toLowerCase() : right;
   return first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
 }
 
