@@ -35,7 +35,8 @@ class OfferComparison {
     private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
     private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
     private static final Pattern TIME_LINE = Pattern.compile(
-            "(?:[0-9]{1,2} *(?:[:：] *[0-9]{2}|시)|(?:오전|오후) *[0-9]|정오|자정)");
+            "^[\\p{P}\\p{S} ]*(?:[월화수목금토일](?:요일)?[\\p{P}\\p{S} ]+)?"
+                    + "(?:[0-9]{1,2} *(?:[:：] *[0-9]{2}|시)|(?:오전|오후) *[0-9]|정오|자정)");
     private static final Pattern LABEL_PREFIX = Pattern.compile("^(?:[\\p{P}\\p{S} ]|[0-9]{1,2}[.)])*");
     private static final Pattern LABEL_DECORATION = Pattern.compile("[*_~﹡﹏“”‘’ ]*");
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
@@ -144,7 +145,7 @@ class OfferComparison {
     private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
         Evidence unparsed = null;
-        var lines = LINES.matcher(source).results().toList();
+        var lines = LINES.matcher(source).results().filter(line -> !clean(line.group()).isEmpty()).toList();
         for (int index = 0; index < lines.size(); index++) {
             var original = lines.get(index);
             String line = original.group();
@@ -163,7 +164,7 @@ class OfferComparison {
                     && firstColon(normalizedValue(valueText)) < 0) {
                 var following = lines.get(index + 1);
                 String time = normalizedValue(following.group());
-                if (TIME_LINE.matcher(time).find()) {
+                if (TIME_LINE.matcher(time).lookingAt()) {
                     valueText += " " + time;
                     evidenceEnd = following.end();
                 }

@@ -455,6 +455,17 @@ class SchedulerApplicationTests {
                             "신청 마감일: 2026-12-31\n" + time));
         }
 
+        var unrelatedTime = fixture.replace("2026-12-31", "2026-12-31\\n방문 시간: 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(unrelatedTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31"));
+        var indentedContinuation = fixture.replace("2026-12-31", "2026-12-31\\n   \\n18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(indentedContinuation))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
         var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(separated))
