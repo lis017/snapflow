@@ -27,3 +27,16 @@ Chromium 단계는 준비된 앱에 접속해 기존 로그인·목록 검사와
 
 제품 결과가 바뀌는 버그 수정은 가능하면 동일 검증을 기준 커밋과 수정 후보에서 실행해 실패와 복구를 확인한다.
 하네스는 등록된 검사와 CI 종료 상태를 확인한다. 새 기능의 위험과 선택한 검증이 사용자 결과를 충분히 관찰하는지는 PR에서 검토한다.
+
+### MVP 요구사항과 자동 검증
+
+아래 표는 [MVP 도메인 정책](../MVP-설계.md#도메인-정책)에 해당하는 검증과 그 실행 경계를 연결한다.
+
+| MVP 영역과 정책 | 확인 조건 | 검증 경계와 위치 |
+| --- | --- | --- |
+| 자동 등록 · 등록 확정 · 날짜 해석 | 기준일이 없는 캡처의 방문일 공란과 인용 근거, 추출 직후 캠페인·예약 0건, 사용자 입력 후 저장 | `MvpVisitAcceptanceTests`의 Spring MockMvc와 H2. `ExtractionContractTests`는 별도 컨트롤러 계약으로 텍스트·이미지의 제공자 전송, 기준일이 없는 리뷰일 공란과 제공자 거절 응답을 검증한다. |
+| 상태 관리 · 상태 등록과 정정 | 상태·날짜 저장, 오래된 편집 거부, 방문 완료 후 해당 예약 취소 | `SchedulerApplicationTests`와 `MvpVisitAcceptanceTests`의 Spring MockMvc와 H2 |
+| 일정·알림 · 예약과 취소 | 확정일 상세·월간 일정 반영, 방문 하루 전 09:00 KST 예약 1건, 반복 폴링의 발송 1회, 방문 완료 시 발송 0회. 기존 테스트의 방문·리뷰 예약 변경·재시도 | `MvpVisitAcceptanceTests`와 `ReminderLifecycleTests`의 Spring MockMvc, H2, 제어 시각과 합성 메일 경계 |
+| 통계·사용자 | 본인 데이터 격리, 로그인·CSRF·로그아웃·계정 삭제, 서울 월 경계와 날짜 미확정 제외 | `SchedulerApplicationTests`의 Spring MockMvc와 H2 |
+
+대표 흐름만 재현하려면 저장소 루트에서 `sh backend/mvnw -f backend/pom.xml -Dtest=MvpVisitAcceptanceTests test`를 실행한다. Windows에서는 `.\backend\mvnw.cmd -f backend/pom.xml -Dtest=MvpVisitAcceptanceTests test`를 실행한다. 캡처와 모델 응답을 각각 합성하며, 서버가 모호한 날짜를 폐기하는지 검증한다. 모델 이미지 인식 품질, 브라우저 화면, 실제 이메일 도착은 이 대표 테스트의 검증 범위 밖이다.
