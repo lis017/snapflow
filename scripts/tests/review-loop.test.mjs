@@ -112,8 +112,10 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
   const after = { head: 'after', tree: 'two' };
   const policyFinding = { path: 'frontend/src/confirm.ts', line: 5, severity: 1 };
   const order = [];
+  const rounds = [];
   const result = await runReviewLoop({
     initial: before,
+    record: round => rounds.push(round),
     teamCheck: () => ({ findings: [], blocked: false }),
     verify: () => true,
     readProposal: () => ({ number: null, body: 'Keep the extracted suggestion unsaved until confirmation' }),
@@ -138,6 +140,14 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
     },
   });
   assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
+  assert.deepEqual(rounds.map(({ stage, head }) => [stage, head]), [
+    ['development', 'before'], ['repair', 'before'], ['development', 'after'], ['pull-request', 'after'],
+  ]);
+  assert.deepEqual(rounds[0].pr.findings, [policyFinding]);
+  assert.equal(rounds[1].detectedBy, 'development');
+  assert.equal(rounds[1].nextHead, result.head);
+  assert.deepEqual(rounds[2].pr.findings, []);
+  assert.deepEqual(rounds[3].pr.findings, []);
   assert.equal(result.status, 'verified');
 });
 test('both owner-decision reviewers receive the body for an already-published policy blocker', async () => {
