@@ -4,8 +4,13 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
 
+concurrency:
+  group: pr-review-evidence-${{ github.event.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   review:
@@ -70,3 +75,26 @@ jobs:
         env:
           TEAM_REVIEW_RESULT: ${{ runner.temp }}/snapflow-team-review.json
         run: node scripts/team-review.mjs packet "$GITHUB_EVENT_PATH" "$TEAM_REVIEW_RESULT"
+      - name: Confirm the current PR still matches this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const endpoint = process.env.GITHUB_API_URL + '/repos/' + process.env.GITHUB_REPOSITORY + '/pulls/' + event.number;
+          const response = await fetch(endpoint, {
+            headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!response.ok) throw new Error('Current PR could not be confirmed (' + response.status + ')');
+          const current = await response.json();
+          const digest = createHash('sha256').update(current.body ?? '').digest('hex');
+          if (current.state !== 'open' || current.head.sha !== event.pull_request.head.sha
+            || current.base.sha !== event.pull_request.base.sha || current.base.ref !== event.pull_request.base.ref
+            || digest !== process.env.EVIDENCE) {
+            throw new Error('Current PR evidence differs from the review run');
+          }
+          NODE
