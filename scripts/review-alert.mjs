@@ -123,22 +123,25 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
       if (previous || !more) return previous;
     }
   }
+  async function saveComment(path, method) {
+    let posted;
+    try {
+      ({ data: posted } = await request(path, { body }, method));
+    } catch (error) {
+      // The write may have succeeded before its response was lost. Reconcile before releasing the alert lock.
+      posted = await findPrevious();
+      if (posted?.body !== body) throw error;
+    }
+    await recheckComment(posted);
+  }
   const previous = await findPrevious();
   if (previous) {
     await recheckComment(previous);
-    if (previous.body === body) return;
-    const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, { body }, 'PATCH');
-    await recheckComment(refreshed);
+    if (previous.body !== body) {
+      await saveComment('/repos/' + repo + '/issues/comments/' + previous.id, 'PATCH');
+    }
     return;
   }
   await requireCurrent();
-  let posted;
-  try {
-    ({ data: posted } = await request(comments, { body }));
-  } catch (error) {
-    // The write may have succeeded before its response was lost. Reconcile before releasing the alert lock.
-    posted = await findPrevious();
-    if (posted?.body !== body) throw error;
-  }
-  await recheckComment(posted);
+  await saveComment(comments, 'POST');
 }
