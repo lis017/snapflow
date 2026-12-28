@@ -48,7 +48,7 @@ class CampaignSearch {
         DateField(String column) { this.column = column; }
     }
 
-    record Query(@NotBlank @Size(max = 240) String query) {}
+    record Query(@NotBlank @Size(max = MAX_KEYWORD) String query) {}
     record Branch(String keyword, Campaign.Status status, DateField dateField, LocalDate from, LocalDate through) {
         boolean valid() {
             return (keyword == null || !keyword.isBlank() && keyword.length() <= MAX_KEYWORD)
@@ -81,18 +81,35 @@ class CampaignSearch {
 
     @PostMapping("/api/campaigns/search")
     ResponseEntity<Result> search(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody Query request) {
-        var branches = planner.plan(request.query().strip());
-        String mode = branches.isEmpty() ? "keyword" : "planned";
-        if (branches.isEmpty()) branches = basicPlan(request.query().strip());
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(execute(user.id(), branches, mode));
+        String query = request.query().strip();
+        var fallback = basicPlan(query);
+        var branches = planner.plan(query);
+        boolean usable = !branches.isEmpty() && coversAlternatives(fallback, branches);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(execute(user.id(), usable ? branches : fallback, usable ? "planned" : "keyword"));
     }
 
-    static List<Branch> basicPlan(String query) {
+    static boolean coversAlternatives(List<Branch> expected, List<Branch> proposed) {
+        return expected.size() == 1 || proposed.size() == expected.size() && expected.stream().allMatch(term ->
+                proposed.stream().anyMatch(branch -> term.keyword().equalsIgnoreCase(branch.keyword())));
+    }
+
+    private static List<String> explicitTerms(String query) {
         var uniqueTerms = new LinkedHashMap<String, String>();
         ALTERNATIVES.splitAsStream(query).filter(term -> !term.isBlank())
                 .forEachOrdered(term -> uniqueTerms.putIfAbsent(term.toLowerCase(Locale.ROOT), term));
-        var terms = uniqueTerms.values();
-        if (terms.isEmpty() || terms.size() > MAX_BRANCHES || terms.stream().anyMatch(term -> term.length() > MAX_KEYWORD)) {
+        if (uniqueTerms.size() > MAX_BRANCHES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        return List.copyOf(uniqueTerms.values());
+    }
+
+    static List<Branch> basicPlan(String query) {
+        return basicPlan(explicitTerms(query));
+    }
+
+    private static List<Branch> basicPlan(List<String> terms) {
+        if (terms.isEmpty() || terms.stream().anyMatch(term -> term.length() > MAX_KEYWORD)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         return terms.stream().map(term -> new Branch(term, null, null, null, null)).toList();

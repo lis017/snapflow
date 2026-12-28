@@ -72,14 +72,17 @@ class CampaignSearchPlanner {
     List<CampaignSearch.Branch> plan(String query) {
         if (!enabled || !slots.tryAcquire()) return List.of();
         try {
+            var reference = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")));
             var response = client.post().uri("/responses").contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("model", model, "store", false, "max_output_tokens", 600,
                             "text", Map.of("format", Map.of("type", "json_object")),
                             "input", List.of(Map.of("role", "system", "content", SYSTEM
-                                            + "\nReference date (Asia/Seoul): " + LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")))),
+                                            + "\nReference date (Asia/Seoul): " + reference),
                                     Map.of("role", "user", "content", query))))
                     .retrieve().body(JsonNode.class);
-            return parse(response);
+            var plan = parse(response);
+            if (plan.stream().anyMatch(branch -> !grounded(branch, query, reference))) return List.of();
+            return plan;
         } catch (RuntimeException | IOException unavailable) {
             return List.of();
         } finally {
@@ -117,6 +120,33 @@ class CampaignSearchPlanner {
         }
         return List.of();
     }
+    static boolean grounded(CampaignSearch.Branch branch, String source, LocalDate reference) {
+        String query = source.toLowerCase(Locale.ROOT);
+        if (query.contains("제외") || query.contains("아닌") || query.contains("빼고")) return false;
+        if (branch.keyword() != null && !query.contains(branch.keyword().toLowerCase(Locale.ROOT))) return false;
+        if (branch.status() != null) {
+            String label = switch (branch.status()) {
+                case APPLIED -> "신청";
+                case SELECTED -> "선정";
+                case VISITED -> "방문 완료";
+                case REVIEW_COMPLETED -> "리뷰 완료";
+            };
+            if (!query.contains(label) && !query.contains(branch.status().name().toLowerCase(Locale.ROOT))) return false;
+        }
+        if (branch.dateField() == null) return true;
+        String label = switch (branch.dateField()) {
+            case VISIT -> "방문";
+            case REVIEW -> "리뷰 마감";
+            case REAPPLY -> "재지원";
+        };
+        if (!query.contains(label)) return false;
+        if (query.contains(branch.from().toString()) && query.contains(branch.through().toString())) return true;
+        return branch.from().equals(branch.through()) && (
+                query.contains("오늘") && branch.from().equals(reference)
+                || query.contains("내일") && branch.from().equals(reference.plusDays(1))
+                || query.contains("모레") && branch.from().equals(reference.plusDays(2)));
+    }
+
     private static boolean allowed(JsonNode value, Set<String> values) {
         return value.isNull() || values.contains(value.textValue());
     }

@@ -52,6 +52,11 @@ class CampaignSearchTests {
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"REVIEW\"", "\"0\""))).isEmpty());
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"SELECTED\"", "\"0\""))).isEmpty());
         assertEquals(2, CampaignSearch.basicPlan("Cafe|CAFE|Dessert").size());
+        var expected = CampaignSearch.basicPlan("카페 또는 디저트");
+        assertFalse(CampaignSearch.coversAlternatives(expected, expected.subList(0, 1)));
+        var reference = java.time.LocalDate.of(2026, 12, 1);
+        assertFalse(CampaignSearchPlanner.grounded(branches.getFirst(), "카페", reference));
+        assertTrue(CampaignSearchPlanner.grounded(branches.getFirst(), "선정 카페 리뷰 마감 2026-12-01 ~ 2026-12-31", reference));
         assertThrows(ResponseStatusException.class, () -> CampaignSearch.basicPlan("가|나|다|라|마"));
     }
 
