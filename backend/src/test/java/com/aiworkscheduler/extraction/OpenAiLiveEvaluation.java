@@ -47,6 +47,16 @@ class OpenAiLiveEvaluation {
         assertNull(draft.reapplyDate().value());
     }
 
+    @Test
+    @EnabledIfSystemProperty(named = "screenshots.live", matches = "true")
+    void screenshotComparison() throws Exception {
+        String key = System.getenv("OPENAI_API_KEY");
+        assertTrue(key != null && !key.isBlank(), "Use an approved test-project OPENAI_API_KEY");
+        assertEquals("true", System.getProperty("screenshots.budgetConfirmed"),
+                "Confirm current Standard rates, project budget and remaining spend before paid requests");
+        ScreenshotModelEvaluationTests.evaluateLive(builder(), key, System.out);
+    }
+
     // Paid opt-in. Run only with an approved spending limit and a test-project API key.
     @Test
     @EnabledIfSystemProperty(named = "routing.live", matches = "true")
