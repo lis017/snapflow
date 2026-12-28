@@ -6,11 +6,13 @@ import './style.css';
 
 const Dashboard = lazy(() => import('./Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
 
+type LoginOptions = { registrationEnabled: boolean; kakaoEnabled: boolean };
+type LoginOptionsResult = { state: 'loading' | 'failed' } | { state: 'ready'; options: LoginOptions };
+
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [claimCode, setClaimCode] = useState(landingClaim);
-  const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const [kakaoEnabled, setKakaoEnabled] = useState(false);
-  const [optionsPending, setOptionsPending] = useState(true);
+  const [loginOptions, setLoginOptions] = useState<LoginOptionsResult>({ state: 'loading' });
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [rememberDevice, setRememberDevice] = useState(false);
   const [kakaoLink, setKakaoLink] = useState(landingKakao);
   const [register, setRegister] = useState(false);
@@ -22,15 +24,32 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
 
   useEffect(() => {
     const request = new AbortController();
-    api<{ registrationEnabled: boolean; kakaoEnabled: boolean }>('/auth/options', { signal: request.signal })
+    api<LoginOptions | null>('/auth/options', { signal: request.signal })
       .then((options) => {
-        setRegistrationEnabled(options.registrationEnabled);
-        setKakaoEnabled(options.kakaoEnabled);
+        if (request.signal.aborted) return;
+        if (typeof options?.registrationEnabled !== 'boolean' || typeof options.kakaoEnabled !== 'boolean') {
+          setLoginOptions({ state: 'failed' });
+          return;
+        }
+        setLoginOptions({ state: 'ready', options });
       })
-      .catch(() => {})
-      .finally(() => { if (!request.signal.aborted) setOptionsPending(false); });
+      .catch(() => {
+        if (!request.signal.aborted) setLoginOptions({ state: 'failed' });
+      });
     return () => request.abort();
-  }, []);
+  }, [optionsAttempt]);
+
+  const kakaoEnabled = loginOptions.state === 'ready' && loginOptions.options.kakaoEnabled;
+  const registrationEnabled = loginOptions.state === 'ready' && loginOptions.options.registrationEnabled;
+  const optionsError = loginOptions.state === 'failed' && (
+    <div>
+      <p className="error" role="alert">로그인 설정을 불러오지 못했어요.</p>
+      <button className="text-button" type="button" disabled={busy} onClick={() => {
+        setLoginOptions({ state: 'loading' });
+        setOptionsAttempt((attempt) => attempt + 1);
+      }}>로그인 설정 다시 시도</button>
+    </div>
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,13 +124,14 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
           <span className="brand">체험단 일정</span>
           <h1>카카오 계정 연결</h1>
           <p className="muted">본인 카카오 계정을 연결하면 기존 일정을 그대로 볼 수 있어요.</p>
-          {optionsPending ? <p role="status">로그인 설정 확인 중…</p> : !kakaoEnabled
-            ? <p className="error" role="alert">현재 카카오 로그인 연결을 사용할 수 없어요.</p> : (
-              <div className="kakao-controls">
-                {rememberOption}
-                <KakaoButton disabled={busy} onClick={startKakao} />
-              </div>
-            )}
+          {loginOptions.state === 'loading' && <p role="status">로그인 설정 확인 중…</p>}
+          {optionsError}
+          {loginOptions.state === 'ready' && (kakaoEnabled ? (
+            <div className="kakao-controls">
+              {rememberOption}
+              <KakaoButton disabled={busy} onClick={startKakao} />
+            </div>
+          ) : <p className="error" role="alert">현재 카카오 로그인 연결을 사용할 수 없어요.</p>)}
           {error && <p role="alert" className="error">{error}</p>}
           <button className="text-button" type="button" disabled={busy} onClick={() => {
             discardClaim();
@@ -129,6 +149,15 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
         <span className="brand">체험단 일정</span>
         <h1>{claiming ? '내 계정 설정' : register ? '계정 만들기' : '로그인'}</h1>
         {claiming && <p className="muted">본인 이메일과 새 비밀번호를 정해 주세요. 기존 일정은 유지됩니다.</p>}
+        {!creating && (
+          <div className="kakao-controls">
+            {loginOptions.state === 'loading' && <p role="status">카카오 로그인 설정 확인 중…</p>}
+            {optionsError}
+            {loginOptions.state === 'ready' && (kakaoEnabled
+              ? <KakaoButton disabled={busy} onClick={startKakao} />
+              : <p className="muted" role="status">현재 카카오 로그인을 사용할 수 없어요.</p>)}
+          </div>
+        )}
         <form onSubmit={submit}>
           <label>이메일<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
           <label>
@@ -145,9 +174,6 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
             {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : register ? '가입하고 시작하기' : '로그인'}
           </button>
         </form>
-        {!creating && kakaoEnabled && <div className="kakao-controls">
-          <KakaoButton disabled={busy} onClick={startKakao} />
-        </div>}
         {claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
           discardClaim();
           setClaimCode(null);
