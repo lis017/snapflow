@@ -91,11 +91,15 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^(?:" + name + ") *[:：] *(.*)$");
+        return Pattern.compile("^(?:" + name + ")$");
     }
 
     private static String clean(String value) {
         return SPACES.matcher(COPY_MARKS.matcher(value).replaceAll("")).replaceAll(" ").strip();
+    }
+
+    private static String normalizedValue(String value) {
+        return SPACES.matcher(COPY_MARKS.matcher(value).replaceAll(" ")).replaceAll(" ").strip();
     }
 
     private static boolean substantive(String value) {
@@ -123,17 +127,23 @@ class OfferComparison {
         }
     }
 
+    private static int firstColon(String line) {
+        int ordinary = line.indexOf(':');
+        int fullwidth = line.indexOf('：');
+        return ordinary < 0 ? fullwidth : fullwidth < 0 ? ordinary : Math.min(ordinary, fullwidth);
+    }
+
     private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
         Evidence unparsed = null;
         var lines = LINES.matcher(source);
         while (lines.find()) {
-            var labeled = pattern.matcher(clean(lines.group()));
-            if (!labeled.matches()) continue;
-            String text = labeled.group(1);
-            if (text.isEmpty()) continue;
+            String line = lines.group();
+            int delimiter = firstColon(line);
+            if (delimiter < 0 || !pattern.matcher(clean(line.substring(0, delimiter))).matches()) continue;
+            String text = normalizedValue(line.substring(delimiter + 1));
             T value = normalize.apply(text);
-            var evidence = new Evidence(lines.group(), lines.start(), lines.end());
+            var evidence = new Evidence(line, lines.start(), lines.end());
             if (value == null) {
                 if (unparsed == null) unparsed = evidence;
             } else choices.putIfAbsent(value, evidence);
