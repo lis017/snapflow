@@ -316,14 +316,16 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      (!completedBy || (run.status === 'completed' && Date.parse(run.updated_at) <= Date.parse(completedBy)))
-      && run.head_sha === head && run.head_branch === pull.head.ref
+      run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
   }
   applicable.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
+  const completedInTime = run => !completedBy || (run.status === 'completed'
+    && Date.parse(run.updated_at) < Date.parse(completedBy));
+  if (verifyRun && !completedInTime(verifyRun)) return { status: 'ci-evidence-missing' };
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
     return { status: 'ci-failed' };
   }
@@ -333,6 +335,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   const expectedReview = 'Reviewed PR body ' + evidence + ' state ' + (pull.draft ? 'draft' : 'ready');
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
+    if (!completedInTime(run)) return { status: 'ci-evidence-missing' };
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs');
     const job = jobs.jobs.find(candidate => candidate.name === 'review');
