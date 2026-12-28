@@ -315,6 +315,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
   }
+  applicable.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
     return { status: 'ci-failed' };

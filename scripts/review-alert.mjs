@@ -113,7 +113,9 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     '',
     details,
     evidence + assurance,
-    '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
+    finding.id === 'sensitive-change'
+      ? '이 요청은 위 후보·기준·PR 본문이 유지되고 현재 필수 CI가 모두 성공한 경우에만 유효합니다.'
+      : '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
   ].join('\n');
   const { data: author } = await request('/user');
   async function findPrevious() {
