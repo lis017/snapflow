@@ -78,8 +78,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
   };
-  const acceptsDraft = pull => !pull.draft || managedDraft(pull)
-    || (spec.deferMerge !== true && spec.pr === pull.number);
+  const acceptsDraft = pull => !pull.draft || managedDraft(pull);
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || !acceptsDraft(pull)) throw new CandidateMoved('PR is closed or draft');
@@ -140,7 +139,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || !acceptsDraft(current) || current.head.sha !== candidate
+        if (current.state !== 'open' || !acceptsDraft(current) || Boolean(current.draft) !== Boolean(pull.draft)
+          || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -150,7 +150,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
       if (!blockingReport && binding && binding !== reviewedEvidence) return null;
-      return { head: pull.head.sha, assertEvidence };
+      return { head: pull.head.sha, draft: Boolean(pull.draft), assertEvidence };
     },
     async publish(candidate, team) {
       await baseCurrent();
@@ -238,18 +238,22 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
-    async protectedCI(head, { attempts = 24 } = {}) {
+    async protectedCI(head, { attempts = 24, draft } = {}) {
       let last = 'checks-pending';
       for (let attempt = 0; attempt < attempts; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
-        if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+        if (evidenceHash(pull) !== reviewedEvidence || (draft !== undefined && Boolean(pull.draft) !== draft)) {
+          throw new StaleEvidence('Protected PR evidence changed during CI');
+        }
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
         if (!waitingCI(last)) {
           await baseCurrent();
           const latest = await inspect(head);
-          if (evidenceHash(latest) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+          if (evidenceHash(latest) !== reviewedEvidence || Boolean(latest.draft) !== Boolean(pull.draft)) {
+            throw new StaleEvidence('Protected PR evidence changed during CI');
+          }
           return last;
         }
         if (attempt + 1 < attempts) await wait(15_000);
@@ -315,6 +319,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   if (verifyRun?.conclusion !== 'success') {
     return { status: 'checks-pending' };
   }
+  const expectedReview = 'Reviewed PR body ' + evidence + ' state ' + (pull.draft ? 'draft' : 'ready');
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
@@ -327,7 +332,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
+    if (fingerprint.name !== expectedReview) continue;
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
@@ -355,10 +360,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
     const reviewRecordTime = Date.parse((await getReviewRecord())?.submitted_at);
-    if (Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
+    const sameEvidence = evidenceHash(pull) === evidence;
+    if (sameEvidence && Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
       return { status: 'manual-merge-timing-ambiguous', sha: pull.merge_commit_sha };
     }
-    if (!Number.isFinite(mergedAt) || !(reviewRecordTime < mergedAt)
+    if (!sameEvidence || !Number.isFinite(mergedAt) || !(reviewRecordTime < mergedAt)
       || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
       return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     }
@@ -400,6 +406,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
+  if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
   // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
   if (managedDraft(snapshot)) return { status: 'draft-reviewed' };
   if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
