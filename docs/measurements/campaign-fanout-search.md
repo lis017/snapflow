@@ -11,7 +11,7 @@
 | 관찰 항목 | 기준 `2d029a8` | 구현 후보 |
 | --- | --- | --- |
 | 기존 Spring HTTP 계정 격리·페이지 커서 | 2/2 | 2/2 |
-| 새로운 HTTP 검색과 분기 성공·실패·입력 경계 | 검색 경로 없음 | 관련 집중 테스트 총 6/6(기존 2 포함) |
+| 새로운 HTTP 검색과 분기 성공·실패·입력 경계 | 검색 경로 없음 | 관련 집중 테스트 총 7/7(기존 2 포함) |
 | 모바일 Chromium 합성 응답 | 검색 UI 없음 | 전체 실패 후 재시도, 부분 결과, 일정 열기까지 저장·삭제 0. 명시 저장 1건 뒤 기존 검색 결과 0 |
 
-재현은 `backend`에서 `.\mvnw.cmd "-Dtest=CampaignSearchTests,SchedulerApplicationTests#searchesOnlyOwnedCampaignsAndDeduplicatesOverlappingFilters+savesDatesAndStatusAndIsolatesEachUsersCampaigns+campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor" test`를 실행한다. `frontend`의 Vite preview를 루프백으로 열고 `SMOKE_BASE_URL`과 `BROWSER_EXECUTABLE`을 지정한 뒤 `node scripts/campaign-search-acceptance.mjs`를 실행한다. 모델 실호출·운영 지연·실사용 성공률은 미측정이다.
+재현은 `backend`에서 `.\mvnw.cmd "-Dtest=CampaignSearchTests,SchedulerApplicationTests#searchesOnlyOwnedCampaignsAndDeduplicatesOverlappingFilters+savesDatesAndStatusAndIsolatesEachUsersCampaigns+campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor" test`를 실행한다. `frontend`의 Vite preview를 루프백으로 열고 `SMOKE_BASE_URL`과 `BROWSER_EXECUTABLE`을 지정한 뒤 `node scripts/campaign-search-acceptance.mjs`를 실행한다. 별도 테스트 DB에서 리뷰 마감일 범위의 양 끝을 포함하고, 방문일만 일치하거나 상태·계정·이름이 다른 행을 제외했는지 확인한다. 모델 실호출·운영 지연·실사용 성공률은 미측정이다.

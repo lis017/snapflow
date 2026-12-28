@@ -108,6 +108,45 @@ class CampaignSearchTests {
         }
     }
 
+    @Test
+    void plannedLookupAppliesOwnerStatusDateRoleAndBothRangeBoundaries() {
+        var source = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:campaign_search_filters;DB_CLOSE_DELAY=-1", "sa", "");
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(source);
+        jdbc.execute("""
+                CREATE TABLE campaign (
+                    id BIGINT PRIMARY KEY, owner_id BIGINT, name VARCHAR(150), status VARCHAR(30),
+                    visit_date DATE, review_due_date DATE, reapply_date DATE, version BIGINT
+                )
+                """);
+        jdbc.execute("""
+                INSERT INTO campaign VALUES
+                    (1, 7, '합성 카페', 'SELECTED', NULL, DATE '2026-12-01', NULL, 0),
+                    (2, 7, '합성 카페', 'SELECTED', NULL, DATE '2026-12-31', NULL, 0),
+                    (3, 7, '합성 카페', 'SELECTED', DATE '2026-12-31', DATE '2027-01-01', NULL, 0),
+                    (4, 7, '합성 카페', 'APPLIED', NULL, DATE '2026-12-01', NULL, 0),
+                    (5, 8, '합성 카페', 'SELECTED', NULL, DATE '2026-12-01', NULL, 0),
+                    (6, 7, '합성 디저트', 'SELECTED', NULL, DATE '2026-12-01', NULL, 0)
+                """);
+        var planner = mock(CampaignSearchPlanner.class);
+        var request = new CampaignSearch.Query("선정 카페 리뷰 마감 2026-12-01 ~ 2026-12-31");
+        var branch = new CampaignSearch.Branch("카페", Campaign.Status.SELECTED, CampaignSearch.DateField.REVIEW,
+                java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 31));
+        when(planner.plan(request.query())).thenReturn(List.of(branch));
+        var user = mock(com.aiworkscheduler.account.AccountPrincipal.class);
+        when(user.id()).thenReturn(7L);
+        var search = new CampaignSearch(source, planner);
+        try {
+            var result = search.search(user, request).getBody();
+            assertNotNull(result);
+            assertEquals("planned", result.mode());
+            assertEquals(List.of(2L, 1L), result.matches().stream().map(match -> match.campaign().id()).toList());
+            assertEquals(List.of(), result.failedBranches());
+        } finally {
+            search.shutdown();
+        }
+    }
+
     private static com.fasterxml.jackson.databind.JsonNode providerEnvelope(ObjectMapper json, String plan) {
         var response = json.createObjectNode().put("status", "completed");
         response.putArray("output").addObject().put("type", "message").putArray("content").addObject()
