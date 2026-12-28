@@ -54,7 +54,8 @@ class CampaignRecommendations {
     @GetMapping("/api/campaigns/recommendations")
     ResponseEntity<Result> recommend(@AuthenticationPrincipal AccountPrincipal user,
                                      @RequestParam(defaultValue = "ALL") Theme theme) {
-        LocalDate today = ZonedDateTime.now(clock.withZone(SEOUL)).toLocalDate();
+        var requestedAt = clock.instant();
+        LocalDate today = ZonedDateTime.ofInstant(requestedAt, SEOUL).toLocalDate();
         LocalDate end = today.plusDays(WINDOW_DAYS - 1);
         List<Theme> active = theme == Theme.ALL
                 ? Arrays.stream(Theme.values()).filter(type -> type != Theme.ALL).toList() : List.of(theme);
@@ -63,7 +64,7 @@ class CampaignRecommendations {
                         .thenComparingInt(item -> item.theme().tieOrder).thenComparingLong(Item::campaignId))
                 .limit(LIMIT).toList();
         var nextMidnight = today.plusDays(1).atStartOfDay(SEOUL).toInstant();
-        long refreshAfterMs = Math.max(250, Duration.between(clock.instant(), nextMidnight).toMillis());
+        long refreshAfterMs = Duration.between(requestedAt, nextMidnight).toMillis();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Result(today, end, refreshAfterMs, items));
     }
