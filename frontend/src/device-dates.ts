@@ -1,0 +1,89 @@
+import type { Draft, DraftField } from './api';
+import { dateContextFeatures } from './device-date-features.mjs';
+import model from './device-date-model.json' with { type: 'json' };
+
+const cues = {
+  visitDate: '방문(?:\\s*(?:예정|예약|약속))?\\s*(?:날짜|일)',
+  reviewDueDate: '(?:리뷰|후기)(?:\\s*(?:작성|제출|등록))?\\s*(?:마감(?:\\s*(?:날짜|일))?|기한)',
+  reapplyDate: '(?:재신청|재지원)\\s*(?:가능\\s*)?(?:날짜|일)',
+};
+type Role = keyof typeof cues;
+const roles = Object.keys(cues) as Role[];
+const endOfStatement = '(?:\\s*$|[.!](?=\\s|$))';
+const confirmation = '(?:잡혔어요|정했습니다|정해졌습니다|배정됐습니다|확정되었습니다|확정됐습니다|확정합니다)';
+const dateEnding = new RegExp('^\\s*(?:입니다|로\\s*' + confirmation + ')?' + endOfStatement, 'u');
+const listStart = '^\\s*(?:[-*•]\\s*)?';
+const patterns = roles.map((role) => {
+  const cue = '(?<![\\p{L}\\p{N}])(?:' + cues[role] + ')(?:은|는|이|가|을|를|로|과|와)?(?![\\p{L}\\p{N}])';
+  return {
+    role,
+    anywhere: new RegExp(cue, 'u'),
+    before: new RegExp(listStart + cue + '\\s*[:：]?\\s*$', 'u'),
+    after: new RegExp('^\\s*(?:은|는|이|가)?\\s*' + cue + '\\s*(?:입니다|' + confirmation + ')' + endOfStatement, 'u'),
+  };
+});
+const absoluteDate = /(?<![0-9-])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}년[ \t]*[0-9]{1,2}월[ \t]*[0-9]{1,2}일)(?![0-9-])/g;
+const uncertain = /또는|혹은|이나|및|부터|사이|[~～–—/]|취소|변경\s*전|변경\s*가능|미정|예시|후보|택[일1]|아닌|아니|제외|연기|무효|이었다|었으나|않|없|못\s*정|확정\s*전|보류|인가요|\?/;
+const standaloneDate = new RegExp(listStart + '$', 'u');
+const reservationDay = /방문\s*예약\s*(?:날짜|일)/u;
+const explicitlyScheduled = new RegExp('^\\s*로\\s*' + confirmation + endOfStatement, 'u');
+const correction = /취소|정정|변경\s*(?:전|후|안내|되었|됐)|연기|무효|새\s*(?:일정|날짜)|불가능|진행할\s*수\s*없|중\s*결정|임시\s*지정/;
+const dateLike = /[0-9]{4}[-./년]|[0-9]{1,2}\s*[월일]|오늘|내일|모레|이번\s*주|다음\s*주|요일/;
+
+function classify(before: string, after: string) {
+  const totals = model.roles.map(() => 0);
+  const weights: Record<string, number[]> = model.weights;
+  for (const feature of dateContextFeatures(before, after)) {
+    const scores = weights[feature];
+    if (!scores) continue;
+    for (const [index, score] of scores.entries()) totals[index] += score;
+  }
+  const [best, next] = totals.map((score, index) => ({ score, role: model.roles[index] }))
+    .sort((first, second) => second.score - first.score);
+  return best.score - next.score >= 24 ? best.role : null;
+}
+
+function canonicalDate(evidence: string) {
+  const parts = evidence.match(/[0-9]+/g);
+  if (!parts || Number(parts[0]) < 1000) return null;
+  const iso = parts.map((part) => part.padStart(2, '0')).join('-');
+  const utc = new Date(iso + 'T00:00:00Z');
+  return Number.isFinite(utc.valueOf()) && utc.toISOString().startsWith(iso + 'T') ? iso : null;
+}
+
+export function deviceDraft(source: string): Draft | null {
+  if (source.length > 6000 || correction.test(source) || /(?:^|\n)\s*(?:또는|혹은|아니면|[~～–—])/.test(source)) return null;
+  const blank = { value: null, evidence: null };
+  const fields: Record<Role, DraftField> = { visitDate: blank, reviewDueDate: blank, reapplyDate: blank };
+  const blocked = new Set<Role>();
+  for (const clause of source.split(/[\r\n;；]+/u)) {
+    const mentioned = patterns.filter(({ anywhere }) => anywhere.test(clause));
+    if (!mentioned.length) continue;
+    if (uncertain.test(clause) || mentioned.some(({ before }) => before.test(clause))) {
+      for (const { role } of mentioned) blocked.add(role);
+      continue;
+    }
+    if (!dateLike.test(clause)) continue;
+    const matches = [...clause.matchAll(absoluteDate)];
+    if (matches.length !== 1 || mentioned.length !== 1) {
+      for (const { role } of mentioned) blocked.add(role);
+      continue;
+    }
+    const [{ role, before: left, after: right }] = mentioned;
+    const [{ 0: evidence, index }] = matches;
+    const before = clause.slice(0, index);
+    const after = clause.slice(index + evidence.length);
+    const value = canonicalDate(evidence);
+    const supported = reservationDay.test(clause)
+      ? left.test(before) && explicitlyScheduled.test(after)
+      : (left.test(before) && dateEnding.test(after)) || (standaloneDate.test(before) && right.test(after));
+    if (!value || dateLike.test(before) || dateLike.test(after) || !supported || classify(before, after) !== role) {
+      blocked.add(role);
+      continue;
+    }
+    if (fields[role].value !== null && fields[role].value !== value) blocked.add(role);
+    fields[role] = { value, evidence };
+  }
+  for (const role of blocked) fields[role] = blank;
+  return roles.some((role) => fields[role].value !== null) ? { name: blank, status: blank, ...fields } : null;
+}

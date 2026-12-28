@@ -49,6 +49,7 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node frontend/scripts/browser-workspace.mjs smoke
+          node frontend/scripts/device-dates-acceptance.mjs --cloud-regression
       - name: Save browser workspace diagnostics
         if: failure() && steps.browser_workspace.outcome == 'failure'
         uses: actions/upload-artifact@v6

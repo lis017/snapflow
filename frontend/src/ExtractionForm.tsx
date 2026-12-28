@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
+import { deviceDraft } from './device-dates';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const unavailableMessages = {
@@ -113,12 +114,12 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
 }
 
 export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
-  onDraft: (draft: Draft) => void;
+  onDraft: (draft: Draft, source: 'cloud' | 'device') => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
-  const [mode, setMode] = useState<'photo' | 'text' | 'image'>('photo');
+  const [mode, setMode] = useState<'photo' | 'text' | 'image' | 'device'>('photo');
   const [imageReady, setImageReady] = useState(false);
   const [retryImage, setRetryImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,10 +129,12 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const [attempt, setAttempt] = useState(0);
 
   const pending = useRef<AbortController | null>(null);
+  const cloudMode = mode !== 'device';
 
   useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
+    if (!cloudMode) return;
     const request = new AbortController();
     api<{ state?: string }>('/campaigns/extract/availability', { signal: request.signal })
       .then((response) => {
@@ -145,7 +148,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         else setAvailability('failed');
       });
     return () => request.abort();
-  }, [attempt, onSignedOut]);
+  }, [attempt, cloudMode, onSignedOut]);
 
   function leave(action: () => void) {
     pending.current?.abort();
@@ -190,7 +193,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
       }
       if (request.signal.aborted) return;
       const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
-      if (!request.signal.aborted) onDraft(draft);
+      if (!request.signal.aborted) onDraft(draft, 'cloud');
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
@@ -226,14 +229,59 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     if (mode === next) return;
     setImageReady(false);
     setRetryImage(null);
+    if (mode === 'device') setAvailability('checking');
     setMode(next);
     setError('');
+  }
+
+  const tabs = (
+    <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
+      <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
+        onClick={() => selectMode('photo')}>사진</button>
+      <button type="button" aria-pressed={mode === 'image'} disabled={busy}
+        onClick={() => selectMode('image')}>사진 가리기</button>
+      <button type="button" aria-pressed={mode === 'text'} disabled={busy}
+        onClick={() => selectMode('text')}>텍스트</button>
+      <button type="button" aria-pressed={mode === 'device'} disabled={busy}
+        onClick={() => selectMode('device')}>기기에서 분석</button>
+    </div>
+  );
+
+  if (mode === 'device') {
+    return (
+      <section className="panel" aria-labelledby="extraction-title">
+        <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+        {tabs}
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const source = String(new FormData(event.currentTarget).get('text') ?? '').trim();
+          const draft = deviceDraft(source);
+          if (draft) onDraft(draft, 'device');
+          else setError('확실한 날짜를 찾지 못했습니다. 직접 등록하거나 텍스트 탭에서 서버 분석을 선택할 수 있습니다.');
+        }}>
+          <div className="extraction-fields">
+            <label>문자 내용
+              <textarea name="text" rows={5} maxLength={6000} required
+                placeholder="체험단 안내를 붙여넣어 주세요." onChange={() => setError('')} />
+            </label>
+            <p className="muted">기기에서 연도가 있는 방문일, 리뷰 마감일, 재지원 가능일을 찾아요. 입력한 문자는 전송하지 않아요.</p>
+            {error && <p role="alert" className="error">{error}</p>}
+          </div>
+          <div className="actions">
+            <button className="primary">기기에서 초안 만들기</button>
+            <button type="button" onClick={onManual}>직접 등록</button>
+            <button type="button" onClick={onCancel}>취소</button>
+          </div>
+        </form>
+      </section>
+    );
   }
 
   if (availability !== 'ready') {
     return (
       <section className="panel" aria-labelledby="extraction-title">
         <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+        {tabs}
         {availability === 'checking' ? <p role="status">AI 분석 가능 여부 확인 중…</p>
           : <p role="alert" className="error">{unavailableMessages[availability]}</p>}
         <div className="actions">
@@ -251,14 +299,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   return (
     <section className="panel" aria-labelledby="extraction-title">
       <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
-      <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
-        <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
-          onClick={() => selectMode('photo')}>사진</button>
-        <button type="button" aria-pressed={mode === 'image'} disabled={busy}
-          onClick={() => selectMode('image')}>사진 가리기</button>
-        <button type="button" aria-pressed={mode === 'text'} disabled={busy}
-          onClick={() => selectMode('text')}>텍스트</button>
-      </div>
+      {tabs}
       <form onSubmit={submit}>
         <div className="extraction-fields">
           {mode === 'photo' ? <>
