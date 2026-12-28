@@ -2,6 +2,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, typ
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+import { CampaignSearch } from './CampaignSearch';
 
 const SchedulePanel = lazy(() => import('./SchedulePanel'));
 const Statistics = lazy(() => import('./Statistics').then(({ Statistics }) => ({ default: Statistics })));
@@ -214,6 +215,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [logoutError, setLogoutError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
   const [notice, setNotice] = useState('');
+  const [searchRevision, setSearchRevision] = useState(0);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -320,6 +322,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
 
   function saved(campaign: Campaign) {
     rememberCampaign(campaign);
+    setSearchRevision((current) => current + 1);
     setEditor(null);
     clearDraft();
     setNotice('저장했습니다.');
@@ -331,6 +334,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
     try {
       await api('/campaigns/' + id, { method: 'DELETE' });
       setCampaigns((previous) => previous.filter((item) => item.id !== id));
+      setSearchRevision((current) => current + 1);
       setDeleteId(null);
       setNotice('삭제했습니다.');
     } catch (cause) {
@@ -398,6 +402,12 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               setEditorReloadCount((count) => count + 1);
             }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
+          <CampaignSearch key={searchRevision} editingLocked={editor !== null || extracting || deleting || deleteId !== null}
+            onSignedOut={onSignedOut} onOpen={(campaign, button) => {
+              editTrigger.current = button;
+              setNotice('');
+              setEditor(campaign);
+            }} />
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
             setError('');
