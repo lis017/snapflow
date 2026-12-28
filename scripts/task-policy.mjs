@@ -24,12 +24,15 @@ export function sameWriteScope(left, right, foldsCase) {
 
 export function assertTrustedTaskBase(cwd, base, trustedBase) {
   if (trustedBase !== undefined && !/^[0-9a-f]{40}$/.test(trustedBase)) throw new Error('Use a full --trusted-base SHA');
-  if (trustedBase !== undefined) {
-    const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, windowsHide: true, stdio: 'ignore' });
-    if (origin.error) throw origin.error;
-    if (origin.status !== 2) throw new Error('--trusted-base is only supported for a repository with no origin');
+  const originMain = spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/remotes/origin/main'], {
+    cwd, windowsHide: true, stdio: 'ignore',
+  });
+  if (originMain.error) throw originMain.error;
+  if (originMain.status !== 0 && (originMain.status !== 1 || trustedBase === undefined)) {
+    throw new Error('Fetch origin/main or supply an operator-verified --trusted-base');
   }
-  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', base, trustedBase ?? 'refs/remotes/origin/main'], {
+  const trustedRef = originMain.status === 0 ? 'refs/remotes/origin/main' : trustedBase;
+  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', base, trustedRef], {
     cwd, windowsHide: true, stdio: 'ignore',
   });
   if (trusted.error) throw trusted.error;
