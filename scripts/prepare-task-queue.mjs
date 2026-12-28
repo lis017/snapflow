@@ -32,6 +32,13 @@ function validateBatch(batch) {
     if (Object.hasOwn(task, 'worktree') || Object.hasOwn(task, 'base')) {
       throw new Error(`${task.id}: worktree and base are assigned by the batch`);
     }
+    if (!Array.isArray(task.scope) || !task.scope.length || !task.scope.every(isTaskScopePath)) {
+      throw new Error(task.id + ': declare valid write scope');
+    }
+    if (task.resources !== undefined && (!Array.isArray(task.resources)
+      || task.resources.some(id => typeof id !== 'string' || !idPattern.test(id)))) {
+      throw new Error(task.id + ': declare valid shared resources');
+    }
     if (task.level !== 'external') {
       try {
         validateWorkerBudget(task.budget ?? undefined);
@@ -49,6 +56,13 @@ function validateBatch(batch) {
   }
 
   if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch);
+  for (const [index, task] of batch.tasks.entries()) {
+    for (const other of batch.tasks.slice(index + 1)) {
+      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
+        throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
+      }
+    }
+  }
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));
@@ -70,22 +84,13 @@ function validateRouting({ requests, tasks }) {
       throw new Error(task.id + ': link the task to declared request IDs');
     }
     task.requestIds.forEach(id => covered.add(id));
-    if (!Array.isArray(task.scope) || !task.scope.length || !task.scope.every(isTaskScopePath)
-      || !Array.isArray(task.resources) || task.resources.some(id => typeof id !== 'string' || !idPattern.test(id))
+    if (!Array.isArray(task.resources) || task.resources.some(id => typeof id !== 'string' || !idPattern.test(id))
       || !Array.isArray(task.dependencies) || task.dependencies.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
       throw new Error(task.id + ': declare write scope, shared resources and prerequisite commit SHAs');
     }
   }
   const missing = requests.filter(id => !covered.has(id));
   if (missing.length) throw new Error('Unassigned requests: ' + missing.join(', '));
-
-  for (const [index, task] of tasks.entries()) {
-    for (const other of tasks.slice(index + 1)) {
-      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
-        throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
-      }
-    }
-  }
 }
 
 function preview(batch) {
