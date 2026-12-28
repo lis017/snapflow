@@ -354,7 +354,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
-    if (!Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
+    if (evidenceHash(pull) !== evidence || !Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
       || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
       return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     }
