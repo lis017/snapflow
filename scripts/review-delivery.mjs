@@ -348,7 +348,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== expectedReview) return { status: 'ci-evidence-missing' };
+    if (fingerprint.name !== expectedReview) return { status: 'checks-pending' };
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
