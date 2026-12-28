@@ -246,9 +246,19 @@ export function openReviewWorktree(workspace, baseRef) {
   let anchor = original;
   const base = git('merge-base', commit(baseRef), original).trim();
   const changed = head => new Set(splitPaths(git('diff', '--name-only', '--no-renames', '-z', base, head, '--')));
-  const diff = (head, context = 3) => git('diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+  const diff = (head, context = 3) => git('diff', '--no-ext-diff', '--no-textconv', '--find-renames',
     '--unified=' + context, base, head, '--');
   const rulePathsFor = head => renamedPolicyPaths(cwd, base, head);
+  const movedPolicyEvidence = (head, policyBase) => {
+    const aliases = rulePathsFor(head);
+    return [...changed(head)].flatMap(path => {
+      const [, previousPath] = aliases(path);
+      if (!previousPath) return [];
+      const { policyByPath } = policyForPaths([previousPath, path], { policyBase });
+      if (JSON.stringify(policyByPath[path]) === JSON.stringify(policyByPath[previousPath])) return [];
+      return [{ path, previousPath, baseCode: git('show', base + ':' + previousPath) }];
+    });
+  };
   const editable = splitPaths(git('diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', base, original, '--'))
     .filter(path => /^(backend\/src\/main\/java\/.*\.java|(?:frontend|ops-vue)\/src\/.*\.(?:ts|tsx|vue|css))$/.test(path)
     && !isSensitive(path) && !/(?:^|\/)(?:__tests__|__mocks__)(?:\/|$)|\.(?:test|spec)\./.test(path));
@@ -317,7 +327,7 @@ export function openReviewWorktree(workspace, baseRef) {
     if (result.error) throw result.error;
     return { passed: result.status === 0, output: (result.stdout + '\n' + result.stderr).trim() };
   };
-  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, publicationEvidence, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, rulePathsFor, initial: candidate(original) };
+  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, publicationEvidence, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, rulePathsFor, movedPolicyEvidence, initial: candidate(original) };
 }
 
 export function boundedReviewPrompt(instructions, evidence, diff) {
@@ -373,7 +383,8 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       const report = reviewWithPolicy({
         role, candidate: candidate.head, base, changed: worktree.changed(candidate.head),
         diff: lines => worktree.diff(candidate.head, lines),
-        context, policyBase,
+        context: { ...context, data: { ...context.data, movedPolicyEvidence: worktree.movedPolicyEvidence(candidate.head, policyBase) } },
+        policyBase,
         model: options => runCodex({ scratch, name: role + '-review-' + (++round), ...options }),
         hasLocation: finding => worktree.hasLocation(candidate.head, finding),
         rulePaths: worktree.rulePathsFor(candidate.head),
@@ -440,6 +451,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           'For sensitive-change, independently check that the listed protected path really changes the approval boundary. For other issues, verify the evidence and look for a safe repair before escalating. Return the same humanDecision fields only if you independently confirm this exact P0/P1 issue requires a product-owner decision. Otherwise return null and explain whether an in-scope fix exists or the evidence is insufficient.',
         ], { ...scopedPolicy(candidate.head, [issue.path]),
           candidate: candidate.head, proposed: issue, findings,
+          movedPolicyEvidence: worktree.movedPolicyEvidence(candidate.head, policyBase),
           pull: pull && { number: pull.number, body: pull.body }, repairPaths: editable },
         context => worktree.diff(candidate.head, context)) });
         worktree.assertCandidate(candidate);

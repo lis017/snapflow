@@ -166,6 +166,10 @@ test('Git rename and file-to-directory changes preserve removed source locations
     git(repo, 'config', 'user.name', 'Review Fixture');
     git(repo, 'config', 'commit.gpgsign', 'false');
     write(repo, extraction);
+    const sameDomain = campaign.replace(/[^/]+$/, 'LargeFile.java');
+    const renamedSameDomain = campaign.replace(/[^/]+$/, 'RenamedFile.java');
+    write(repo, sameDomain);
+    writeFileSync(join(repo, sameDomain), 'class LargeFile { /* synthetic */ }\n'.repeat(8000));
     writeFileSync(join(repo, 'AGENTS.md'), 'Approved root policy\n');
     writeFileSync(join(repo, 'AGENTS.override.md'), '\n \t\n');
     const baseInstructions = extraction.replace(/[^/]+$/, 'AGENTS.md');
@@ -182,6 +186,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
+    git(workspace, 'mv', sameDomain, renamedSameDomain);
     writeFileSync(join(workspace, 'emptied.txt'), '');
     writeFileSync(join(workspace, 'new-empty.txt'), '');
     mkdirSync(join(workspace, 'frontend', 'src'), { recursive: true });
@@ -198,10 +203,11 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.ok(ids.includes('reminder-worker-claim'));
     const rulePaths = worktree.rulePathsFor(worktree.initial.head);
     assert.deepEqual(rulePaths(reminder), [reminder, extraction]);
-    const diff = worktree.diff(worktree.initial.head, 0);
-    assert.ok(diff.includes('-class ReviewFixture'));
-    assert.ok(diff.includes('+class ReviewFixture'));
     const policyBase = openPolicyBase(workspace, base);
+    assert.deepEqual(worktree.movedPolicyEvidence(worktree.initial.head, policyBase), [
+      { path: reminder, previousPath: extraction, baseCode: 'class ReviewFixture {\n}\n' },
+    ]);
+    assert.ok(Buffer.byteLength(worktree.diff(worktree.initial.head, 0)) < 16_000);
     for (const role of ['team', 'pr']) {
       const finding = { ...stale, path: reminder, ruleId: 'relative-anchor' };
       const report = review(role, response(finding), { changed: new Set([reminder]), rulePaths, policyBase,
@@ -227,7 +233,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.equal(preflight.repositoryPolicy[override], 'Approved extraction policy');
     assert.throws(() => execFileSync(process.execPath, [cli, 'context', base, '../path'],
       { cwd: workspace, stdio: 'pipe' }), error => error.status === 2);
-    assert.deepEqual(worktree.editable, [reminder]);
+    assert.deepEqual(worktree.editable, [renamedSameDomain, reminder]);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 2 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 8 }), true);
