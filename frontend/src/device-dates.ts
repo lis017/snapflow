@@ -27,9 +27,10 @@ const uncertain = /또는|혹은|이나|및|부터|사이|[~～–—/]|취소|�
 const standaloneDate = new RegExp(listStart + '$', 'u');
 const reservationDay = /방문\s*예약\s*(?:날짜|일)/u;
 const explicitlyScheduled = new RegExp('^\\s*로\\s*' + confirmation + endOfStatement, 'u');
-const correction = /취소|정정|변경|연기|무효|새\s*(?:일정|날짜)|불가|중\s*결정|임시|보류|미정|미확정|잠정|예상|조율|않|아니|아닌|아닙|없|제외/;
+const correction = /취소|정정|변경|연기|무효|새\s*(?:일정|날짜)|불가|중\s*결정|임시|보류|미정|미확정|잠정|예상|조율|않|아니|아닌|아닙|없|제외|예시|후보|추후/;
 const dateLike = /[0-9]{4}[-./년]|[0-9]{1,2}\s*(?:[월일]|[./-]\s*[0-9]{1,2})|오늘|내일|모레|이번\s*주|다음\s*주|요일/;
 const alternate = /^\s*(?:또는|혹은|아니면|[~～–—]|[-−]\s*(?=[0-9]))/;
+const neutralFooter = /^(?:(?:감사합니다|고맙습니다|이상입니다)[.!]?)?$/;
 
 function classify(before: string, after: string) {
   const totals = model.roles.map(() => 0);
@@ -57,19 +58,20 @@ export function deviceDraft(source: string): Draft | null {
   const blank = { value: null, evidence: null };
   const fields: Record<Role, DraftField> = { visitDate: blank, reviewDueDate: blank, reapplyDate: blank };
   const blocked = new Set<Role>();
+  let sawRole = false;
   for (const clause of source.split(/[\r\n;；]+/u)) {
     if (alternate.test(clause)) return null;
     const mentioned = patterns.filter(({ anywhere }) => anywhere.test(clause));
     const hasDate = dateLike.test(clause);
     if (!mentioned.length) {
-      if (hasDate) return null;
+      if (hasDate || (sawRole && !neutralFooter.test(clause.trim()))) return null;
       continue;
     }
-    if (uncertain.test(clause) || mentioned.some(({ before }) => before.test(clause))) {
+    sawRole = true;
+    if (!hasDate || uncertain.test(clause)) {
       for (const { role } of mentioned) blocked.add(role);
       continue;
     }
-    if (!hasDate) continue;
     const matches = [...clause.matchAll(absoluteDate)];
     if (matches.length !== 1 || mentioned.length !== 1) {
       for (const { role } of mentioned) blocked.add(role);
