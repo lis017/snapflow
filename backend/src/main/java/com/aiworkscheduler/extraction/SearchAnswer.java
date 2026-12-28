@@ -1,0 +1,160 @@
+package com.aiworkscheduler.extraction;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+
+@RestController
+class SearchAnswer {
+    private final SearchAnswerProviders providers;
+    private final int hourlyLimit;
+    private final Semaphore slots = new Semaphore(2);
+    private final java.util.concurrent.ExecutorService searches = Executors.newFixedThreadPool(8);
+    private long hour = -1;
+    private int accepted;
+
+    SearchAnswer(SearchAnswerProviders providers, @Value("${app.search-answer.hourly-limit:0}") int hourlyLimit) {
+        this.providers = providers;
+        this.hourlyLimit = hourlyLimit;
+    }
+
+    @PreDestroy
+    void shutdown() {
+        searches.shutdownNow();
+    }
+
+    @GetMapping("/api/campaigns/search-answer/availability")
+    ResponseEntity<Map<String, Boolean>> availability() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("enabled", enabled()));
+    }
+
+    private boolean enabled() {
+        return hourlyLimit > 0 && providers.configured();
+    }
+
+    @PostMapping(value = "/api/campaigns/search-answer", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<Answer> answer(@RequestParam String question, @RequestParam(required = false) MultipartFile image,
+                                  @RequestParam(defaultValue = "false") boolean consent) {
+        if (!consent || question.isBlank() || question.length() > 500
+                || (image != null && (image.isEmpty() || image.getSize() > 2_000_000))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        try {
+            String photo = image == null ? null : Screenshot.dataUrl(image);
+            if (!reserve()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(search(question.strip(), photo));
+        } finally {
+            slots.release();
+        }
+    }
+
+    private synchronized boolean reserve() {
+        long current = Instant.now().getEpochSecond() / 3600;
+        if (current > hour) {
+            hour = current;
+            accepted = 0;
+        }
+        if (accepted >= hourlyLimit) return false;
+        accepted++;
+        return true;
+    }
+
+    private Answer search(String question, String photo) {
+        List<Query> queries;
+        try {
+            queries = queries(providers.plan(question, photo), photo != null);
+        } catch (RuntimeException failure) {
+            queries = List.of();
+        }
+        if (queries.isEmpty()) {
+            if (photo != null || question.length() > 140) return new Answer("unavailable", List.of(), List.of());
+            queries = List.of(new Query("web", question));
+        }
+        var tasks = queries.stream().map(query -> CompletableFuture.supplyAsync(
+                () -> providers.find(query), searches).exceptionally(failure -> null)).toList();
+        var sources = new ArrayList<Source>();
+        var seen = new HashSet<String>();
+        int failures = 0;
+        for (var task : tasks) {
+            var hits = task.join();
+            if (hits == null) {
+                failures++;
+                continue;
+            }
+            for (var hit : hits) {
+                if (seen.add(hit.kind() + ":" + hit.url())) {
+                    sources.add(new Source(sources.size() + 1, hit.kind(), hit.title(), hit.url(), hit.snippet(), hit.imageUrl()));
+                }
+            }
+        }
+        if (sources.isEmpty()) return new Answer(failures > 0 ? "unavailable" : "empty", List.of(), List.of());
+        List<Section> sections;
+        try {
+            sections = sections(providers.answer(question, sources), sources.size());
+        } catch (RuntimeException failure) {
+            sections = List.of();
+        }
+        return new Answer(sections.isEmpty() ? "sources_only" : failures > 0 ? "partial" : "complete", sections, sources);
+    }
+
+    private static List<Query> queries(JsonNode plan, boolean photo) {
+        var unique = new LinkedHashSet<Query>();
+        if (plan == null || !plan.isArray() || plan.size() > 4) return List.of();
+        for (var item : plan) {
+            String kind = item.path("kind").asText();
+            String query = item.path("query").asText().strip();
+            if ((!kind.equals("web") && !kind.equals("image")) || query.isBlank() || query.length() > 140
+                    || query.codePoints().anyMatch(Character::isISOControl)) continue;
+            unique.add(new Query(kind, query));
+        }
+        return photo && unique.stream().noneMatch(query -> query.kind().equals("image")) ? List.of() : List.copyOf(unique);
+    }
+
+    private static List<Section> sections(JsonNode draft, int size) {
+        if (draft == null || !draft.isArray() || draft.size() > 5) return List.of();
+        var result = new ArrayList<Section>();
+        for (var item : draft) {
+            String text = item.path("text").asText();
+            var refs = item.path("sourceIds");
+            if (text.isBlank() || text.length() > 600 || !refs.isArray() || refs.isEmpty() || refs.size() > 6) continue;
+            var ids = new LinkedHashSet<Integer>();
+            for (var ref : refs) {
+                if (ref.isIntegralNumber() && ref.canConvertToInt() && ref.intValue() >= 1 && ref.intValue() <= size) {
+                    ids.add(ref.intValue());
+                } else {
+                    ids.clear();
+                    break;
+                }
+            }
+            if (!ids.isEmpty()) result.add(new Section(text, List.copyOf(ids)));
+        }
+        return result;
+    }
+
+    record Query(String kind, String query) {}
+    record Source(int id, String kind, String title, String url, String snippet, String imageUrl) {}
+    record Section(String text, List<Integer> sourceIds) {}
+    record Answer(String status, List<Section> sections, List<Source> sources) {}
+}

@@ -2,6 +2,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, typ
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+import { SearchAnswer } from './SearchAnswer';
 import { CampaignSearch } from './CampaignSearch';
 
 const SchedulePanel = lazy(() => import('./SchedulePanel'));
@@ -402,6 +403,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               setEditorReloadCount((count) => count + 1);
             }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
+          {tab === 'campaigns' && <SearchAnswer onSignedOut={onSignedOut} />}
           <CampaignSearch key={searchRevision} editingLocked={editor !== null || extracting || deleting || deleteId !== null}
             onSignedOut={onSignedOut} onOpen={(campaign, button) => {
               editTrigger.current = button;
