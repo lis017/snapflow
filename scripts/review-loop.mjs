@@ -458,7 +458,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     const alert = await delivery.alertHead(result.head, { blockingReport: !approval });
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (approval) {
-      const ci = await delivery.protectedCI(result.head);
+      const ci = await delivery.protectedCI(result.head, { draft: alert.draft });
       if (ci !== 'ci-passed') return { ...result, status: ci };
     }
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
@@ -466,7 +466,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
       result.issue, async pull => {
         alert.assertEvidence(pull);
-        if (approval && await delivery.protectedCI(result.head, { attempts: 1 }) !== 'ci-passed') {
+        if (approval && await delivery.protectedCI(result.head, { attempts: 1, draft: alert.draft }) !== 'ci-passed') {
           throw new Error('The current protected CI has not passed');
         }
       }, candidateDefinesCI);

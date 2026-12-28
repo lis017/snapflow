@@ -139,7 +139,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || !acceptsDraft(current) || current.head.sha !== candidate
+        if (current.state !== 'open' || !acceptsDraft(current) || Boolean(current.draft) !== Boolean(pull.draft)
+          || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -149,7 +150,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
       if (!blockingReport && binding && binding !== reviewedEvidence) return null;
-      return { head: pull.head.sha, assertEvidence };
+      return { head: pull.head.sha, draft: Boolean(pull.draft), assertEvidence };
     },
     async publish(candidate, team) {
       await baseCurrent();
@@ -237,18 +238,22 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
-    async protectedCI(head, { attempts = 24 } = {}) {
+    async protectedCI(head, { attempts = 24, draft } = {}) {
       let last = 'checks-pending';
       for (let attempt = 0; attempt < attempts; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
-        if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+        if (evidenceHash(pull) !== reviewedEvidence || (draft !== undefined && Boolean(pull.draft) !== draft)) {
+          throw new StaleEvidence('Protected PR evidence changed during CI');
+        }
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
         if (!waitingCI(last)) {
           await baseCurrent();
           const latest = await inspect(head);
-          if (evidenceHash(latest) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+          if (evidenceHash(latest) !== reviewedEvidence || Boolean(latest.draft) !== Boolean(pull.draft)) {
+            throw new StaleEvidence('Protected PR evidence changed during CI');
+          }
           return last;
         }
         if (attempt + 1 < attempts) await wait(15_000);
