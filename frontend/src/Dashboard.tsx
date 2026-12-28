@@ -11,6 +11,7 @@ const AccountSettings = lazy(() => import('./AccountSettings').then(({ AccountSe
 const ExtractionForm = lazy(() => import('./ExtractionForm').then(({ ExtractionForm }) => ({ default: ExtractionForm })));
 
 type Editor = 'new' | Campaign | null;
+type ReviewedDraft = Draft & { source: 'cloud' | 'device' };
 type CampaignPage = { items: Campaign[]; nextBefore: number | null };
 
 async function loadCampaignPage(before: number | null, signal: AbortSignal) {
@@ -65,7 +66,7 @@ function draftReview(draft: Draft, payload: CampaignInput) {
 
 function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, onCancel, onSignedOut }: {
   campaign: Campaign | null;
-  draft: Draft | null;
+  draft: ReviewedDraft | null;
   checkingMatches: boolean;
   onSuccess: (campaign: Campaign) => void;
   onReload: (campaign: Campaign) => void;
@@ -111,7 +112,7 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
       else {
         registrationKey.current ??= crypto.randomUUID();
         headers.set('Idempotency-Key', registrationKey.current);
-        if (draft) headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
+        if (draft?.source === 'cloud') headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
       }
       const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
         method: campaign ? 'PUT' : 'POST',
@@ -207,7 +208,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
   const [matchRetry, setMatchRetry] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -373,8 +374,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next) => {
-            setDraft(next);
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, source) => {
+            setDraft({ ...next, source });
             setHistoricalMatches(null);
             setExtracting(false);
             setEditor('new');
