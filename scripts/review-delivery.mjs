@@ -344,17 +344,21 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
   }
-  const hasReviewRecord = async (before) => {
+  const getReviewRecord = async () => {
     const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
     return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
       && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence)
-      && (before === undefined || Date.parse(posted.data.submitted_at) < before);
+      ? posted.data : null;
   };
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
-    if (!Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
+    const reviewRecordTime = Date.parse((await getReviewRecord())?.submitted_at);
+    if (Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
+      return { status: 'manual-merge-timing-ambiguous', sha: pull.merge_commit_sha };
+    }
+    if (!Number.isFinite(mergedAt) || !(reviewRecordTime < mergedAt)
       || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
       return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     }
@@ -378,7 +382,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (initialStatus) return { status: initialStatus };
   const pull = initial;
   if (pull.draft && !managedDraft(pull)) return { status: 'manual-draft' };
-  if (!await hasReviewRecord()) return { status: 'review-record-required' };
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   let files = 0;
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
@@ -392,7 +396,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (!managedDraft(pull) && pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
   const ci = await requiredCI(request, api, pull, base, head, evidence);
   if (ci.status !== 'ci-passed') return ci;
-  if (!await hasReviewRecord()) return { status: 'review-record-required' };
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
