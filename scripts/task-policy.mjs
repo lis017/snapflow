@@ -36,8 +36,10 @@ export function readTaskPolicy(cwd, base, scope) {
   const options = { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   const git = (...args) => execFileSync('git', args, options);
   const names = ['AGENTS.override.md', 'AGENTS.md'];
+  const key = value => matchPath(value, foldsCase);
+  const policyNames = names.map(key);
   const files = git('ls-tree', '-r', '-z', '--name-only', base).split('\0')
-    .filter(path => names.includes(posix.basename(path)));
+    .filter(path => policyNames.includes(key(posix.basename(path))));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
     .filter(directory => directory === '.' || scope.some(path => foldsCase
       ? sameWriteScope(directory, path, foldsCase) : path === directory
@@ -49,8 +51,10 @@ export function readTaskPolicy(cwd, base, scope) {
   const rules = [];
   for (const directory of directories) {
     for (const name of names) {
-      const path = posix.join(directory, name);
-      if (!files.includes(path) || !git('--literal-pathspecs', 'ls-tree', '-z', base, '--', path).startsWith('100')) continue;
+      const matches = files.filter(path => key(path) === key(posix.join(directory, name)));
+      if (matches.length > 1) throw new Error('The pinned Git tree contains ambiguous policy filenames');
+      const [path] = matches;
+      if (!path || !git('--literal-pathspecs', 'ls-tree', '-z', base, '--', path).startsWith('100')) continue;
       const content = git('show', `${base}:${path}`).trim();
       if (!content) continue;
       rules.push({ path, content });
