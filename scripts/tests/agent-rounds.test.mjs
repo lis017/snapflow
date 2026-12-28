@@ -14,7 +14,7 @@ const plan = {
   criteria: ['normal', 'failure', 'boundary'].map(kind => ({ kind, check: 'node-test', expected: 'The exported value equals 2' })),
 };
 
-function fixture(t, { hasTests = true } = {}) {
+function fixture(t, { tests = 'normal' } = {}) {
   const parent = mkdtempSync(join(tmpdir(), 'agent-rounds-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const cwd = join(parent, 'repo');
@@ -24,7 +24,10 @@ function fixture(t, { hasTests = true } = {}) {
   git(cwd, 'config', 'user.email', 'fixture@example.invalid');
   git(cwd, 'config', 'commit.gpgsign', 'false');
   writeFileSync(join(cwd, 'value.mjs'), 'export default 0;\n');
-  if (hasTests) {
+  if (tests === 'skipped-with-output') {
+    writeFileSync(join(cwd, 'value.test.mjs'),
+      'import test from "node:test";\nconsole.log("pass 1");\ntest.skip("only test", () => {});\n');
+  } else if (tests === 'normal') {
     writeFileSync(join(cwd, 'value.test.mjs'),
       'import assert from "node:assert/strict";\nimport value from "./value.mjs";\nassert.equal(value, 2);\n');
   }
@@ -33,9 +36,10 @@ function fixture(t, { hasTests = true } = {}) {
   return { parent, cwd };
 }
 
-for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget', 'no-tests']) {
+for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget', 'no-tests', 'skipped-with-output']) {
   test('agent rounds: ' + scenario, async t => {
-    const { parent, cwd } = fixture(t, { hasTests: scenario !== 'no-tests' });
+    const noPassingTests = ['no-tests', 'skipped-with-output'].includes(scenario);
+    const { parent, cwd } = fixture(t, { tests: noPassingTests ? scenario : 'normal' });
     const observed = [];
     let implementations = 0;
     const result = await runAgentRounds({ ...config, ...(scenario === 'budget' && { repairs: 0 }) }, parent, {
@@ -69,18 +73,19 @@ for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget', 'no-
       },
     });
     assert.equal(result.status, scenario === 'retry' ? 'candidates-ready' : 'blocked', JSON.stringify(result.tasks));
-    assert.deepEqual(observed, ['discover', 'plan', 'implement', ...(['scope', 'no-tests'].includes(scenario) ? [] : ['review']),
+    assert.deepEqual(observed, ['discover', 'plan', 'implement', ...((scenario === 'scope' || noPassingTests) ? [] : ['review']),
       ...(scenario === 'retry' ? ['implement', 'review'] : [])]);
     const [row] = result.tasks;
     const [tree] = result.worktrees;
     assert.match(row.reason, {
       retry: /review passed/u, stop: /judge stopped/u, 'false-accept': /evidence/u,
       scope: /outside the pinned scope/u, budget: /budget exhausted/u, 'no-tests': /verification command could not finish/iu,
+      'skipped-with-output': /verification command could not finish/iu,
     }[scenario]);
     assert.deepEqual(row.verdicts.map(verdict => verdict.decision), {
-      retry: ['retry', 'accept'], stop: ['stop'], 'false-accept': ['accept'], scope: [], budget: ['retry'], 'no-tests': [],
+      retry: ['retry', 'accept'], stop: ['stop'], 'false-accept': ['accept'], scope: [], budget: ['retry'], 'no-tests': [], 'skipped-with-output': [],
     }[scenario]);
-    if (scenario === 'no-tests') {
+    if (noPassingTests) {
       const receipt = JSON.parse(readFileSync(join(result.queue, 'task-' + row.id, 'verification.json'), 'utf8'));
       assert.equal(receipt.observations.find(check => check.name === 'node-test').passedTests, 0);
     }
@@ -98,4 +103,19 @@ test('rejects an out-of-scope discovery before planning or creating a task check
       return { reason: 'fixture', tasks: [{ ...task, scope: ['elsewhere.mjs'] }] };
     },
   }), /out-of-scope task/u);
+});
+
+test('rejects case-only task scope overlap when Git ignores case', async t => {
+  const { cwd, parent } = fixture(t);
+  git(cwd, 'config', 'core.ignorecase', 'true');
+  await assert.rejects(runAgentRounds({ ...config, scope: ['src'] }, parent, {
+    cwd,
+    planner: async ({ role }) => {
+      assert.equal(role, 'discover');
+      return { reason: 'Two task proposals alias the same path', tasks: [
+        { ...task, scope: ['src/App.mjs'] },
+        { ...task, id: 'another', scope: ['src/app.mjs'] },
+      ] };
+    },
+  }), /overlapping/u);
 });

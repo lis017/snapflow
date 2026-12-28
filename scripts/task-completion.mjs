@@ -244,7 +244,7 @@ async function assess(directory, action = 'status') {
           observations.push({ name, status: 'batch-interrupted', elapsedMs: 0 });
           break;
         }
-        const passedTests = countTests ? Number(/^# pass (\d+)\r?$/mu.exec(tapTail)?.[1] ?? 0) : undefined;
+        const passedTests = countTests ? Number([...tapTail.matchAll(/^# pass (\d+)\r?$/gmu)].at(-1)?.[1] ?? 0) : undefined;
         const status = run.cleanupFailed ? 'cleanup-unconfirmed' : run.timedOut ? 'timeout'
           : run.launchError || run.status === null || (run.status === 0 && passedTests === 0) ? 'environment'
           : run.status === 0 ? 'passed' : 'failed';

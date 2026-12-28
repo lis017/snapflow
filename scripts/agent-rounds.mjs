@@ -48,21 +48,22 @@ async function codexPlanner({ role, cwd, directory, name, prompt }) {
   }
 }
 
-function validateDiscovery(discovery, scope) {
+function validateDiscovery(discovery, scope, ignoreCase) {
   if (!nonempty(discovery?.reason) || !Array.isArray(discovery.tasks) || discovery.tasks.length > 3) {
     throw new Error('Discovery must give a reason and at most three tasks');
   }
   const ids = new Set();
   const owned = [];
+  const pathKey = path => ignoreCase ? path.toLowerCase() : path;
   for (const task of discovery.tasks) {
     if (typeof task?.id !== 'string' || !idPattern.test(task.id) || ids.has(task.id) || !nonempty(task.goal)
       || !Array.isArray(task.scope) || !task.scope.length || !task.scope.every(path =>
         safePath(path) && scope.some(root => within(path, root))
-        && !owned.some(other => within(path, other) || within(other, path)))) {
+        && !owned.some(other => within(pathKey(path), other) || within(other, pathKey(path))))) {
       throw new Error('Discovery returned an invalid, overlapping or out-of-scope task');
     }
     ids.add(task.id);
-    owned.push(...task.scope);
+    owned.push(...task.scope.map(pathKey));
   }
 }
 
@@ -116,7 +117,9 @@ export async function runAgentRounds(config, outputParent, {
     'Never edit files, perform external actions, or start agents.',
     JSON.stringify({ goal, scope, base }),
   ].join('\n'));
-  validateDiscovery(discovery, scope);
+  const ignoreCase = await execute('git', ['config', '--type=bool', '--get', 'core.ignorecase'], { cwd: planning, windowsHide: true })
+    .then(result => result.stdout.trim() === 'true', error => { if (error.code === 1) return false; throw error; });
+  validateDiscovery(discovery, scope, ignoreCase);
   save(join(directory, 'discovery-receipt.json'), discovery);
   if (!discovery.tasks.length) return { status: 'no-tasks', directory, reason: discovery.reason };
 
