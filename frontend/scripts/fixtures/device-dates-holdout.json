@@ -99,9 +99,9 @@
   ],
   [
     "model-abstention",
-    "방문일: 2030-06-12입니다. 체험단 신청 접수와 선정 안내를 확인하세요.",
-    { "visitDate": "2030-06-12" },
-    "visitDate"
+    "리뷰작성마감날짜: 2030-06-12로 확정됐습니다.",
+    { "reviewDueDate": "2030-06-12" },
+    "reviewDueDate"
   ],
   [
     "not-confirmed",
@@ -181,6 +181,36 @@
   [
     "hold-next-line",
     "방문일: 2028-03-01\n별도 안내 시까지 방문은 보류 부탁드립니다.",
+    {}
+  ],
+  [
+    "updated-next-line",
+    "방문일: 2028-03-01\n2028-03-02로 변경합니다.",
+    {}
+  ],
+  [
+    "updated-next-line-honorific",
+    "방문일: 2028-03-01\n2028-03-02로 변경드립니다.",
+    {}
+  ],
+  [
+    "alternate-after-semicolon",
+    "방문일: 2028-03-01; 또는 2028-03-02",
+    {}
+  ],
+  [
+    "dot-partial-conflict",
+    "방문일: 2028-03-01\n방문일: 03.02",
+    {}
+  ],
+  [
+    "unconfirmed-after-period",
+    "방문일: 2028-03-01. 미확정",
+    {}
+  ],
+  [
+    "unlabeled-conflict",
+    "방문일: 2028-03-01\n2028-03-02",
     {}
   ],
   [
