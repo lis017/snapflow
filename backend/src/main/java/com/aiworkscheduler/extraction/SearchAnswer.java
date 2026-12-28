@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @RestController
 class SearchAnswer {
     private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
-            "@|(?:\\p{Nd}[\\p{Zs}\\p{Pd}\\p{Cf}().+/·−]*+){8,}\\p{Nd}");
+            "@|(?:\\p{Nd}[\\p{Zs}\\p{Pd}\\p{Cf}().+/·−]*+){7,}\\p{Nd}");
 
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
@@ -127,11 +127,11 @@ class SearchAnswer {
         for (var item : plan) {
             String kind = item.path("kind").asText();
             var queryNode = item.path("query");
-            if (!queryNode.isTextual()) continue;
+            if (!queryNode.isTextual()) return List.of();
             String query = queryNode.textValue().strip();
             if ((!kind.equals("web") && !kind.equals("image")) || query.isBlank() || query.length() > 140
                     || query.codePoints().anyMatch(Character::isISOControl)
-                    || OBVIOUS_IDENTIFIER.matcher(java.text.Normalizer.normalize(query, java.text.Normalizer.Form.NFKC)).find()) continue;
+                    || OBVIOUS_IDENTIFIER.matcher(java.text.Normalizer.normalize(query, java.text.Normalizer.Form.NFKC)).find()) return List.of();
             unique.add(new Query(kind, query));
         }
         if (photo && (!unique.stream().anyMatch(query -> query.kind().equals("image"))

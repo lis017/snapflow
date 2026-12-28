@@ -117,12 +117,12 @@ class SearchAnswerTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"null", "5", "\"fixture@example.test\"", "\"010.1234.5678\"",
-            "\"010/1234·5678\"", "\"010‐1234‐5678\""})
+            "\"010/1234·5678\"", "\"010‐1234‐5678\"", "\"연락처 1234-5678\""})
     void invalidPlanNeverSendsOriginalQuestionToSearchProvider(String queryJson) throws Exception {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);
         when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
-                [{"kind":"web","query":%s}]
+                [{"kind":"web","query":"관리법"},{"kind":"web","query":%s}]
                 """.formatted(queryJson)));
         var endpoint = new SearchAnswer(providers, 1);
         try {
