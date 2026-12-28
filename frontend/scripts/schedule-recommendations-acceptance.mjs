@@ -11,6 +11,8 @@ try {
   page.setDefaultTimeout(8_000);
   await page.clock.install({ time: new Date('2026-12-31T15:01:00Z') });
   let serverDayChanged = false;
+  let releaseRefresh;
+  const refreshPaused = new Promise(resolve => { releaseRefresh = resolve; });
   await page.route('**/api/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -25,6 +27,7 @@ try {
     if (url.pathname === '/api/campaigns/recommendations') {
       requested.push(url.searchParams.get('theme'));
       if (requested.length === 1) return route.fulfill({ status: 503 });
+      if (requested.length === 4) await refreshPaused;
       return route.fulfill({ json: {
         asOf: serverDayChanged ? '2027-01-01' : '2026-12-31',
         through: serverDayChanged ? '2027-01-07' : '2027-01-06',
@@ -51,11 +54,27 @@ try {
   await page.getByRole('heading', { name: '월간 일정' }).waitFor();
   await page.getByText('합성 월간 일정', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => new Date().getUTCHours()), 15);
+  await page.clock.setSystemTime(new Date('2026-12-31T15:10:00Z'));
+  await Promise.all([
+    page.waitForRequest(request => request.url().includes('/campaigns/recommendations?theme=VISIT')),
+    page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+  ]);
+  try {
+    assert.equal(await region.getByText('2026-12-31 ~ 2027-01-06 · 날짜가 가까운 일정순', { exact: true }).isVisible(), true);
+    assert.equal(await region.getByText('추천을 불러오는 중…', { exact: true }).isVisible(), false);
+  } catch (error) {
+    releaseRefresh();
+    throw error;
+  }
+  await Promise.all([
+    page.waitForResponse(response => response.url().includes('/campaigns/recommendations?theme=VISIT')),
+    Promise.resolve().then(() => releaseRefresh()),
+  ]);
   serverDayChanged = true;
   await page.clock.fastForward(60_000);
   await region.getByText('2027-01-01 ~ 2027-01-07 · 날짜가 가까운 일정순', { exact: true }).waitFor();
-  assert.deepEqual(requested, ['ALL', 'ALL', 'VISIT', 'VISIT']);
-  console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 midnight_refresh=1 writes=0');
+  assert.deepEqual(requested, ['ALL', 'ALL', 'VISIT', 'VISIT', 'VISIT']);
+  console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 clock_jump=1 midnight_refresh=1 writes=0');
 } finally {
   await browser.close();
 }

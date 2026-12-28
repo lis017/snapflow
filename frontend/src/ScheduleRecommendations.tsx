@@ -20,7 +20,6 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
     function refresh() {
       if (request.signal.aborted) return;
       request.abort();
-      setResult(null);
       setFailed(false);
       setRetry(value => value + 1);
     }
@@ -59,6 +58,7 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
       })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
+        setResult(null);
         if (cause instanceof ApiError && cause.status === 401) onSignedOut();
         else setFailed(true);
       });
