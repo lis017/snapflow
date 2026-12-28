@@ -84,7 +84,7 @@ const scenarios = {
   },
   async current401({ page, request }) {
     await respond(await request(0), { status: 401 });
-    return page.getByRole("button", { name: "새 계정 만들기" }).isVisible();
+    return page.getByRole("heading", { name: "로그인", exact: true }).isVisible();
   },
 };
 
