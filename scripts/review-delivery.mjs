@@ -199,7 +199,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
         if (!number && previous) {
-          if (!sha.test(worktree.publicationEvidence?.(previous) ?? '')) {
+          if (!/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
             throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
           }
           await openDraft(reviewedBody);
