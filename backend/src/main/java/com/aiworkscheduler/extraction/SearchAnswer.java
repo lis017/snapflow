@@ -88,10 +88,7 @@ class SearchAnswer {
         } catch (RuntimeException failure) {
             queries = List.of();
         }
-        if (queries.isEmpty()) {
-            if (photo != null || question.length() > 140) return new Answer("unavailable", List.of(), List.of());
-            queries = List.of(new Query("web", question));
-        }
+        if (queries.isEmpty()) return new Answer("unavailable", List.of(), List.of());
         var tasks = queries.stream().map(query -> CompletableFuture.supplyAsync(
                 () -> providers.find(query), searches).exceptionally(failure -> null)).toList();
         var sources = new ArrayList<Source>();
@@ -124,7 +121,9 @@ class SearchAnswer {
         if (plan == null || !plan.isArray() || plan.size() > 4) return List.of();
         for (var item : plan) {
             String kind = item.path("kind").asText();
-            String query = item.path("query").asText().strip();
+            var queryNode = item.path("query");
+            if (!queryNode.isTextual()) continue;
+            String query = queryNode.textValue().strip();
             if ((!kind.equals("web") && !kind.equals("image")) || query.isBlank() || query.length() > 140
                     || query.codePoints().anyMatch(Character::isISOControl)) continue;
             unique.add(new Query(kind, query));
@@ -136,7 +135,9 @@ class SearchAnswer {
         if (draft == null || !draft.isArray() || draft.size() > 5) return List.of();
         var result = new ArrayList<Section>();
         for (var item : draft) {
-            String text = item.path("text").asText();
+            var textNode = item.path("text");
+            if (!textNode.isTextual()) continue;
+            String text = textNode.textValue();
             var refs = item.path("sourceIds");
             if (text.isBlank() || text.length() > 600 || !refs.isArray() || refs.isEmpty() || refs.size() > 6) continue;
             var ids = new LinkedHashSet<Integer>();

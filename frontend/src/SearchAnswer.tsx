@@ -24,6 +24,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     const statusRequest = new AbortController();
     api<{ enabled: boolean }>('/campaigns/search-answer/availability', { signal: statusRequest.signal })
@@ -31,7 +32,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
       .catch((cause: unknown) => {
         if (!statusRequest.signal.aborted && cause instanceof ApiError && cause.status === 401) onSignedOut();
       });
-    return () => { statusRequest.abort(); pending.current?.abort(); };
+    return () => statusRequest.abort();
   }, [onSignedOut]);
 
   async function search(event: FormEvent<HTMLFormElement>) {
@@ -69,6 +70,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     <summary>웹·이미지 질문 검색</summary>
     <form onSubmit={event => { void search(event); }}>
       <fieldset disabled={busy}>
+        <p className="muted">질문과 사진에서 이름, 연락처와 같은 개인정보를 먼저 지워 주세요.</p>
         <label>검색 질문
           <textarea rows={3} required maxLength={500} value={question}
             onChange={event => { setQuestion(event.target.value); setAnswer(undefined); setError(''); }} />
@@ -79,7 +81,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
           }} />
         </label>
         <label><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
-          질문과 이미지가 Gemini에, 검색어가 Brave에 전송되는 데 동의합니다.
+          질문과 이미지가 Gemini에, 생성한 검색어가 Brave에 전송되는 데 동의합니다.
         </label>
         <button disabled={!consent || !question.trim()}>출처와 함께 검색</button>
       </fieldset>

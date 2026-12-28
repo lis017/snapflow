@@ -73,7 +73,7 @@ class SearchAnswerTests {
                 new SearchAnswerProviders.Hit("web", "원문", "https://example.test/web", "", "")));
         when(providers.find(new SearchAnswer.Query("image", "실패"))).thenThrow(new IllegalStateException());
         when(providers.answer(anyString(), anyList())).thenReturn(json.readTree("""
-                [{"text":"잘못된 답변","sourceIds":[0]}]
+                [{"text":"잘못된 답변","sourceIds":[0]},{"text":null,"sourceIds":[1]}]
                 """));
         var endpoint = new SearchAnswer(providers, 1);
         try {
@@ -81,6 +81,25 @@ class SearchAnswerTests {
                     .perform(multipart("/api/campaigns/search-answer").param("question", "검색 질문").param("consent", "true"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("sources_only"))
                     .andExpect(jsonPath("$.sections").isEmpty()).andExpect(jsonPath("$.sources.length()").value(1));
+        } finally {
+            endpoint.shutdown();
+        }
+    }
+
+    @Test
+    void invalidPlanNeverSendsOriginalQuestionToSearchProvider() throws Exception {
+        var providers = mock(SearchAnswerProviders.class);
+        when(providers.configured()).thenReturn(true);
+        when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
+                [{"kind":"web","query":null},{"kind":"image","query":5}]
+                """));
+        var endpoint = new SearchAnswer(providers, 1);
+        try {
+            MockMvcBuilders.standaloneSetup(endpoint).build()
+                    .perform(multipart("/api/campaigns/search-answer").param("question", "합성 질문")
+                            .param("consent", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("unavailable"));
+            verify(providers, never()).find(any());
         } finally {
             endpoint.shutdown();
         }
