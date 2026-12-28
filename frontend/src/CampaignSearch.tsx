@@ -66,14 +66,20 @@ export function CampaignSearch({ editingLocked, onOpen, onSignedOut }: {
   return <section className="panel" aria-label="체험단 일정 검색">
     <form onSubmit={(event) => { void submit(event); }}>
       <label htmlFor="campaign-search-query">체험단 일정 검색</label>
-      <input id="campaign-search-query" value={query} onChange={(event) => setQuery(event.target.value)}
+      <input id="campaign-search-query" value={query} onChange={(event) => {
+        request.current?.abort();
+        setQuery(event.target.value);
+        setResult(null);
+        setError('');
+        setBusy(false);
+      }}
         placeholder="예: 카페 또는 맛집" maxLength={240} required />
       <button type="submit" disabled={busy || !query.trim()}>{busy ? '검색 중…' : '검색'}</button>
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     {result && <>
       <p role="status">{result.mode === 'keyword' ? '이름으로 검색 · ' : ''}
-        {result.matches.length ? `검색 결과 ${result.matches.length}개` : '일치하는 일정 없음'}
+        {result.matches.length ? `검색 결과 ${result.matches.length}개` : result.failedBranches.length ? '확인한 조건에서 일치하는 일정 없음' : '일치하는 일정 없음'}
         {result.limited ? ' · 검색 범위를 좁혀 더 확인하세요.' : ''}</p>
       {result.failedBranches.length > 0 && <p role="alert">일부 조건을 조회하지 못했습니다. 다시 검색해 주세요.</p>}
       {result.matches.length > 0 && <ul className="campaign-list">

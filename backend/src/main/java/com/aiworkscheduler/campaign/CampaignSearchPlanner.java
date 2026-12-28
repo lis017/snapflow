@@ -16,13 +16,18 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Semaphore;
 
 @Component
 class CampaignSearchPlanner {
+    private static final Set<String> STATUSES = Set.of("APPLIED", "SELECTED", "VISITED", "REVIEW_COMPLETED");
+    private static final Set<String> DATE_FIELDS = Set.of("VISIT", "REVIEW", "REAPPLY");
     private static final String SYSTEM = """
             Convert the user's campaign search into at most four independent filters.
             Return a JSON object with branches: an array of objects with these exact nullable keys:
@@ -96,12 +101,23 @@ class CampaignSearchPlanner {
                     if (!branch.isObject() || branch.size() != 5
                             || !List.of("keyword", "status", "dateField", "from", "through").stream()
                                     .allMatch(field -> branch.path(field).isNull() || branch.path(field).isTextual())) return List.of();
+                    if (!allowed(branch.path("status"), STATUSES) || !allowed(branch.path("dateField"), DATE_FIELDS)) return List.of();
                 }
                 var plan = json.convertValue(branches, new TypeReference<List<CampaignSearch.Branch>>() {});
-                if (new HashSet<>(plan).size() != plan.size() || plan.stream().anyMatch(branch -> !branch.valid())) return List.of();
+                var seen = new HashSet<List<?>>();
+                for (var branch : plan) {
+                    if (!branch.valid()) return List.of();
+                    var keyword = branch.keyword() == null ? null : branch.keyword().toLowerCase(Locale.ROOT);
+                    if (!seen.add(Arrays.asList(keyword, branch.status(), branch.dateField(), branch.from(), branch.through()))) {
+                        return List.of();
+                    }
+                }
                 return List.copyOf(plan);
             }
         }
         return List.of();
+    }
+    private static boolean allowed(JsonNode value, Set<String> values) {
+        return value.isNull() || values.contains(value.textValue());
     }
 }

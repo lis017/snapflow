@@ -49,6 +49,9 @@ class CampaignSearchTests {
         assertEquals(CampaignSearch.DateField.REVIEW, branches.getFirst().dateField());
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("2026-12-31", "2029-12-31"))).isEmpty());
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"keyword\"", "\"sql\""))).isEmpty());
+        assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"REVIEW\"", "\"0\""))).isEmpty());
+        assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"SELECTED\"", "\"0\""))).isEmpty());
+        assertEquals(2, CampaignSearch.basicPlan("Cafe|CAFE|Dessert").size());
         assertThrows(ResponseStatusException.class, () -> CampaignSearch.basicPlan("가|나|다|라|마"));
     }
 
@@ -82,7 +85,7 @@ class CampaignSearchTests {
             assertEquals(planned, plannedResult.filters());
             assertEquals(replay.path("failedBranches").get(0).asInt(), plannedResult.failedBranches().getFirst());
             assertEquals(found, plannedResult.matches().getFirst().campaign());
-            assertEquals("keyword", search.search(account, new CampaignSearch.Query(request)).getBody().mode());
+            assertEquals(replay.path("fallbackMode").asText(), search.search(account, new CampaignSearch.Query(request)).getBody().mode());
             provider.verify();
         } finally {
             search.shutdown();

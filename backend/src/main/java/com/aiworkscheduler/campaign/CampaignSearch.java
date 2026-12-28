@@ -21,7 +21,9 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -86,7 +88,10 @@ class CampaignSearch {
     }
 
     static List<Branch> basicPlan(String query) {
-        var terms = ALTERNATIVES.splitAsStream(query).filter(term -> !term.isBlank()).distinct().toList();
+        var uniqueTerms = new LinkedHashMap<String, String>();
+        ALTERNATIVES.splitAsStream(query).filter(term -> !term.isBlank())
+                .forEachOrdered(term -> uniqueTerms.putIfAbsent(term.toLowerCase(Locale.ROOT), term));
+        var terms = uniqueTerms.values();
         if (terms.isEmpty() || terms.size() > MAX_BRANCHES || terms.stream().anyMatch(term -> term.length() > MAX_KEYWORD)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
