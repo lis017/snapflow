@@ -5,16 +5,26 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.io.PrintStream;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -53,38 +63,97 @@ class OpenAiLiveEvaluation {
         var routedMeters = new SimpleMeterRegistry();
         var baseline = new OpenAiExtraction(builder(), new ObjectMapper(), key, primary, "", baselineMeters);
         var routed = new OpenAiExtraction(builder(), new ObjectMapper(), key, primary, economy, routedMeters);
-        int baselinePassed = 0;
-        int routedPassed = 0;
+        compare(samples, baseline, routed, baselineMeters, routedMeters, System.out);
+    }
+
+    static void compare(List<ModelRoutingReplayTests.Sample> samples,
+                        OpenAiExtraction baseline, OpenAiExtraction routed,
+                        SimpleMeterRegistry baselineMeters, SimpleMeterRegistry routedMeters, PrintStream report) {
+        assertFalse(samples.isEmpty(), "The paired evaluation needs at least one labeled case");
+        var baselineCases = new ArrayList<Observation>();
+        var routedCases = new ArrayList<Observation>();
         for (var sample : samples) {
-            baselinePassed += goldMatched(baseline, sample) ? 1 : 0;
-            routedPassed += goldMatched(routed, sample) ? 1 : 0;
+            baselineCases.add(observe(baseline, sample));
+            routedCases.add(observe(routed, sample));
         }
-        printUsage("baseline", baselineMeters, baselinePassed, samples.size());
-        printUsage("routed", routedMeters, routedPassed, samples.size());
-        assertEquals(samples.size(), baselinePassed, "Check the labeled fixture against the control first");
-        assertEquals(samples.size(), routedPassed, "Routing must preserve every expected draft");
+
+        printReport(report, "baseline", baselineCases, baselineMeters);
+        printReport(report, "routed", routedCases, routedMeters);
+        assertAll("Both arms must preserve every expected draft",
+                () -> assertEquals(samples.size(), exactMatches(baselineCases), "baseline exact drafts"),
+                () -> assertEquals(samples.size(), exactMatches(routedCases), "routed exact drafts"));
     }
 
-    private static boolean goldMatched(OpenAiExtraction extraction, ModelRoutingReplayTests.Sample sample) {
+    private static Observation observe(OpenAiExtraction extraction, ModelRoutingReplayTests.Sample sample) {
+        long start = System.nanoTime();
+        Draft draft;
         try {
-            ModelRoutingReplayTests.assertGold(sample, extraction.extract(sample.source(), null, LocalDate.of(2026, 12, 23), () -> {}));
-            return true;
-        } catch (AssertionError failure) {
-            System.out.println("MODEL_ROUTE_LIVE_GOLD_MISMATCH " + sample.id());
-            return false;
+            draft = extraction.extract(sample.source(), null, LocalDate.of(2026, 12, 23), () -> {});
+        } catch (ResponseStatusException rejected) {
+            int status = rejected.getStatusCode().value();
+            if (status != HttpStatus.BAD_GATEWAY.value() && status != HttpStatus.UNPROCESSABLE_ENTITY.value()) throw rejected;
+            return new Observation(sample.id(), status, System.nanoTime() - start, List.of());
         }
+        return new Observation(sample.id(), HttpStatus.OK.value(), System.nanoTime() - start, List.of(
+                field("name", "가상 체험단", draft.name().value()),
+                field("status", "SELECTED", draft.status().value()),
+                field("visitDate", sample.visit(), draft.visitDate().value()),
+                field("reviewDueDate", sample.review(), draft.reviewDueDate().value()),
+                field("reapplyDate", sample.reapply(), draft.reapplyDate().value())
+        ));
     }
 
-    private static void printUsage(String mode, SimpleMeterRegistry meters, int passed, int cases) {
+    private static FieldCheck field(String name, String expected, String actual) {
+        if (Objects.equals(expected, actual)) return new FieldCheck(name, FieldOutcome.MATCH);
+        if (actual == null) return new FieldCheck(name, FieldOutcome.MISSING);
+        if (expected == null) return new FieldCheck(name, FieldOutcome.UNEXPECTED);
+        return new FieldCheck(name, FieldOutcome.WRONG);
+    }
+
+    private static void printReport(PrintStream report, String mode, List<Observation> cases, SimpleMeterRegistry meters) {
+        for (Observation observation : cases) {
+            String differences = observation.fields().stream()
+                    .filter(field -> field.outcome() != FieldOutcome.MATCH)
+                    .map(field -> field.name() + "=" + field.outcome())
+                    .collect(Collectors.joining(","));
+            report.printf(Locale.ROOT, "MODEL_ROUTE_LIVE_CASE %s %s status=%d elapsed_ms=%.3f differences=%s%n",
+                    mode, observation.id(), observation.status(), observation.elapsedNanos() / 1_000_000.0,
+                    observation.status() != HttpStatus.OK.value() ? "unscored" : differences.isEmpty() ? "none" : differences);
+        }
+        long unscored = cases.stream().filter(observation -> observation.status() != HttpStatus.OK.value()).count();
+        long[] elapsed = cases.stream().mapToLong(Observation::elapsedNanos).sorted().toArray();
+        report.printf(Locale.ROOT,
+                "MODEL_ROUTE_LIVE_SUMMARY %s exact=%d/%d unscored=%d p50_ms=%.3f p95_ms=%.3f%n",
+                mode, exactMatches(cases), cases.size(), unscored, percentileMs(elapsed, 0.50), percentileMs(elapsed, 0.95));
         for (String tier : new String[]{"primary", "economy"}) {
-            System.out.printf("MODEL_ROUTE_LIVE %s %s cases=%d/%d calls=%.0f input=%.0f cached=%.0f output=%.0f missing=%.0f%n",
-                    mode, tier, passed, cases, ModelRoutingReplayTests.calls(meters, tier),
+            report.printf(Locale.ROOT,
+                    "MODEL_ROUTE_LIVE_USAGE %s %s calls=%.0f input=%.0f cached=%.0f output=%.0f missing=%.0f%n",
+                    mode, tier, ModelRoutingReplayTests.calls(meters, tier),
                     count(meters.find("snapflow.extraction.provider.tokens").tags("tier", tier, "kind", "input").counter()),
                     count(meters.find("snapflow.extraction.provider.tokens").tags("tier", tier, "kind", "cached_input").counter()),
                     count(meters.find("snapflow.extraction.provider.tokens").tags("tier", tier, "kind", "output").counter()),
                     count(meters.find("snapflow.extraction.provider.usage_missing").tag("tier", tier).counter()));
         }
     }
+
+    private static long exactMatches(List<Observation> cases) {
+        return cases.stream().filter(Observation::exact).count();
+    }
+
+    private static double percentileMs(long[] sortedElapsed, double percentile) {
+        return sortedElapsed[(int) Math.ceil(sortedElapsed.length * percentile) - 1] / 1_000_000.0;
+    }
+
+    private enum FieldOutcome { MATCH, MISSING, UNEXPECTED, WRONG }
+
+    private record FieldCheck(String name, FieldOutcome outcome) {}
+
+    private record Observation(String id, int status, long elapsedNanos, List<FieldCheck> fields) {
+        private boolean exact() {
+            return status == HttpStatus.OK.value() && fields.stream().allMatch(field -> field.outcome() == FieldOutcome.MATCH);
+        }
+    }
+
 
     private static double count(io.micrometer.core.instrument.Counter counter) {
         return counter == null ? 0 : counter.count();

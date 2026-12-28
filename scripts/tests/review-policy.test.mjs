@@ -81,6 +81,7 @@ test('fails closed on missing evidence, wrong policy scope, severity inflation a
     { ...stale, ruleId: null },
     { ...stale, ruleId: 'invented-rule' },
     { ...stale, ruleId: 'ops-source-of-truth' },
+    { ...stale, ruleId: 'relative-anchor', path: campaign },
     { ...stale, severity: 0 },
     { ...stale, reproduction: '' },
     { ...stale, line: 13 },
@@ -135,7 +136,10 @@ test('pre-PR domain blocker must be repaired before publication and an independe
   });
   assert.deepEqual(events, ['proposal', 'policy:old', 'proposal', 'policy:version-fixed', 'publish:version-fixed',
     'pr:version-fixed', 'proposal', 'policy:confirmed-date', 'publish:confirmed-date', 'pr:confirmed-date']);
-  assert.ok(reports[2].policy.policyRules.includes('campaign-stale-edit'));
+  const development = reports.find(row => row.stage === 'development' && row.head === 'version-fixed');
+  assert.ok(development?.pr.policyRules.includes('campaign-stale-edit'));
+  assert.ok(reports.some(row => row.stage === 'publication' && row.localHead === 'version-fixed' && row.head === 'version-fixed'));
+  assert.ok(reports.some(row => row.stage === 'pull-request' && row.head === 'confirmed-date'));
   assert.deepEqual(result, { status: 'verified', head: 'confirmed-date', repairs: 2 });
 });
 

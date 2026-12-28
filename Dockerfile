@@ -11,7 +11,7 @@ COPY backend/pom.xml ./
 COPY backend/src/ ./src/
 RUN mvn --batch-mode --no-transfer-progress -DskipTests package
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 COPY --from=backend /build/target/backend-0.1.0-SNAPSHOT.jar /app/app.jar
 COPY --from=frontend --chown=10001:10001 /build/dist/ /app/public/

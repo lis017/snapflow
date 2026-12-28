@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
@@ -9,6 +9,18 @@ const AccountSettings = lazy(() => import('./AccountSettings').then(({ AccountSe
 const ExtractionForm = lazy(() => import('./ExtractionForm').then(({ ExtractionForm }) => ({ default: ExtractionForm })));
 
 type Editor = 'new' | Campaign | null;
+type CampaignPage = { items: Campaign[]; nextBefore: number | null };
+
+async function loadCampaignPage(before: number | null, signal: AbortSignal) {
+  const suffix = before === null ? '' : '&before=' + before;
+  const page = await api<CampaignPage>('/campaigns/page?limit=50' + suffix, { signal });
+  if (!page || !Array.isArray(page.items) ||
+      (page.nextBefore !== null && (!Number.isSafeInteger(page.nextBefore) || page.nextBefore < 1 ||
+        (before !== null && page.nextBefore >= before)))) {
+    throw new Error('Invalid campaign page');
+  }
+  return page;
+}
 
 function Evidence({ field }: { field?: DraftField }) {
   if (!field) return null;
@@ -33,9 +45,26 @@ function CampaignField({ id, label, draft, children }: {
   return <div className="field"><label htmlFor={id}>{label}</label>{children}</div>;
 }
 
-function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSignedOut }: {
+// v1 field order is shared with the registration metrics collector.
+function draftReview(draft: Draft, payload: CampaignInput) {
+  const disposition = (suggested: string | null, confirmed: string | null) => {
+    if (suggested === confirmed) return suggested === null ? 'A' : 'K';
+    if (suggested === null) return 'F';
+    return confirmed === null ? 'R' : 'C';
+  };
+  // The text input removes line breaks before presenting the suggested name.
+  const displayedName = draft.name.value?.replace(/[\r\n]/g, '').trim() || null;
+  return 'v1.' + disposition(displayedName, payload.name)
+    + disposition(draft.status.value, payload.status)
+    + disposition(draft.visitDate.value, payload.visitDate)
+    + disposition(draft.reviewDueDate.value, payload.reviewDueDate)
+    + disposition(draft.reapplyDate.value, payload.reapplyDate);
+}
+
+function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, onCancel, onSignedOut }: {
   campaign: Campaign | null;
   draft: Draft | null;
+  checkingMatches: boolean;
   onSuccess: (campaign: Campaign) => void;
   onReload: (campaign: Campaign) => void;
   onCancel: () => void;
@@ -44,12 +73,21 @@ function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSigned
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef(false);
   const registrationKey = useRef<string | null>(null);
+  const editTag = campaign ? campaign.editTag ?? campaign.version : undefined;
+  const needsRefresh = Boolean(campaign && editTag === undefined);
+
+  useLayoutEffect(() => {
+    if (!campaign || draft || !editorHeading.current) return;
+    editorHeading.current.focus({ preventScroll: true });
+    editorHeading.current.scrollIntoView({ block: 'start' });
+  }, [campaign, draft]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || stale) return;
+    if (inFlight.current || stale || needsRefresh || checkingMatches) return;
     const form = new FormData(event.currentTarget);
     const payload: CampaignInput = {
       name: String(form.get('name')).trim(),
@@ -66,11 +104,16 @@ function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSigned
     setBusy(true);
     setError('');
     try {
-      if (!campaign) registrationKey.current ??= crypto.randomUUID();
+      const headers = new Headers();
+      if (campaign) headers.set('If-Match', '"' + editTag + '"');
+      else {
+        registrationKey.current ??= crypto.randomUUID();
+        headers.set('Idempotency-Key', registrationKey.current);
+        if (draft) headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
+      }
       const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
         method: campaign ? 'PUT' : 'POST',
-        headers: campaign ? { 'If-Match': '"' + campaign.version + '"' }
-          : registrationKey.current ? { 'Idempotency-Key': registrationKey.current } : undefined,
+        headers,
         body: JSON.stringify(payload),
       });
       onSuccess(saved);
@@ -129,16 +172,17 @@ function CampaignForm({ campaign, draft, onSuccess, onReload, onCancel, onSigned
 
   return (
     <section className="panel" aria-labelledby="editor-title">
-      <h2 id="editor-title">{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
+      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign && !draft ? -1 : undefined}>{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
       {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
       <form onSubmit={save}>
         {draft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
           : <div className="form-grid">{fields}</div>}
         {error && <p role="alert" className="error">{error}</p>}
+        {needsRefresh && <p role="alert" className="error">현재 연결에서는 수정 내용을 확인할 수 없습니다. 최신 내용을 다시 불러와 주세요.</p>}
         <div className="actions">
-          {stale
+          {stale || needsRefresh
             ? <button type="button" className="primary" disabled={busy} onClick={reload}>최신 내용 불러오기</button>
-            : <button className="primary" disabled={busy}>{busy ? '저장 중…' : '저장'}</button>}
+            : <button className="primary" disabled={busy || checkingMatches}>{busy ? '저장 중…' : '저장'}</button>}
           <button type="button" disabled={busy} onClick={onCancel}>취소</button>
         </div>
       </form>
@@ -153,9 +197,17 @@ function compareName(name: string) {
 export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
   const [tab, setTab] = useState<'campaigns' | 'schedule' | 'stats' | 'account'>('campaigns');
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [nextBefore, setNextBefore] = useState<number | null>(null);
+  const [loadingNext, setLoadingNext] = useState(false);
+  const [nextError, setNextError] = useState(false);
+  const nextRequest = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
+  const [matchRetry, setMatchRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
@@ -165,23 +217,87 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const draftName = draft?.name.value;
-  const possibleMatches = draftName && editor === 'new'
-    ? campaigns.filter((campaign) => compareName(campaign.name) === compareName(draftName))
+  const draftName = editor === 'new' ? draft?.name.value : null;
+  const matchName = draftName ? compareName(draftName) : null;
+  const hasOlderPages = nextBefore !== null;
+  const checkingMatches = Boolean(matchName && hasOlderPages && historicalMatches === null);
+  const matchLookupFailed = Boolean(matchName && hasOlderPages && historicalMatches === 'failed');
+  const possibleMatches = matchName
+    ? (Array.isArray(historicalMatches) ? historicalMatches : campaigns)
+        .filter((campaign) => compareName(campaign.name) === matchName)
     : [];
 
   useEffect(() => {
     const request = new AbortController();
-    api<Campaign[]>('/campaigns', { signal: request.signal })
-      .then((data) => { if (!request.signal.aborted) setCampaigns(data); })
+    loadCampaignPage(null, request.signal)
+      .then((page) => {
+        if (request.signal.aborted) return;
+        setCampaigns(page.items);
+        setNextBefore(page.nextBefore);
+      })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) onSignedOut();
         else setError(errorMessage(cause));
       })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
-    return () => request.abort();
+    return () => {
+      request.abort();
+      nextRequest.current?.abort();
+    };
   }, [onSignedOut, retry]);
+
+  useEffect(() => {
+    if (!draftName || !hasOlderPages) return;
+    const request = new AbortController();
+    api<Campaign[]>('/campaigns', { signal: request.signal })
+      .then((data) => {
+        if (!request.signal.aborted) setHistoricalMatches(data.filter((campaign) =>
+          compareName(campaign.name) === compareName(draftName)));
+      })
+      .catch((cause: unknown) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+        else setHistoricalMatches('failed');
+      });
+    return () => request.abort();
+  }, [draft, draftName, hasOlderPages, matchRetry, onSignedOut]);
+
+  useLayoutEffect(() => {
+    if (editor !== null || tab !== 'campaigns') return;
+    editTrigger.current?.focus();
+    editTrigger.current = null;
+  }, [editor, tab]);
+
+  async function loadMore() {
+    if (nextBefore === null || nextRequest.current || editor !== null || extracting || deleteId !== null) return;
+    const request = new AbortController();
+    nextRequest.current = request;
+    setLoadingNext(true);
+    setNextError(false);
+    try {
+      const page = await loadCampaignPage(nextBefore, request.signal);
+      if (request.signal.aborted) return;
+      setCampaigns((previous) => {
+        const present = new Set(previous.map((item) => item.id));
+        return [...previous, ...page.items.filter((item) => !present.has(item.id))]
+          .sort((left, right) => right.id - left.id);
+      });
+      setNextBefore(page.nextBefore);
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setNextError(true);
+    } finally {
+      if (nextRequest.current === request) nextRequest.current = null;
+      if (!request.signal.aborted) setLoadingNext(false);
+    }
+  }
+
+  function clearDraft() {
+    setDraft(null);
+    setHistoricalMatches(null);
+  }
 
   async function logout() {
     setLoggingOut(true);
@@ -199,13 +315,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   function rememberCampaign(campaign: Campaign) {
     setCampaigns((previous) => previous.some((item) => item.id === campaign.id)
       ? previous.map((item) => item.id === campaign.id ? campaign : item)
-      : [campaign, ...previous]);
+      : [...previous, campaign].sort((left, right) => right.id - left.id));
   }
 
   function saved(campaign: Campaign) {
     rememberCampaign(campaign);
     setEditor(null);
-    setDraft(null);
+    clearDraft();
     setNotice('저장했습니다.');
   }
 
@@ -245,29 +361,43 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
           <div className="section-heading">
             <h1>내 체험단</h1>
             {editor === null && !extracting && <div className="campaign-actions">
-              <button disabled={loading || Boolean(error)}
+              <button disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
-              <button className="primary" disabled={loading || Boolean(error)}
+              <button className="primary" disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setExtracting(true); }}>AI로 등록</button>
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
           {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next) => {
             setDraft(next);
+            setHistoricalMatches(null);
             setExtracting(false);
             setEditor('new');
           }} onManual={() => { setExtracting(false); setEditor('new'); }}
             onCancel={() => setExtracting(false)} onSignedOut={onSignedOut} /></DeferredScreen>}
+          {checkingMatches && <p role="status">이전 체험단에서 같은 이름을 확인 중…</p>}
+          {matchLookupFailed && <div className="panel">
+            <p role="alert" className="error">이전 체험단에서 이름을 확인하지 못했어요.</p>
+            <button type="button" onClick={() => {
+              setHistoricalMatches(null);
+              setMatchRetry((attempt) => attempt + 1);
+            }}>이전 체험단 다시 확인</button>
+          </div>}
           {possibleMatches.length > 0 && <section className="panel duplicate-warning" aria-label="기존 등록 확인">
             <p>이름이 같은 체험단이 있습니다.</p>
             {possibleMatches.map((match) => <button key={match.id} onClick={() => setEditor(match)}>
               {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
             </button>)}
           </section>}
-          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id + ':' + editor.version}
-            campaign={editor === 'new' ? null : editor} draft={draft} onSuccess={saved}
-            onReload={(latest) => { rememberCampaign(latest); setDraft(null); setEditor(latest); }}
-            onCancel={() => { setEditor(null); setDraft(null); }} onSignedOut={onSignedOut} />}
+          {editor && <CampaignForm key={editor === 'new' ? 'new' : `${editor.id}:${editor.editTag ?? editor.version}:${editorReloadCount}`}
+            campaign={editor === 'new' ? null : editor} draft={draft} checkingMatches={checkingMatches} onSuccess={saved}
+            onReload={(latest) => {
+              rememberCampaign(latest);
+              clearDraft();
+              setEditor(latest);
+              setEditorReloadCount((count) => count + 1);
+            }}
+            onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
             setError('');
@@ -298,15 +428,26 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                     <button disabled={deleting} onClick={() => setDeleteId(null)}>취소</button>
                     {deleteError && <p role="alert" className="error">{deleteError}</p>}
                   </> : <>
-                    <button disabled={editor !== null || extracting || deleting} aria-label={campaign.name + ' 수정'}
-                      onClick={() => { setNotice(''); setDeleteId(null); setEditor(campaign); }}>수정</button>
-                    <button disabled={editor !== null || extracting || deleting} aria-label={campaign.name + ' 삭제'}
+                    <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 수정'}
+                      onClick={(event) => {
+                        editTrigger.current = event.currentTarget;
+                        setNotice('');
+                        setDeleteId(null);
+                        setEditor(campaign);
+                      }}>수정</button>
+                    <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 삭제'}
                       onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
               </li>
             ))}
           </ul>}
+          {hasOlderPages && !editor && !extracting && <div className="actions">
+            {nextError && <p role="alert" className="error">이전 체험단을 불러오지 못했어요.</p>}
+            <button type="button" disabled={loadingNext || deleteId !== null} onClick={() => { void loadMore(); }}>
+              {loadingNext ? '불러오는 중…' : nextError ? '이전 체험단 다시 불러오기' : '이전 체험단 더 보기'}
+            </button>
+          </div>}
         </div>
         {tab !== 'campaigns' && <DeferredScreen key={tab} screen={tab}>
           {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}

@@ -51,23 +51,31 @@ class OpenAiExtraction {
     private final String apiKey;
     private final String model;
     private final String economyModel;
+    private final boolean structuredText;
     private final MeterRegistry meters;
 
     @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
-                     @Value("${app.extraction.economy-model:}") String economyModel, MeterRegistry meters) {
+                     @Value("${app.extraction.economy-model:}") String economyModel,
+                     @Value("${app.extraction.structured-text:true}") boolean structuredText, MeterRegistry meters) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
         this.economyModel = economyModel;
+        this.structuredText = structuredText;
         this.meters = meters;
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
         this(builder, json, apiKey, model, "", new SimpleMeterRegistry());
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model,
+                     String economyModel, MeterRegistry meters) {
+        this(builder, json, apiKey, model, economyModel, false, meters);
     }
 
     boolean isConfigured() {
@@ -76,6 +84,15 @@ class OpenAiExtraction {
 
     Draft extract(String text, MultipartFile image, LocalDate reference, Runnable reserveCall) {
         if (!isConfigured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        boolean useEconomy = !economyModel.isBlank() && !economyModel.equals(model);
+        var evidence = structuredText || useEconomy ? RoutingEvidence.fromText(text) : null;
+        if (structuredText && evidence != null) {
+            Draft draft = evidence.localDraft(text, reference);
+            if (draft != null) {
+                meters.counter("snapflow.extraction.structured_text").increment();
+                return draft;
+            }
+        }
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
         content.add(Map.of("type", "input_text", "text", referenceLine));
@@ -84,8 +101,7 @@ class OpenAiExtraction {
         } else {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
         }
-        var evidence = economyModel.isBlank() || economyModel.equals(model) ? null : RoutingEvidence.fromText(text);
-        if (evidence != null) {
+        if (useEconomy && evidence != null) {
             // Transport failures and refusals keep their existing behavior. Only invalid results get a second attempt.
             var envelope = request(content, economyModel, "economy", reserveCall);
             try {

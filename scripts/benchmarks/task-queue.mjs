@@ -23,13 +23,17 @@ const rows = [
   ['depends', 'quick', ['waiting'], []],
 ];
 
+const fixturePath = (name, level) => level === 'quick' ? 'docs/measurements/' + name + '.md' : name + '.mjs';
+const fixtureText = (level, value) => level === 'quick' ? 'Fixture value: ' + value + '\n' : `export const value = ${value};\n`;
+
 try {
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'config', 'user.name', 'Queue fixture');
   git(repo, 'config', 'user.email', 'fixture@example.invalid');
   git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'core.autocrlf', 'false');
-  for (const [name] of rows) writeFileSync(join(repo, name + '.mjs'), 'export const value = 1;\n');
+  mkdirSync(join(repo, 'docs', 'measurements'), { recursive: true });
+  for (const [name, level] of rows) writeFileSync(join(repo, fixturePath(name, level)), fixtureText(level, 1));
   writeFileSync(join(repo, 'quantity.test.mjs'), `import assert from 'node:assert/strict';
 import { value } from './repair.mjs';
 assert.ok(value > 0);`);
@@ -46,9 +50,9 @@ assert.ok(value > 0);`);
     git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
     const spec = {
       id: name, goal: 'Update fixture quantity to two', worktree, base, level, author: 'implementer',
-      requirements: [{ id: 'quantity', text: 'Write export const value = 2 to ' + name + '.mjs' }],
+      requirements: [{ id: 'quantity', text: 'Write fixture value 2 to ' + fixturePath(name, level) }],
       criteria: kinds.map(kind => ({ id: kind, kind, requirement: 'quantity', check: level === 'quick' ? 'diff' : 'node-test', expected: kind })),
-      scope: [name + '.mjs'], dependsOn, resources, dependencies: [],
+      scope: [fixturePath(name, level)], dependsOn, resources, dependencies: [],
       budget: { verificationSeconds: 20, verificationRuns: 3, workerSeconds: 90, tokens: 1000, repairs: 1 },
     };
     writeFileSync(join(dir, 'task.json'), JSON.stringify(spec));
@@ -73,7 +77,7 @@ assert.ok(value > 0);`);
         return { tokens: 7, output: { criteria: brief.criteria.map(row => ({ id: row.id, passed: true, reason: 'Fixture test' })) } };
       }
       const value = spec.id === 'repair' && attempt === 1 ? -1 : 2;
-      writeFileSync(join(spec.worktree, spec.id + '.mjs'), `export const value = ${value};\n`);
+      writeFileSync(join(spec.worktree, spec.scope[0]), fixtureText(spec.level, value));
       if (spec.id === 'resume' && attempt === 1) throw new Error('Simulated interruption after a worktree write');
       invoked.push('done:' + spec.id);
       return { tokens: 11 };
@@ -99,7 +103,7 @@ assert.ok(value > 0);`);
   assert.equal(second.tasks.find(task => task.id === 'resume').tokens, null);
   assert.equal(second.integration.length, 4);
   assert.ok(second.integration.every(task => task.status === 'passed'));
-  assert.equal(git(integrationDir, 'show', 'HEAD:resume.mjs'), 'export const value = 2;');
+  assert.equal(git(integrationDir, 'show', 'HEAD:' + fixturePath('resume', 'quick')), fixtureText('quick', 2).trim());
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
 
   const mainAttempt = join(root, 'main-attempt');

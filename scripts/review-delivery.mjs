@@ -8,6 +8,8 @@ import { githubRequest } from './review-alert.mjs';
 import { reviewPacket } from './team-review.mjs';
 
 const reviewRecord = (head, base, evidence) => ['SnapFlow two-bot review', head, base, evidence].join('\n');
+const draftMarker = '<!-- snapflow-managed-draft -->';
+export const managedDraft = pull => Boolean(pull.draft && pull.body?.includes(draftMarker));
 const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest('hex');
 const waitingCI = status => ['checks-pending', 'ci-evidence-missing'].includes(status);
 const sha = /^[a-f0-9]{40}$/;
@@ -28,7 +30,8 @@ export async function recheckEvidence(run) {
 
 const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
 const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
-export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path);
+const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path) || deployManifest.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
@@ -40,7 +43,8 @@ function gitPush(cwd, repo, branch, head, previous) {
 }
 
 export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush, pin = {} } = {}) {
-  const { repo, recipient, target = 'main', title, body } = spec;
+  const { repo, recipient, target = 'main', title } = spec;
+  const body = typeof spec.body === 'string' ? spec.body + '\n\n' + draftMarker : spec.body;
   let number = spec.pr ?? pin.pr;
   if (!repository.test(repo) || target !== 'main' || !sha.test(base) || worktree.base !== base
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)
@@ -66,9 +70,15 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
     return refs.find(entry => entry.ref === 'refs/heads/' + branch)?.object.sha;
   };
+  const matchingPulls = async () => {
+    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
+    const { data: pulls } = await request(api + '/pulls?' + query);
+    if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
+    return pulls;
+  };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || pull.draft) throw new CandidateMoved('PR is closed or draft');
+    if (pull.state !== 'open' || (pull.draft && !managedDraft(pull))) throw new CandidateMoved('PR is closed or draft');
     if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
@@ -81,10 +91,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       || typeof title !== 'string' || !title.trim() || typeof body !== 'string') {
       throw new Error('New PR requires a separate branch, title and body');
     }
-    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
-    const { data: pulls } = await request(api + '/pulls?' + query);
-    if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
-    number = pulls[0]?.number;
+    number = (await matchingPulls())[0]?.number;
     if (!number) {
       const remote = await branchHead();
       assertPin(remote);
@@ -112,6 +119,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   return {
     get number() { return number; },
     async readProposal() {
+      await baseCurrent();
       if (!number) return { number: null, body };
       const pull = await inspect(previous);
       if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the first review');
@@ -123,12 +131,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return pull;
     },
-    async alertHead(candidate) {
+    async alertHead(candidate, { blockingReport = false } = {}) {
       if (!number || candidate !== previous) return null;
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || current.draft || current.head.sha !== candidate
+        if (current.state !== 'open' || (current.draft && !managedDraft(current)) || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -136,6 +144,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (evidenceHash(current) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the owner alert');
       };
       assertEvidence(pull);
+      const binding = worktree.publicationEvidence?.(pull.head.sha);
+      if (!blockingReport && binding && binding !== reviewedEvidence) return null;
       return { head: pull.head.sha, assertEvidence };
     },
     async publish(candidate, team) {
@@ -148,9 +158,15 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       const packet = reviewPacket({ head: candidate.head, body: reviewedBody }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
-      if (candidate.head !== previous) {
+      const approvedEvidence = evidenceHash({ body: reviewedBody });
+      const binding = worktree.publicationEvidence?.(candidate.head);
+      const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
+      if (candidate.head !== previous || needsBinding) {
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
-        const published = locallyCommitted ? candidate : worktree.materialize(candidate);
+        const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
+        if (worktree.publicationEvidence && worktree.publicationEvidence(published.head) !== approvedEvidence) {
+          throw new Error('Published candidate does not contain the verified PR evidence');
+        }
         if (previous && previous !== published.head && !worktree.contains(previous, published.head)) {
           throw new Error('Repair does not preserve the remote PR head');
         }
@@ -158,6 +174,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         worktree.acceptPublished(published);
         if (number && evidenceHash(await inspect(previous)) !== evidenceHash(active)) {
           throw new StaleEvidence('PR evidence changed just before pushing a repair');
+        }
+        if (!number && (await matchingPulls()).length) {
+          throw new CandidateMoved('A PR opened on the delivery branch before publication');
         }
         try {
           push(worktree.cwd, repo, branch, published.head, previous);
@@ -179,31 +198,50 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (!number) {
         await baseCurrent();
         if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
-        const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
-        if (!Number.isSafeInteger(data.number) || data.number < 1) throw new Error('GitHub did not return the created PR');
-        if (data.head?.sha !== previous || data.base?.sha !== base) {
+        let created;
+        try {
+          ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body, draft: true }));
+          if (!Number.isSafeInteger(created?.number) || created.number < 1) {
+            throw new Error('GitHub did not return the created PR');
+          }
+        } catch (error) {
+          created = undefined;
+          const [recovered] = await matchingPulls().catch(() => []);
+          if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
+          if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
+            throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+          }
+          number = recovered.number;
+        }
+        if (created && (created.head?.sha !== previous || created.base?.sha !== base)) {
           // GitHub creates from branch names. Close only the new PR returned by our own request.
-          await request(api + '/pulls/' + data.number, { state: 'closed' }, 'PATCH');
+          await request(api + '/pulls/' + created.number, { state: 'closed' }, 'PATCH');
           throw new CandidateMoved('GitHub opened the PR at a different head or base');
         }
-        number = data.number;
-        pin.pr = number;
+        if (created) number = created.number;
       }
+      await baseCurrent();
       const pull = await inspect(previous);
+      pin.pr = number;
       if (pull.body !== reviewedBody) throw new StaleEvidence('PR evidence changed during publication');
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
-    async protectedCI(head) {
+    async protectedCI(head, { attempts = 24 } = {}) {
       let last = 'checks-pending';
-      for (let attempt = 0; attempt < 24; attempt++) {
+      for (let attempt = 0; attempt < attempts; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
         if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
-        if (!waitingCI(last)) return last;
-        if (attempt < 23) await wait(15_000);
+        if (!waitingCI(last)) {
+          await baseCurrent();
+          const latest = await inspect(head);
+          if (evidenceHash(latest) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+          return last;
+        }
+        if (attempt + 1 < attempts) await wait(15_000);
       }
       return last;
     },
@@ -211,31 +249,49 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(head);
       if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed after review');
-      const { data } = await request(api + '/pulls/' + number + '/reviews', {
-        commit_id: head, event: 'COMMENT', body: reviewRecord(head, base, reviewedEvidence),
-      });
-      if (!Number.isSafeInteger(data.id) || data.id < 1) throw new Error('GitHub did not record the two-bot review');
+      const path = api + '/pulls/' + number + '/reviews';
+      const body = reviewRecord(head, base, reviewedEvidence);
+      let review;
+      try {
+        ({ data: review } = await request(path, { commit_id: head, event: 'COMMENT', body }));
+        if (!Number.isSafeInteger(review?.id) || review.id < 1) {
+          throw new Error('GitHub did not record the two-bot review');
+        }
+      } catch (error) {
+        review = undefined;
+        try {
+          for (let page = 1; !review; page++) {
+            const { data, more } = await request(path + '?per_page=100&page=' + page);
+            review = data.find(row => row.user?.id === owner.id && row.commit_id === head
+              && row.state === 'COMMENTED' && row.body === body && Number.isSafeInteger(row.id) && row.id > 0);
+            if (!more) break;
+          }
+        } catch {
+          throw error;
+        }
+        if (!review) throw error;
+      }
       try {
         await baseCurrent();
         const recorded = await inspect(head);
         if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
       } catch (error) {
-        await request(api + '/pulls/' + number + '/reviews/' + data.id,
+        await request(path + '/' + review.id,
           { body: '현재 PR과 검수 근거의 일치를 확인할 수 없어 이 검수 기록은 효력을 잃었습니다.' }, 'PUT');
         throw error;
       }
-      return { evidence: reviewedEvidence, review: data.id };
+      return { evidence: reviewedEvidence, review: review.id };
     },
   };
 }
 
-async function requiredCI(request, api, pull, base, head, evidence) {
+async function requiredCI(request, api, pull, base, head, evidence, completedBy) {
   const pr = pull.number;
   const applicable = [];
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      !(run.status === 'completed' && ['cancelled', 'skipped'].includes(run.conclusion))
+      (!completedBy || (run.status === 'completed' && Date.parse(run.updated_at) <= Date.parse(completedBy)))
       && run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
@@ -250,18 +306,19 @@ async function requiredCI(request, api, pull, base, head, evidence) {
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
-    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
-    const steps = jobs.jobs.find(job => job.name === 'review')?.steps ?? [];
+    if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
+    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs');
+    const job = jobs.jobs.find(candidate => candidate.name === 'review');
+    const steps = job?.steps ?? [];
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
     if (!fingerprint) {
       if (run.status !== 'completed') return { status: 'checks-pending' };
-      // An older success cannot establish whether this newer failure used the current PR body.
-      if (run.conclusion !== 'success') return { status: 'ci-evidence-missing' };
-      continue;
+      // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
+      return { status: 'ci-evidence-missing' };
     }
     if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
-    if (run.status !== 'completed') return { status: 'checks-pending' };
-    return { status: run.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
+    if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
+    return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
   return { status: 'checks-pending' };
 }
@@ -276,21 +333,26 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
   }
-  const hasReviewRecord = async () => {
+  const hasReviewRecord = async (before) => {
     const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
     return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
-      && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence);
+      && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence)
+      && (before === undefined || Date.parse(posted.data.submitted_at) < before);
   };
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
-    if (!await hasReviewRecord()) return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
+    const mergedAt = Date.parse(pull.merged_at);
+    if (!Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
+      || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
+      return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
+    }
     const [reviewed, landed] = await Promise.all([head, pull.merge_commit_sha].map(sha => request(api + '/git/commits/' + sha)));
     const reviewedTreeMatches = reviewed.data.tree.sha === landed.data.tree.sha;
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
       sha: pull.merge_commit_sha, reviewedTreeMatches };
   };
-  const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
+  const sameCandidate = data => data.state === 'open' && (!data.draft || managedDraft(data)) && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
     && data.head.repo?.full_name === repo;
   const refreshStatus = data => {
@@ -315,14 +377,38 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (!more) break;
   }
   if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
-  if (pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (!managedDraft(pull) && pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
   const ci = await requiredCI(request, api, pull, base, head, evidence);
   if (ci.status !== 'ci-passed') return ci;
   if (!await hasReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
-  if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (managedDraft(snapshot)) {
+    if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
+    const { data: promoted } = await request('/graphql', {
+      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+      variables: { id: snapshot.node_id },
+    });
+    if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+      throw new Error('GitHub did not mark the reviewed draft ready');
+    }
+    const { data: ready } = await request(path);
+    const changed = refreshStatus(ready);
+    if (changed) {
+      if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
+        const { data: restored } = await request('/graphql', {
+          query: 'mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+          variables: { id: snapshot.node_id },
+        });
+        if (restored?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true) {
+          throw new Error('GitHub did not restore the draft after the PR changed');
+        }
+      }
+      return { status: changed };
+    }
+    if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };

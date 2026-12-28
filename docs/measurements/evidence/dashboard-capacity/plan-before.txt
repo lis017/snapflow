@@ -1,0 +1,1 @@
+-> Table scan on <temporary>  (actual time=365..365 rows=4 loops=1)\n    -> Aggregate using temporary table  (actual time=365..365 rows=4 loops=1)\n        -> Index lookup on campaign using campaign_owner_idx (owner_id=1)  (cost=31995 rows=289238) (actual time=0.294..258 rows=150000 loops=1)\n

@@ -5,16 +5,22 @@ const base = new URL(process.env.SMOKE_BASE_URL);
 assert.equal(base.protocol, 'http:');
 assert.equal(base.hostname, '127.0.0.1');
 const mode = process.argv[2] ?? 'candidate';
-assert.ok(['baseline', 'candidate'].includes(mode));
+assert.ok(['baseline', 'candidate', 'options-baseline', 'options-recovery'].includes(mode));
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
 
-async function fixture(enabled) {
+async function fixture(enabled, firstOptionsFailure = null) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: 'block' });
   let request;
+  let optionsRequests = 0;
+  let authStarts = 0;
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/auth/me')) return route.fulfill({ status: 401 });
     if (url.pathname.endsWith('/auth/options')) {
+      optionsRequests++;
+      if (optionsRequests === 1 && firstOptionsFailure === 'http') return route.fulfill({ status: 503 });
+      if (optionsRequests === 1 && firstOptionsFailure === 'network') return route.abort('failed');
+      if (optionsRequests === 1 && firstOptionsFailure === 'empty') return route.fulfill({ status: 204 });
       return route.fulfill({ json: { registrationEnabled: false, kakaoEnabled: enabled } });
     }
     if (url.pathname.endsWith('/auth/csrf')) {
@@ -23,6 +29,7 @@ async function fixture(enabled) {
     if (url.pathname.endsWith('/auth/kakao/start')) {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-fixture-csrf'], 'synthetic');
+      authStarts++;
       request = route.request().postDataJSON();
       return route.fulfill({ status: 204 });
     }
@@ -31,10 +38,10 @@ async function fixture(enabled) {
   await page.route('**/oauth2/authorization/kakao', route => route.fulfill({
     contentType: 'text/html', body: '<h1>Provider boundary</h1>',
   }));
-  return { page, request: () => request };
+  return { page, request: () => request, optionsRequests: () => optionsRequests, authStarts: () => authStarts };
 }
 
-try {
+async function verifyExistingEntry() {
   const regular = await fixture(true);
   await regular.page.goto(base.href);
   await regular.page.getByRole('heading', { name: '로그인', exact: true }).waitFor();
@@ -64,10 +71,78 @@ try {
     const unconfigured = await fixture(false);
     await unconfigured.page.goto(base.href + '#kakao-link=' + invite);
     await unconfigured.page.getByRole('alert').waitFor();
+    assert.equal(await unconfigured.page.getByRole('button', { name: '로그인 설정 다시 시도' }).count(), 0);
     assert.equal(await unconfigured.page.getByRole('button', { name: '카카오 로그인', exact: true }).count(), 0);
+    await unconfigured.page.getByRole('button', { name: '일반 로그인으로 돌아가기', exact: true }).click();
+    await unconfigured.page.getByRole('heading', { name: '로그인', exact: true }).waitFor();
+    assert.equal(await unconfigured.page.locator('input[name="email"],input[name="password"]').count(), 2);
+    assert.equal(unconfigured.optionsRequests(), 1);
+    assert.equal(unconfigured.authStarts(), 0);
     console.log(JSON.stringify({ mode, viewport: 390, kakaoEntry: 1, existingSnapFlowInputs: 0,
       rememberedFlag: true, inviteNotInAuthorizationUrl: true, hiddenWhenNotConfigured: true }));
   }
+}
+
+async function verifyOptionsRecovery() {
+  const invite = 'L'.repeat(43);
+  const scenarios = [
+    { path: '', failure: 'http' },
+    { path: '#kakao-link=' + invite, failure: 'network' },
+    { path: '#kakao-link=' + invite, failure: 'empty' },
+  ];
+  for (const { path, failure } of scenarios) {
+    const entry = await fixture(true, failure);
+    const { page } = entry;
+    const firstFailure = page.waitForEvent(failure === 'network' ? 'requestfailed' : 'response', {
+      predicate: event => event.url().endsWith('/api/auth/options'),
+    });
+    await page.goto(base.href + path);
+    await firstFailure;
+    await page.getByRole('heading', { name: path ? '카카오 계정 연결' : '로그인', exact: true }).waitFor();
+    const kakao = page.getByRole('button', { name: '카카오 로그인', exact: true });
+    const retry = page.getByRole('button', { name: '로그인 설정 다시 시도', exact: true });
+
+    if (mode === 'options-baseline') {
+      if (path) await page.getByRole('alert').getByText('현재 카카오 로그인 연결을 사용할 수 없어요.').waitFor();
+      assert.equal(await retry.count(), 0);
+      assert.equal(await kakao.count(), 0);
+      assert.equal(entry.optionsRequests(), 1);
+      assert.equal(entry.authStarts(), 0);
+      continue;
+    }
+
+    await page.getByRole('alert').getByText('로그인 설정을 불러오지 못했어요.').waitFor();
+    assert.equal(await kakao.count(), 0);
+    assert.equal(entry.authStarts(), 0);
+    if (!path) {
+      await page.getByRole('textbox', { name: '이메일' }).fill('synthetic-pilot@example.test');
+      await page.locator('input[name="password"]').fill('synthetic-draft-password');
+      await page.getByRole('checkbox', { name: '이 기기에서 30일 로그인 유지' }).check();
+    }
+    await retry.click();
+    await kakao.waitFor();
+    assert.equal(new URL(page.url()).hash, path);
+    assert.equal(entry.optionsRequests(), 2);
+    assert.equal(entry.authStarts(), 0);
+    assert.equal(await retry.count(), 0);
+    if (!path) {
+      assert.equal(await page.getByRole('textbox', { name: '이메일' }).inputValue(), 'synthetic-pilot@example.test');
+      assert.equal(await page.locator('input[name="password"]').inputValue(), 'synthetic-draft-password');
+      assert.equal(await page.getByRole('checkbox', { name: '이 기기에서 30일 로그인 유지' }).isChecked(), true);
+    }
+    await kakao.click();
+    await page.getByRole('heading', { name: 'Provider boundary' }).waitFor();
+    assert.equal(entry.authStarts(), 1);
+    assert.deepEqual(entry.request(), { remember: !path, linkCode: path ? invite : null });
+    assert.equal(new URL(page.url()).hash, '');
+  }
+  console.log(JSON.stringify({ mode, viewport: 390, testedFailures: scenarios.length,
+    recoveredWithoutReload: mode === 'options-recovery' ? scenarios.length : 0 }));
+}
+
+try {
+  if (mode.startsWith('options-')) await verifyOptionsRecovery();
+  else await verifyExistingEntry();
 } finally {
   await browser.close();
 }

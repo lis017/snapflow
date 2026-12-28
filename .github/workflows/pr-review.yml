@@ -4,8 +4,13 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
 
+concurrency:
+  group: pr-review-evidence-${{ github.event.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   review:
@@ -30,6 +35,16 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify evidence bound to the published commit
+        env:
+          EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}
+          BINDING_REQUIRED: ${{ github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          binding="$(git show -s --format='%(trailers:key=SnapFlow-PR-Body,valueonly)' HEAD)"
+          if [ "$BINDING_REQUIRED" = true ] && [ "$binding" != "$EVIDENCE" ]; then
+            echo 'The candidate must be reverified against the edited PR body.'
+            exit 1
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -61,3 +76,26 @@ jobs:
         env:
           TEAM_REVIEW_RESULT: ${{ runner.temp }}/snapflow-team-review.json
         run: node scripts/team-review.mjs packet "$GITHUB_EVENT_PATH" "$TEAM_REVIEW_RESULT"
+      - name: Confirm the current PR still matches this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const endpoint = process.env.GITHUB_API_URL + '/repos/' + process.env.GITHUB_REPOSITORY + '/pulls/' + event.number;
+          const response = await fetch(endpoint, {
+            headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!response.ok) throw new Error('Current PR could not be confirmed (' + response.status + ')');
+          const current = await response.json();
+          const digest = createHash('sha256').update(current.body ?? '').digest('hex');
+          if (current.state !== 'open' || current.head.sha !== event.pull_request.head.sha
+            || current.base.sha !== event.pull_request.base.sha || current.base.ref !== event.pull_request.base.ref
+            || digest !== process.env.EVIDENCE) {
+            throw new Error('Current PR evidence differs from the review run');
+          }
+          NODE

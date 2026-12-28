@@ -40,9 +40,10 @@ export function policyInstructions(role) {
 
 export function validatePolicyFindings(findings, rules, role) {
   const allowed = new Map(rules.map(rule => [rule.id, rule.maxSeverity]));
-  for (const { ruleId, severity } of findings) {
+  for (const { ruleId, severity, path } of findings) {
     if (role !== 'team' && ruleId === null) continue;
-    if (!allowed.has(ruleId) || severity < allowed.get(ruleId)) {
+    if (!allowed.has(ruleId) || severity < allowed.get(ruleId)
+      || !selectReviewRules([path]).some(rule => rule.id === ruleId)) {
       throw new Error('Review finding has an unknown, inapplicable or over-graded policy rule.');
     }
   }

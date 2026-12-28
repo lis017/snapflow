@@ -4,6 +4,7 @@ import com.aiworkscheduler.reminder.Reminders;
 import com.aiworkscheduler.account.AccountPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,15 +26,12 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 @RestController
 @RequestMapping("/api/campaigns")
@@ -42,11 +40,18 @@ class CampaignController {
     private final CampaignStore store;
     private final Reminders reminders;
     private final CampaignAudit audit;
+    private final DraftConfirmationMetrics draftMetrics;
+    private final Semaphore statisticsSlots;
 
-    CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit) {
+    CampaignController(CampaignStore store, Reminders reminders, CampaignAudit audit,
+                       DraftConfirmationMetrics draftMetrics,
+                       @Value("${app.campaign.statistics.max-concurrent-queries:3}") int statisticsConcurrency) {
+        if (statisticsConcurrency < 1) throw new IllegalArgumentException("Statistics concurrency must be positive");
+        this.statisticsSlots = new Semaphore(statisticsConcurrency);
         this.store = store;
         this.reminders = reminders;
         this.audit = audit;
+        this.draftMetrics = draftMetrics;
     }
 
     @GetMapping
@@ -85,7 +90,8 @@ class CampaignController {
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     Campaign create(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody Campaign.Input input,
-                    @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+                    @RequestHeader(name = "Idempotency-Key", required = false) String key,
+                    @RequestHeader HttpHeaders headers) {
         validateDates(input);
         String registrationKey = registrationKey(key);
         String fingerprint = registrationKey == null ? null : registrationFingerprint(input);
@@ -105,6 +111,7 @@ class CampaignController {
         Campaign saved = store.insert(owner, input, registrationKey, fingerprint);
         reminders.onSave(user.getUsername(), saved, enabled);
         audit.append(owner, saved.id(), CampaignAudit.Action.CREATED, null, saved.status());
+        if (registrationKey != null) draftMetrics.recordOnCommit(headers.get("X-SnapFlow-Draft-Review"));
         return saved;
     }
 
@@ -123,12 +130,7 @@ class CampaignController {
         // Status and ISO dates cannot contain a newline. The free-text name comes last.
         String content = String.join("\n", input.status().name(), Objects.toString(input.visitDate(), ""),
                 Objects.toString(input.reviewDueDate(), ""), Objects.toString(input.reapplyDate(), ""), input.name().strip());
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is required by Java", exception);
-        }
+        return Campaign.fingerprint(content);
     }
 
     @PutMapping("/{id}")
@@ -146,7 +148,9 @@ class CampaignController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if ((headers.containsKey(HttpHeaders.IF_MATCH) && !expectedTags.contains("*")
-                && !expectedTags.contains(editionTag(previous))) || !store.update(owner, id, previous.version(), input)) {
+                && !expectedTags.contains(editionTag(previous))
+                && !expectedTags.contains("\"" + previous.version() + "\""))
+                || !store.update(owner, id, previous.version(), input)) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         }
         Campaign saved = input.toCampaign(id, previous.version() + 1);
@@ -158,7 +162,7 @@ class CampaignController {
     }
 
     private String editionTag(Campaign campaign) {
-        return "\"" + campaign.version() + "\"";
+        return "\"" + campaign.editTag() + "\"";
     }
 
     @DeleteMapping("/{id}")
@@ -213,7 +217,16 @@ class CampaignController {
 
     @GetMapping("/statistics")
     CampaignStore.Statistics statistics(@AuthenticationPrincipal AccountPrincipal user, @RequestParam String month) {
-        return store.statistics(user.id(), parseMonth(month));
+        YearMonth selected = parseMonth(month);
+        // Keep concurrent aggregations from queuing on the connection pool shared with other routes.
+        if (!statisticsSlots.tryAcquire()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        try {
+            return store.statistics(user.id(), selected);
+        } finally {
+            statisticsSlots.release();
+        }
     }
 
     private YearMonth parseMonth(String value) {
