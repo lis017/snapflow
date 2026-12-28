@@ -53,6 +53,8 @@ test('routed batch previews independent groups, rejects overlaps and passes base
     { path: 'AGENTS.md', content: 'Common policy' },
     { path: 'domain/AGENTS.override.md', content: 'Domain policy' },
   ]);
+  assert.deepEqual(readTaskPolicy(repo, base, ['DOMAIN/result.mjs']),
+    readTaskPolicy(repo, base, ['domain/result.mjs']));
   const spec = (id, path, resources = [], dependsOn = []) => ({
     id, goal: 'Update a synthetic file', requestIds: [id], level: 'auto', author: 'fixture',
     requirements: [{ id: 'result', text: 'Write a fixture value' }],
@@ -76,6 +78,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   assert.deepEqual(JSON.parse(dryRun.stdout).waves, [['domain', 'third'], ['second']]);
   for (const [update, reason] of [
     [draft => draft.requests.push('missing'), /Unassigned requests/],
+    [draft => { delete draft.requests; }, /Declare unique request IDs/],
     [draft => { draft.tasks[1].scope = ['DOMAIN']; }, /Overlapping write scopes/],
     [draft => { draft.tasks[0].dependsOn = ['second']; }, /Dependency cycle/],
     [draft => { draft.tasks[0].dependencies = ['f'.repeat(40)]; }, /missing from the batch base/],

@@ -51,7 +51,7 @@ function validateBatch(batch) {
     }
   }
 
-  if (batch.requests !== undefined) validateRouting(batch);
+  if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch);
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));
