@@ -116,21 +116,29 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
     '이 요청은 위 후보·기준·PR 본문이 유지되는 동안에만 유효합니다.',
   ].join('\n');
   const { data: author } = await request('/user');
-  for (let page = 1; ; page++) {
-    const { data, more } = await request(comments + '?per_page=100&page=' + page);
-    const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
-    if (previous) {
-      await recheckComment(previous);
-      if (previous.body === body) return;
-      const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, {
-        body,
-      }, 'PATCH');
-      await recheckComment(refreshed);
-      return;
+  async function findPrevious() {
+    for (let page = 1; ; page++) {
+      const { data, more } = await request(comments + '?per_page=100&page=' + page);
+      const previous = data.find(comment => comment.user?.id === author.id && comment.body?.includes(marker));
+      if (previous || !more) return previous;
     }
-    if (!more) break;
+  }
+  const previous = await findPrevious();
+  if (previous) {
+    await recheckComment(previous);
+    if (previous.body === body) return;
+    const { data: refreshed } = await request('/repos/' + repo + '/issues/comments/' + previous.id, { body }, 'PATCH');
+    await recheckComment(refreshed);
+    return;
   }
   await requireCurrent();
-  const { data: posted } = await request(comments, { body });
+  let posted;
+  try {
+    ({ data: posted } = await request(comments, { body }));
+  } catch (error) {
+    // The write may have succeeded before its response was lost. Reconcile before releasing the alert lock.
+    posted = await findPrevious();
+    if (posted?.body !== body) throw error;
+  }
   await recheckComment(posted);
 }

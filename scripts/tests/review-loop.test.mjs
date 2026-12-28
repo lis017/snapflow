@@ -1087,6 +1087,25 @@ test('an alert made obsolete during the GitHub write is marked superseded', asyn
   assert.doesNotMatch(lastBody, /@owner/);
 });
 
+test('an owner comment with a lost response is found and invalidated after the PR moves', async () => {
+  const spec = { repo: 'owner/repo', pr: 21, recipient: 'owner' };
+  const issue = { id: 'sensitive-change', severity: 1, path: 'scripts/review-alert.mjs', line: 1 };
+  const comments = [];
+  let head = 'current';
+  const request = async (path, input, method) => {
+    if (path === '/user') return { data: { id: 11 } };
+    if (path.endsWith('/pulls/21')) return { data: { state: 'open', head: { sha: head }, body: 'body' } };
+    if (method === 'PATCH') { comments[0].body = input.body; return { data: comments[0] }; }
+    if (!input) return { data: comments };
+    comments.push({ id: 9, user: { id: 11 }, body: input.body });
+    head = 'other';
+    throw new Error('Timeout');
+  };
+  await assert.rejects(postReviewAlert(request, spec, 'current', 'current', issue), /has moved/);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /효력을 잃었습니다/);
+});
+
 test('a failed evidence read after posting invalidates the owner request', async () => {
   const spec = { repo: 'owner/repo', pr: 24, recipient: 'owner' };
   const issue = { id: 'owner-change', severity: 1, path: '.github/workflows/verify.yml', line: 1 };
