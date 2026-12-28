@@ -1023,6 +1023,40 @@ test('a changed branch cannot leave a new PR open at an unreviewed head', async 
   assert.deepEqual(writes.at(-1), { path: '/repos/owner/repo/pulls/24', input: { state: 'closed' }, method: 'PATCH' });
   assert.equal(delivery.number, undefined);
 });
+test('a PR created despite a lost response is reused only at the reviewed head', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo', branch = 'feat/test';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 최신 근거의 PR을 재사용한다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  for (const actualHead of [head, 'c'.repeat(40)]) {
+    let created = false;
+    const pull = { number: 24, state: 'open', body,
+      head: { sha: actualHead, ref: branch, repo: { full_name: repo } },
+      base: { sha: base, ref: 'main', repo: { full_name: repo } } };
+    const request = ownerRequests(async (path, input) => {
+      if (path.endsWith('/git/ref/heads/main')) return { data: { object: { sha: base } } };
+      if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: head } }] };
+      if (path.includes('/pulls?')) return { data: created ? [pull] : [] };
+      if (path.endsWith('/pulls') && input) {
+        assert.equal(created, false);
+        created = true;
+        throw new Error('GitHub response lost');
+      }
+      assert.equal(path, '/repos/owner/repo/pulls/24');
+      assert.equal(input, undefined);
+      return { data: pull };
+    });
+    const delivery = await openDelivery({ repo, recipient: 'owner', branch, title: 'Test', body },
+      { base, initial: { head } }, base, { request });
+    const result = delivery.publish({ head }, { head, findings: [], blocked: false });
+    if (actualHead === head) assert.equal((await result).pull.number, 24);
+    else await assert.rejects(result, CandidateMoved);
+  }
+});
+
 test('a posted review cannot yield a verified receipt after main advances or its state cannot be confirmed', async () => {
   const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';

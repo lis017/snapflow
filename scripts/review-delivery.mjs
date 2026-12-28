@@ -66,6 +66,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     const { data: refs } = await request(api + '/git/matching-refs/' + refPath);
     return refs.find(entry => entry.ref === 'refs/heads/' + branch)?.object.sha;
   };
+  const matchingPulls = async () => {
+    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
+    const { data: pulls } = await request(api + '/pulls?' + query);
+    if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
+    return pulls;
+  };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || pull.draft) throw new CandidateMoved('PR is closed or draft');
@@ -81,10 +87,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       || typeof title !== 'string' || !title.trim() || typeof body !== 'string') {
       throw new Error('New PR requires a separate branch, title and body');
     }
-    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
-    const { data: pulls } = await request(api + '/pulls?' + query);
-    if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
-    number = pulls[0]?.number;
+    number = (await matchingPulls())[0]?.number;
     if (!number) {
       const remote = await branchHead();
       assertPin(remote);
@@ -188,19 +191,29 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (!number) {
         await baseCurrent();
         if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
-        const { data } = await request(api + '/pulls', { head: branch, base: target, title, body });
-        if (!Number.isSafeInteger(data.number) || data.number < 1) throw new Error('GitHub did not return the created PR');
-        if (data.head?.sha !== previous || data.base?.sha !== base) {
+        let created;
+        try {
+          ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body }));
+          if (!Number.isSafeInteger(created?.number) || created.number < 1) {
+            throw new Error('GitHub did not return the created PR');
+          }
+        } catch (error) {
+          created = undefined;
+          const [recovered] = await matchingPulls().catch(() => []);
+          if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
+          number = recovered.number;
+        }
+        if (created && (created.head?.sha !== previous || created.base?.sha !== base)) {
           // GitHub creates from branch names. Close only the new PR returned by our own request.
-          await request(api + '/pulls/' + data.number, { state: 'closed' }, 'PATCH');
+          await request(api + '/pulls/' + created.number, { state: 'closed' }, 'PATCH');
           throw new CandidateMoved('GitHub opened the PR at a different head or base');
         }
-        number = data.number;
-        pin.pr = number;
+        if (created) number = created.number;
       }
       await baseCurrent();
       const pull = await inspect(previous);
       if (pull.body !== reviewedBody) throw new StaleEvidence('PR evidence changed during publication');
+      pin.pr = number;
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
