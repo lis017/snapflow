@@ -75,8 +75,9 @@ export function stageResult(child, timeoutMs) {
   });
 }
 
-export async function runStage(command, args, { forwardOutput = false, ...options }, timeoutMs) {
+export async function runStage(command, args, { forwardOutput = false, onStdout, ...options }, timeoutMs) {
   const child = spawnStage(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options });
+  if (onStdout) child.stdout.on('data', onStdout);
   if (forwardOutput) {
     child.stdout.pipe(process.stdout, { end: false });
     child.stderr.pipe(process.stderr, { end: false });
