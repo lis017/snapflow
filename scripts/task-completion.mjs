@@ -186,6 +186,9 @@ async function assess(directory, action = 'status') {
   must(pin && digest(pin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
   if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
   const current = optional(join(directory, 'verification.json'));
+  if (existsSync(join(directory, 'worker-recovery.json'))) {
+    return report('blocked', 'Worker cleanup unconfirmed; inspect the worktree and processes');
+  }
   const recovery = join(directory, 'verification-recovery.json');
   if (existsSync(recovery)) return report('blocked', 'Verification cleanup unconfirmed; inspect the worktree and processes');
   if (git(worktree, 'status', '--porcelain')) return report('blocked', 'Commit candidate changes first');

@@ -35,17 +35,36 @@ function fixture(t) {
   writeFileSync(join(repo, 'check.mjs'), 'process.exit(0);\n');
   mkdirSync(join(repo, 'docs', 'measurements'), { recursive: true });
   writeFileSync(join(repo, 'docs', 'measurements', 'fixture.md'), 'baseline\n');
+  writeFileSync(join(repo, 'docs', 'measurements', 'fresh.md'), 'baseline\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'baseline');
   return { root, repo, base: git(repo, 'rev-parse', 'HEAD') };
 }
 
-const childFixture = (marker, delay = 7000) => `
+const childFixture = (marker, delay = 7000, detached = false) => `
 import { spawn } from 'node:child_process';
 const source = 'setTimeout(() => require("node:fs").writeFileSync(' + JSON.stringify(${JSON.stringify(marker)}) + ', "late"), ${delay})';
-spawn(process.execPath, ['-e', source], { stdio: 'inherit', windowsHide: true });
+spawn(process.execPath, ['-e', source], { stdio: 'inherit', windowsHide: true, detached: ${detached} });
 setTimeout(() => process.exit(1), Math.max(3000, ${delay}));
 `;
+
+test('worker launcher does not start a model after its absolute deadline', t => {
+  const root = mkdtempSync(join(tmpdir(), 'snapflow-worker-deadline-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const prompt = join(root, 'prompt.txt');
+  const launcher = join(root, 'worker.mjs');
+  const marker = join(root, 'started');
+  writeFileSync(prompt, 'Synthetic task');
+  writeFileSync(launcher, 'import { writeFileSync } from "node:fs"; writeFileSync('
+    + JSON.stringify(marker) + ', "started");');
+  const result = run(root, [script('codex-session'), 'run', '--prompt-file', prompt, '--log-dir', root,
+    '--timeout-ms', '10000', '--until-ms', String(Date.now() - 1)], {
+    ...process.env, CODEX_SESSION_BINARY: process.execPath, CODEX_SESSION_ENTRY: launcher,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).notStarted, true);
+  assert.equal(existsSync(marker), false);
+});
 
 test('integration CLI quarantines a timed-out verifier and permits a retry after inspection', async t => {
   const { root, repo, base } = fixture(t);
@@ -61,6 +80,10 @@ test('integration CLI quarantines a timed-out verifier and permits a retry after
     'import { spawn } from "node:child_process";\n'
     + 'spawn(process.execPath, ["-e", ' + JSON.stringify(intermediate) + '], {stdio: "ignore", windowsHide: true});\n'
     + 'setTimeout(() => { process.exitCode = 1; }, 30000);\n');
+  writeFileSync(join(repo, 'managed-failure.mjs'),
+    'import { spawnSync } from "node:child_process";\n'
+    + 'const result = spawnSync(process.execPath, ["-e", "process.exit(1)"], {stdio: "inherit"});\n'
+    + 'process.exitCode = result.status;\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'candidate');
   const head = git(repo, 'rev-parse', 'HEAD');
@@ -94,7 +117,7 @@ test('integration CLI quarantines a timed-out verifier and permits a retry after
   rmSync(lock);
   assert.equal(git(repo, 'status', '--porcelain'), '');
   assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: repo }).status, 1);
-  const recovered = run(repo, [script('integrate-worktree'), head, '--verify', 'missing-verifier.mjs']);
+  const recovered = run(repo, [script('integrate-worktree'), head, '--verify', 'managed-failure.mjs']);
   assert.equal(recovered.status, 1, recovered.stderr);
   assert.match(recovered.stderr, /verification failed/);
   writeFileSync(lock, base);
@@ -120,20 +143,21 @@ test('queue CLI preserves a timed-out worker and skips dependent calls on resume
 import { basename } from 'node:path';
 import { appendFileSync } from 'node:fs';
 const id = basename(process.cwd());
-appendFileSync(id === 'independent' ? 'docs/measurements/fixture.md' : 'README.md', id + '\\n');
+const targets = { independent: 'docs/measurements/fixture.md', fresh: 'docs/measurements/fresh.md' };
+appendFileSync(targets[id] ?? 'README.md', id + '\\n');
 if (id === 'stalled') {
-` + childFixture(marker).replace("import { spawn } from 'node:child_process';", "") + `
+` + childFixture(marker, 12000, true).replace("import { spawn } from 'node:child_process';", "") + `
 } else {
   console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:2,output_tokens:1}}));
 }
 `);
-  for (const id of ['stalled', 'independent', 'dependent', 'held', 'overlap']) {
+  const addTask = id => {
     const worktree = join(root, id);
     const dir = join(queue, id);
     mkdirSync(dir);
     git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
     const scope = id === 'independent' ? 'docs/measurements/fixture.md'
-      : ['held', 'overlap'].includes(id) ? 'docs/measurements/' + id + '.md' : 'README.md';
+      : ['held', 'overlap', 'fresh'].includes(id) ? 'docs/measurements/' + id + '.md' : 'README.md';
     writeFileSync(join(dir, 'task.json'), JSON.stringify({
       id, goal: 'Write a synthetic result', worktree, base, level: 'quick', author: 'fixture',
       requirements: [{ id: 'result', text: 'Write the task id' }],
@@ -151,7 +175,8 @@ if (id === 'stalled') {
       }] }));
       writeFileSync(join(worktree, 'AGENTS.md'), 'Changed synthetic policy\n');
     }
-  }
+  };
+  for (const id of ['stalled', 'independent', 'dependent', 'held', 'overlap']) addTask(id);
   const env = { ...process.env, CODEX_SESSION_BINARY: process.execPath, CODEX_SESSION_ENTRY: launcher };
   const args = [script('run-task-queue'), queue, '3', '540'];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -160,7 +185,7 @@ if (id === 'stalled') {
     const rows = Object.fromEntries(JSON.parse(result.stdout).tasks.map(row => [row.id, row]));
     assert.match(rows.stalled.reason, /implement stage timed out; cleanup unconfirmed/);
     assert.equal(rows.stalled.workerCalls, 1);
-    assert.equal(rows.independent.status, 'ready');
+    assert.equal(rows.independent.status, 'ready', rows.independent.reason);
     assert.equal(rows.independent.workerCalls, 1);
     assert.deepEqual(rows.dependent.waiting, ['stalled']);
     assert.equal(rows.dependent.workerCalls, 0);
@@ -169,6 +194,16 @@ if (id === 'stalled') {
     assert.equal(rows.held.workerCalls, 1);
     assert.match(readFileSync(join(root, 'stalled', 'README.md'), 'utf8'), /stalled/);
   }
+  const stalled = join(queue, 'stalled');
+  assert.equal(existsSync(join(stalled, 'worker-recovery.json')), true);
+  writeFileSync(join(stalled, 'queue-state.json'), '{');
+  addTask('fresh');
+  const corrupted = run(repo, args, env);
+  assert.equal(corrupted.status, 1, corrupted.stderr);
+  const rows = Object.fromEntries(JSON.parse(corrupted.stdout).tasks.map(row => [row.id, row]));
+  assert.match(rows.overlap.reason, /Waiting for cleanup/);
+  assert.equal(rows.overlap.workerCalls, 0);
+  assert.equal(rows.fresh.status, 'ready', rows.fresh.reason);
 });
 
 test('verification budget, batch deferral and independent review use distinct outcomes', async t => {
@@ -199,7 +234,7 @@ test('verification budget, batch deferral and independent review use distinct ou
       "const { spawn } = await import('node:child_process');") + '}\n'
     + 'if (process.env.SNAPFLOW_FIXTURE_CHECK === "interrupt") {\n'
     + 'const fs = await import("node:fs");\n'
-    + 'fs.writeFileSync(' + JSON.stringify(startedMarker) + ', "started");\n'
+    + 'fs.writeFileSync(' + JSON.stringify(startedMarker) + ', String(process.pid));\n'
     + 'for (let i = 0; i < 240 && !fs.existsSync(' + JSON.stringify(releaseMarker) + '); i++) {\n'
     + '  await new Promise(resolve => setTimeout(resolve, 50));\n'
     + '}\nfs.writeFileSync(' + JSON.stringify(releasedMarker) + ', "released");\n}\n');
@@ -252,8 +287,17 @@ test('verification budget, batch deferral and independent review use distinct ou
     writeFileSync(releaseMarker, 'release');
   }
   const releaseDeadline = Date.now() + 15000;
-  while (!existsSync(releasedMarker) && Date.now() < releaseDeadline) await setTimeout(50);
-  assert.equal(existsSync(releasedMarker), true, 'The interrupted verifier did not exit its fixture');
+  const fixturePid = Number(readFileSync(startedMarker, 'utf8'));
+  const fixtureAlive = () => {
+    if (existsSync(releasedMarker)) return false;
+    try { process.kill(fixturePid, 0); } catch (error) {
+      if (error.code === 'ESRCH') return false;
+      throw error;
+    }
+    return true;
+  };
+  while (fixtureAlive() && Date.now() < releaseDeadline) await setTimeout(50);
+  assert.equal(fixtureAlive(), false, 'The interrupted verifier did not exit its fixture');
   rmSync(recovery);
   assert.equal(verify({}).status, 'review-needed');
 
@@ -269,6 +313,9 @@ test('verification budget, batch deferral and independent review use distinct ou
     assert.match(row.reason, /review stage timed out; cleanup unconfirmed/);
     assert.equal(row.reviewCalls, 1);
   }
+  const blocked = verify({});
+  assert.equal(blocked.status, 'blocked');
+  assert.match(blocked.reason, /Worker cleanup unconfirmed/);
   assert.equal(git(repo, 'rev-parse', 'HEAD'), nextHead);
   assert.equal(git(repo, 'status', '--porcelain'), '');
 

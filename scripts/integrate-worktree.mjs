@@ -84,7 +84,10 @@ async function integrate() {
     if (timeout <= 0) throw new Error('integration batch deadline reached');
     const validation = await runStage(process.execPath, [resolve(root, verifyScript ?? 'scripts/verify.mjs')],
       { forwardOutput: true }, timeout);
-    if (validation.cleanupFailed) throw new IntegrationUnconfirmed('Integration verification timed out; verifier cleanup unconfirmed');
+    if (validation.cleanupFailed) {
+      const ending = validation.timedOut ? 'timed out' : 'stopped';
+      throw new IntegrationUnconfirmed('Integration verification ' + ending + '; verifier cleanup unconfirmed');
+    }
     if (validation.timedOut) throw new Error('integration verification timed out');
     if (validation.status !== 0) throw new Error('verification failed');
     git('diff', '--exit-code');

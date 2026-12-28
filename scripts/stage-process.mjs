@@ -1,19 +1,15 @@
 import { execFile, spawn } from 'node:child_process';
 
 const windows = process.platform === 'win32';
-const groupMarker = 'SNAPFLOW_STAGE_IN_PROCESS_GROUP';
-const nested = !windows && process.env[groupMarker] === '1';
 
 export function spawnStage(command, args, options) {
-  const env = windows ? options.env : { ...(options.env ?? process.env), [groupMarker]: '1' };
-  // Keep stages launched by a verifier inside the verifier's process group.
-  return spawn(command, args, { ...options, env, windowsHide: true, detached: !windows && !nested });
+  return spawn(command, args, { ...options, windowsHide: true, detached: !windows });
 }
 
 async function terminateTree(pid) {
   if (!windows) {
     try {
-      process.kill(nested ? pid : -pid, 'SIGKILL');
+      process.kill(-pid, 'SIGKILL');
       return true;
     } catch {
       return false;
@@ -49,7 +45,7 @@ export function stageResult(child, timeoutMs) {
       // A detached descendant may outlive its parent. Neither process-group
       // signaling nor taskkill can attest that all such descendants exited.
       cleanupFailed = true;
-      if ((!windows && !nested) || (child.exitCode === null && child.signalCode === null)) {
+      if (!windows || (child.exitCode === null && child.signalCode === null)) {
         terminationRequested = await terminateTree(child.pid);
       }
       terminating = false;
@@ -69,8 +65,11 @@ export function stageResult(child, timeoutMs) {
     }, timeoutMs);
 
     child.once('error', error => { launchError = error.code; });
+    // A normal exit is meaningful only for a verifier that joins the child
+    // processes it starts. Forced termination cannot rely on that contract.
     child.once('close', (status, signal) => {
       closed = { status, signal };
+      if (status === null && !launchError) cleanupFailed = true;
       if (!terminating) finish();
     });
   });

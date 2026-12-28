@@ -1,5 +1,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -100,12 +101,23 @@ function stopIfOutOfScope(spec) {
   return [...new Set(changed)];
 }
 
+function hasUnconfirmedCleanup(dir, history) {
+  if (existsSync(join(dir, 'verification-recovery.json')) || existsSync(join(dir, 'worker-recovery.json'))) return true;
+  try {
+    const calls = (history ?? read(join(dir, 'queue-state.json'))).calls;
+    return Array.isArray(calls) && calls.some(call => typeof call?.stopReason === 'string'
+      && call.stopReason.includes('cleanup unconfirmed'));
+  } catch {
+    return false;
+  }
+}
+
 function overlaps(a, b) {
   return a.worktree === b.worktree || a.resources.some(resource => b.resources.includes(resource))
     || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => inScope(path, other) || inScope(other, path))));
 }
 
-async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt, leaseEnv }) {
+async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, untilMs, lastFailure, attempt, leaseEnv }) {
   const promptFile = join(taskDir, `prompt-${phase}-${attempt}.txt`);
   const finalFile = join(taskDir, `final-${phase}-${attempt}.txt`);
   const instructions = phase === 'review'
@@ -118,7 +130,7 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
   const env = Object.fromEntries(Object.entries({ ...process.env, ...leaseEnv }).filter(([key]) =>
     !/^(?:OPENAI_API_KEY$|AZURE_OPENAI_API_KEY$|AWS_|GITHUB_TOKEN$|GH_TOKEN$)/i.test(key)));
   const args = [childEntry, logger, 'run', '--prompt-file', promptFile,
-    '--log-dir', join(taskDir, 'telemetry'), '--timeout-ms', String(remainingSeconds * 1000),
+    '--log-dir', join(taskDir, 'telemetry'), '--timeout-ms', String(remainingSeconds * 1000), '--until-ms', String(untilMs),
     '--', '-a', 'never', 'exec', '--json', '--color', 'never', ...shell, '--no-subagents',
     '-s', phase === 'review' ? 'read-only' : 'workspace-write', '-o', finalFile, '-'];
   let stdout;
@@ -127,7 +139,14 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
   } catch (error) {
     let telemetry;
     try { telemetry = JSON.parse(error.stdout); } catch { /* The launcher produced no summary. */ }
-    if (telemetry?.cleanupFailed) throw new Error(phase + ' stage timed out; cleanup unconfirmed; inspect the worktree and processes');
+    if (telemetry?.cleanupFailed) {
+      const ending = telemetry.timedOut ? 'timed out' : 'stopped';
+      throw new Error(phase + ' stage ' + ending + '; cleanup unconfirmed; inspect the worktree and processes');
+    }
+    if (telemetry?.notStarted) {
+      rmSync(promptFile, { force: true });
+      return { notStarted: true };
+    }
     if (telemetry?.timedOut) throw new Error(phase + ' stage timed out; candidate preserved and usage unconfirmed');
     throw new Error(phase + ' stage did not finish with confirmed usage; cleanup unconfirmed');
   }
@@ -165,8 +184,17 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
   const batchUntil = Date.now() + runSeconds * 1000;
   const active = new Map();
   try {
-    const entries = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory())
-      .map(item => loadTask(queue, item.name)).filter(Boolean);
+    const folders = readdirSync(queue, { withFileTypes: true }).filter(item => item.isDirectory());
+    const damagedQuarantines = [];
+    const entries = folders.map(item => {
+      const task = loadTask(queue, item.name);
+      const dir = join(queue, item.name);
+      if ((!task || task.reason) && hasUnconfirmedCleanup(dir)) {
+        damagedQuarantines.push({ dir, spec: task?.spec });
+        return task ?? { folder: item.name, reason: 'Missing task specification for unconfirmed cleanup' };
+      }
+      return task;
+    }).filter(Boolean);
     const ids = entries.filter(entry => entry.spec).map(entry => entry.spec.id);
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate queue task ID');
     const tasks = entries.filter(entry => !entry.reason);
@@ -190,6 +218,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       }
       const stopped = history.calls.find(call => call.stopReason);
       if (stopped) throw new Error(stopped.stopReason);
+      const workerRecovery = join(dir, 'worker-recovery.json');
+      if (existsSync(workerRecovery)) throw new Error('Worker cleanup unconfirmed; inspect the worktree and processes');
       validateWorkerBudget(spec.budget);
       const { workerSeconds, tokens, repairs } = spec.budget;
       const brief = decision('spec', dir);
@@ -272,15 +302,23 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           chargedElapsed = elapsed;
           history.reservedThroughSeconds = history.spentSeconds + seconds;
           history.reservationStartedAt = Date.now();
+          const untilMs = Math.min(batchUntil, history.reservationStartedAt + seconds * 1000);
           persist();
           let outcome;
+          if (execute === codexWorker) writeFileSync(workerRecovery, JSON.stringify({ phase, head: worktreeHead }) + '\n', { flag: 'wx' });
           try {
             outcome = await execute({ taskDir: dir, phase, spec,
-              brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds,
+              brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds, untilMs,
               lastFailure: status, attempt: history.calls.length, leaseEnv: lease.env });
           } catch (error) {
             if (execute === codexWorker) record.stopReason = error.message;
             throw error;
+          }
+          if (execute === codexWorker) rmSync(workerRecovery);
+          if (outcome.notStarted) {
+            history.calls.pop();
+            deferred.set(spec.id, 'Stage deadline reached before worker launch; retry in a new batch');
+            return;
           }
           delete record.stopReason;
           record.tokens = outcome.tokens;
@@ -300,13 +338,15 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     const attempted = new Set();
     const errors = new Map();
     const deferred = new Map();
-    const quarantines = task => task.history.calls.some(call => call.stopReason?.includes('cleanup unconfirmed'))
-      || existsSync(join(task.dir, 'verification-recovery.json'));
-    const quarantineConflicts = (task, row, statuses) => tasks.some(other => {
-      const otherRow = statuses.get(other.spec.id);
-      if (other === task || !row.worktree || !quarantines(other)) return false;
-      if (otherRow.worktree) return !active.has(other.spec.id) && overlaps(row, otherRow);
-      // A broken pin or Git status cannot remove an existing quarantine.
+    const conflictsWithPinnedScope = (row, other) => {
+      if (!other.spec) return true;
+      // An unverified edit to task.json cannot narrow a previous quarantine.
+      try {
+        const fingerprint = createHash('sha256').update(JSON.stringify(other.spec)).digest('hex');
+        if (read(join(other.dir, 'pin.json')).spec !== fingerprint) return true;
+      } catch {
+        return true;
+      }
       const { worktree, resources, scope } = other.spec;
       if (!Array.isArray(resources) || !resources.every(resource => typeof resource === 'string')
         || !Array.isArray(scope) || !scope.every(path => typeof path === 'string')) return true;
@@ -314,12 +354,21 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       try { knownWorktree = realpathSync(worktree); } catch { /* Use the recorded path when Git is unavailable. */ }
       return row.worktree === knownWorktree || resources.some(resource => row.resources.includes(resource))
         || scope.some(path => row.scope.some(otherPath => inScope(path, otherPath) || inScope(otherPath, path)));
-    });
+    };
+    const quarantineConflicts = (task, row, statuses) => row.worktree && (
+      damagedQuarantines.some(other => conflictsWithPinnedScope(row, other)) || tasks.some(other => {
+        const otherRow = statuses.get(other.spec.id);
+        if (other === task || !hasUnconfirmedCleanup(other.dir, other.history)) return false;
+        if (otherRow.worktree) return !active.has(other.spec.id) && overlaps(row, otherRow);
+        return conflictsWithPinnedScope(row, other);
+      })
+    );
     while (remainingRun() > 0) {
       const all = new Map(tasks.map(task => [task.spec.id, current(task)]));
       for (const task of tasks) {
         if (active.size >= concurrency) break;
         const row = all.get(task.spec.id);
+        if (!row.worktree) continue;
         const recoverable = task.history.calls.some(call => call.stopReason)
           || (row.reason === 'Commit candidate changes first' && task.history.calls.some(call => call.phase === 'implement'));
         if (attempted.has(task.spec.id) || (!recoverable && !['queued', 'verification-needed', 'review-needed', 'repair-needed'].includes(row.status))

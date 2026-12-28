@@ -19,13 +19,14 @@ function parse(args) {
   for (let i = 0; i < options.length; i++) {
     const name = options[i];
     if (name === '--capture-safe-prompt' && mode === 'run') settings.capture = true;
-    else if (['--prompt-file', '--session-file', '--log-dir', '--timeout-ms'].includes(name) &&
+    else if (['--prompt-file', '--session-file', '--log-dir', '--timeout-ms', '--until-ms'].includes(name) &&
         options[i + 1] && !options[i + 1].startsWith('--')) {
       const value = options[++i];
       if (name === '--prompt-file') settings.promptFile = value;
       if (name === '--session-file') settings.sessionFile = value;
       if (name === '--log-dir') settings.logDir = value;
       if (name === '--timeout-ms') settings.timeoutMs = Number(value);
+      if (name === '--until-ms') settings.untilMs = Number(value);
     } else throw new Error('Unknown or incomplete option');
   }
   if (mode === 'run' && settings.promptFile && !settings.sessionFile) {
@@ -36,10 +37,13 @@ function parse(args) {
     if (settings.timeoutMs !== undefined && (!Number.isSafeInteger(settings.timeoutMs) || settings.timeoutMs <= 0)) {
       throw new Error('Timeout must be a positive integer in milliseconds');
     }
+    if (settings.untilMs !== undefined && (!Number.isSafeInteger(settings.untilMs) || settings.untilMs <= 0)) {
+      throw new Error('Deadline must be a positive integer Unix timestamp in milliseconds');
+    }
     return settings;
   }
-  if (mode === 'import' && settings.sessionFile && !settings.promptFile && !settings.timeoutMs && !flags.length) return settings;
-  throw new Error('Usage: codex-session.mjs run --prompt-file PATH [--log-dir PATH] [--capture-safe-prompt] [--timeout-ms MS] [-- CLI_FLAGS] | import --session-file PATH [--log-dir PATH]');
+  if (mode === 'import' && settings.sessionFile && !settings.promptFile && !settings.timeoutMs && settings.untilMs === undefined && !flags.length) return settings;
+  throw new Error('Usage: codex-session.mjs run --prompt-file PATH [--log-dir PATH] [--capture-safe-prompt] [--timeout-ms MS] [--until-ms EPOCH_MS] [-- CLI_FLAGS] | import --session-file PATH [--log-dir PATH]');
 }
 
 function openLog(dir, mode) {
@@ -86,17 +90,29 @@ async function run(settings) {
   const started = performance.now();
   const { CODEX_SESSION_BINARY: binary, CODEX_SESSION_ENTRY: entry } = process.env;
   if (entry && !binary) throw new Error('CODEX_SESSION_ENTRY requires an explicit executable');
+  const timeoutMs = settings.untilMs === undefined ? settings.timeoutMs
+    : Math.min(settings.timeoutMs ?? 2147483647, settings.untilMs - Date.now());
+  if (timeoutMs !== undefined && timeoutMs <= 0) {
+    const summary = { event: 'run_summary', timedOut: true, cleanupFailed: false, notStarted: true };
+    log.record(summary);
+    console.log(JSON.stringify({ ...summary, log: log.path }));
+    process.exitCode = 1;
+    return;
+  }
   const child = spawnStage(binary || 'codex', entry ? [entry, ...settings.flags] : settings.flags, {
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   });
   let stderrBytes = 0;
-  const closed = stageResult(child, settings.timeoutMs);
+  const remaining = settings.untilMs === undefined ? timeoutMs
+    : Math.max(0, Math.min(timeoutMs, settings.untilMs - Date.now()));
+  const closed = stageResult(child, remaining);
   child.stderr.on('data', chunk => { stderrBytes += chunk.length; });
   child.stdin.on('error', () => {});
   child.stdin.end(prompt);
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  for await (const line of lines) collector.line(line);
+  lines.on('line', line => collector.line(line));
   const processResult = await closed;
+  lines.close();
   const { timedOut, cleanupFailed, launchError } = processResult;
 
   const stream = collector.summary();
