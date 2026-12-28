@@ -47,6 +47,23 @@ export async function withOwnerAlertLock(action, file = join(tmpdir(), 'snapflow
   }
 }
 
+export async function notifyLocalOnce(key, display) {
+  const file = join(tmpdir(), 'snapflow-owner-notices.sqlite');
+  const { DatabaseSync } = await import('node:sqlite');
+  return withOwnerAlertLock(async () => {
+    const db = new DatabaseSync(file, { timeout: 1000 });
+    try {
+      db.exec('CREATE TABLE IF NOT EXISTS local_notices (key TEXT PRIMARY KEY)');
+      if (db.prepare('SELECT key FROM local_notices WHERE key = ?').get(key)) return false;
+      if (!await display()) return false;
+      db.prepare('INSERT INTO local_notices VALUES (?)').run(key);
+      return true;
+    } finally {
+      db.close();
+    }
+  }, undefined, 'local:' + key);
+}
+
 export function githubRequest() {
   const credentials = process.env.GH_TOKEN || execFileSync('git', ['credential', 'fill'], {
     cwd: repository, encoding: 'utf8', input: 'protocol=https\nhost=github.com\n\n',
