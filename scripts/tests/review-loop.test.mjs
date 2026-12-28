@@ -673,7 +673,7 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   await assert.rejects(moved.publish(repair, team), /PR branch changed before its update/);
 });
 
-test('a new PR retry fast-forwards an ancestor branch even when its tree already matches', async () => {
+test('new delivery cannot change an existing branch without an eligible PR', async () => {
   const { openDelivery } = await import('../review-delivery.mjs');
   const previous = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo', branch = 'feat/same-tree';
   const initial = { head, tree: 'same-tree' };
@@ -701,8 +701,8 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
       remote = published;
       pushes++;
     } });
-  assert.equal((await flow.publish(initial, { head, findings: [], blocked: false })).candidate.head, head);
-  assert.equal(pushes, 1);
+  await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), /requires an eligible PR/);
+  assert.equal(pushes, 0);
 });
 
 test('prepublication repair retains a newer base already merged into the local candidate', async () => {

@@ -166,6 +166,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const binding = worktree.publicationEvidence?.(candidate.head);
       const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
+        if (!number && previous) {
+          throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
+        }
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
         const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
         if (worktree.publicationEvidence && worktree.publicationEvidence(published.head) !== approvedEvidence) {
