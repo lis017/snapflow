@@ -172,6 +172,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     const override = extraction.replace(/[^/]+$/, 'AGENTS.override.md');
     writeFileSync(join(repo, baseInstructions), 'Lower priority policy\n');
     writeFileSync(join(repo, override), 'Approved extraction policy\n');
+    writeFileSync(join(repo, 'emptied.txt'), 'first\nsecond\n');
     const replaced = 'review-source.txt';
     writeFileSync(join(repo, replaced), 'source line\n'.repeat(8));
     git(repo, 'add', '-A');
@@ -181,6 +182,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
+    writeFileSync(join(workspace, 'emptied.txt'), '');
     writeFileSync(join(workspace, 'new-empty.txt'), '');
     mkdirSync(join(workspace, 'frontend', 'src'), { recursive: true });
     writeFileSync(join(workspace, 'frontend', 'src', 'AGENTS.md'), '');
@@ -228,6 +230,8 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 8 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 9 }), false);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: 'new-empty.txt', line: 1 }), false);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: 'emptied.txt', line: 2 }), true);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: 'emptied.txt', line: 3 }), false);
     const marker = { id: 'sensitive-change', severity: 1, ruleId: null, line: 1 };
     assert.equal(worktree.hasLocation(worktree.initial.head, { ...marker, path: 'new-empty.txt' }), false);
     assert.equal(worktree.hasLocation(worktree.initial.head, { ...marker, path: 'frontend/src/AGENTS.md' }), true);

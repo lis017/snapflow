@@ -261,13 +261,14 @@ export function openReviewWorktree(workspace, baseRef) {
   }
   const hasLocation = (head, issue) => {
     if (!changed(head).has(issue.path)) return false;
-    const source = [head, base].find(ref => /^[0-7]+ blob /.test(
-      git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path)));
-    if (!source) return false;
-    const content = git('show', source + ':' + issue.path);
-    if (content.length) return issue.line <= content.replace(/\r?\n$/, '').split(/\r?\n/).length;
-    return issue.id === 'sensitive-change' && issue.severity === 1 && issue.ruleId === null
-      && issue.line === 1 && isSensitive(issue.path);
+    if (issue.id === 'sensitive-change' && issue.severity === 1 && issue.ruleId === null
+      && issue.line === 1 && isSensitive(issue.path)) return true;
+    for (const ref of [head, base]) {
+      if (!/^[0-7]+ blob /.test(git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path))) continue;
+      const content = git('show', ref + ':' + issue.path);
+      if (content.length) return issue.line <= content.replace(/\r?\n$/, '').split(/\r?\n/).length;
+    }
+    return false;
   };
   function materialize(expected, evidence) {
     assertCandidate(expected);
