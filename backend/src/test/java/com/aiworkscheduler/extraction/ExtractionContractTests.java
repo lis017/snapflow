@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
@@ -294,6 +295,10 @@ class ExtractionContractTests {
                 "DATE_QUALITY %s proposed_pass=%d/%d server_pass=%d/%d%n",
                 criterion, count[0], count[2], count[1], count[2]));
         assertEquals(List.of(), failures);
+        assertArrayEquals(new int[]{3, 4, 4}, counts.get("json_contract"), "JSON contract fixture");
+        assertArrayEquals(new int[]{3, 5, 5}, counts.get("date_role"), "date role fixture");
+        assertArrayEquals(new int[]{2, 3, 3}, counts.get("source_evidence"), "source evidence fixture");
+        assertArrayEquals(new int[]{0, 1, 1}, counts.get("ambiguous_blank"), "ambiguous date fixture");
     }
 
     private static boolean validDraftShape(JsonNode draft) {
