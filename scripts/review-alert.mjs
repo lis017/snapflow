@@ -16,7 +16,7 @@ export async function notifyReviewAlert(spec, originalHead, candidate, finding, 
     throw new Error('Invalid GitHub alert finding');
   }
   const request = githubRequest();
-  await withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
+  return withOwnerAlertLock(() => postReviewAlert(request, { repo, pr, recipient },
     originalHead, candidate, finding, assertEvidence, candidateDefinesCI), undefined, repo + '/' + pr);
 }
 
@@ -139,11 +139,11 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   const previous = await findPrevious();
   if (previous) {
     await recheckComment(previous);
-    if (previous.body !== body) {
-      await saveComment('/repos/' + repo + '/issues/comments/' + previous.id, 'PATCH');
-    }
-    return;
+    if (previous.body === body) return false;
+    await saveComment('/repos/' + repo + '/issues/comments/' + previous.id, 'PATCH');
+    return true;
   }
   await requireCurrent();
   await saveComment(comments, 'POST');
+  return true;
 }
