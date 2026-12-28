@@ -466,6 +466,18 @@ class SchedulerApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
 
+        var explicitTimeLabel = fixture.replace("2026-12-31", "2026-12-31\\n마감 시간: 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(explicitTimeLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+        var copiedNestedLabel = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건 / 본인 부\u200B담금: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(copiedNestedLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("REVIEW"));
+
         var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(separated))

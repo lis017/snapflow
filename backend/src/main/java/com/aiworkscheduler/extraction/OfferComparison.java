@@ -34,6 +34,7 @@ class OfferComparison {
     private static final Pattern COST = label("본인\\h*부담(?:금)?|자부담|추가\\h*결제(?:금액)?");
     private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
     private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
+    private static final Pattern DEADLINE_TIME_LABEL = Pattern.compile("^(?:(?:신청|지원) *)?마감 *(?:시간|시각) *[:：] *");
     private static final Pattern TIME_LINE = Pattern.compile(
             "^[\\p{P}\\p{S} ]*(?:[월화수목금토일](?:요일)?[\\p{P}\\p{S} ]+)?"
                     + "(?:[0-9]{1,2} *(?:[:：] *[0-9]{2}|시)|(?:오전|오후) *[0-9]|정오|자정)");
@@ -156,14 +157,16 @@ class OfferComparison {
             if (!startsWithLabel && !pattern.matcher(clean(line)).find()) continue;
             boolean exactLabel = startsWithLabel && LABEL_DECORATION.matcher(label.substring(known.end()).strip()).matches();
             String valueText = delimiter >= 0 && exactLabel ? line.substring(delimiter + 1) : "";
-            if (COST.matcher(valueText).find() || DEADLINE.matcher(valueText).find() || REQUIREMENT.matcher(valueText).find()) {
+            String normalizedLabels = clean(valueText);
+            if (COST.matcher(normalizedLabels).find() || DEADLINE.matcher(normalizedLabels).find()
+                    || REQUIREMENT.matcher(normalizedLabels).find()) {
                 valueText = "";
             }
             int evidenceEnd = original.end();
             if (pattern == DEADLINE && index + 1 < lines.size() && date(valueText) != null
                     && firstColon(normalizedValue(valueText)) < 0) {
                 var following = lines.get(index + 1);
-                String time = normalizedValue(following.group());
+                String time = DEADLINE_TIME_LABEL.matcher(normalizedValue(following.group())).replaceFirst("");
                 if (TIME_LINE.matcher(time).lookingAt()) {
                     valueText += " " + time;
                     evidenceEnd = following.end();
