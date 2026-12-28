@@ -159,11 +159,12 @@ function assess(directory, action = 'status') {
     resources: spec.resources, worktree, level, ...extra });
   if (action === 'pin') {
     must(head === spec.base && !git(worktree, 'status', '--porcelain'), 'Pin before editing the clean baseline');
-    writeFileSync(join(directory, 'pin.json'), JSON.stringify(pinned, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(join(directory, 'pin.json'), JSON.stringify({ ...pinned, policyReviewVersion: 1 }, null, 2) + '\n', { flag: 'wx' });
     return report('queued', 'Task, scope and policy pinned');
   }
   const pin = optional(join(directory, 'pin.json'));
-  must(pin && digest(pin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
+  const { policyReviewVersion, ...originalPin } = pin ?? {};
+  must(pin && digest(originalPin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
   if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
   const current = optional(join(directory, 'verification.json'));
   if (git(worktree, 'status', '--porcelain')) return report('blocked', 'Commit candidate changes first');
@@ -222,7 +223,7 @@ function assess(directory, action = 'status') {
       && typeof row.reason === 'string' && row.reason.trim()).length === 1)) {
     return report('review-needed', 'A separate review matching every criterion and the current candidate is required');
   }
-  const policyFindings = review.policyFindings;
+  const policyFindings = policyReviewVersion === undefined ? review.policyFindings ?? [] : review.policyFindings;
   if (!Array.isArray(policyFindings) || policyFindings.some(row => !row
     || !Number.isInteger(row.severity) || row.severity < 0 || row.severity > 3
     || !isTaskScopePath(row.path) || typeof row.reason !== 'string' || !row.reason.trim())) {
