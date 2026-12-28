@@ -292,6 +292,19 @@ class SchedulerApplicationTests {
                 .andExpect(jsonPath("$.matches.length()").value(0));
         mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"query\":\"가|나|다|라|마\"}")).andExpect(status().isBadRequest());
+        for (int index = 0; index < 26; index++) {
+            for (String term : java.util.List.of("카페", "디저트")) {
+                mvc.perform(write(post("/api/campaigns"), owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.createObjectNode().put("name", term + " 최근 " + index).put("status", "APPLIED").toString()))
+                        .andExpect(status().isCreated());
+            }
+        }
+        mvc.perform(write(post("/api/campaigns/search"), owner).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"query\":\"카페 또는 디저트\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.limited").value(true))
+                .andExpect(jsonPath("$.matches.length()").value(25))
+                .andExpect(jsonPath("$.matches[0].campaign.name").value("카페 디저트"))
+                .andExpect(jsonPath("$.matches[0].matchedBranches.length()").value(2));
         mvc.perform(write(post("/api/campaigns/search"), new MockHttpSession())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"카페\"}"))
                 .andExpect(status().isUnauthorized());

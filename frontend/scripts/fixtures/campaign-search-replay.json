@@ -1,0 +1,36 @@
+{
+  "query": "카페 또는 디저트",
+  "providerRequest": {
+    "store": false
+  },
+  "branches": [
+    {
+      "keyword": "카페",
+      "status": null,
+      "dateField": null,
+      "from": null,
+      "through": null
+    },
+    {
+      "keyword": "디저트",
+      "status": null,
+      "dateField": null,
+      "from": null,
+      "through": null
+    }
+  ],
+  "campaign": {
+    "id": 10,
+    "version": 0,
+    "name": "합성 카페",
+    "status": "SELECTED",
+    "visitDate": null,
+    "reviewDueDate": null,
+    "reapplyDate": null
+  },
+  "failedBranches": [
+    2
+  ],
+  "plannedMode": "planned",
+  "providerFailureStatus": 503
+}

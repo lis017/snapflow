@@ -3,6 +3,7 @@ package com.aiworkscheduler.campaign;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -40,13 +41,22 @@ class CampaignSearchPlanner {
     private final boolean enabled;
     private final Semaphore slots = new Semaphore(2);
 
+    @Autowired
     CampaignSearchPlanner(ObjectMapper json, Clock clock,
                           @Value("${app.campaign.search.planner-enabled:false}") boolean enabled,
                           @Value("${app.extraction.api-key:}") String key,
                           @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model) {
+        this(RestClient.builder().requestFactory(transport()), json, clock, enabled, key, model);
+    }
+
+    private static JdkClientHttpRequestFactory transport() {
         var transport = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
         transport.setReadTimeout(Duration.ofSeconds(5));
-        this.client = RestClient.builder().baseUrl("https://api.openai.com/v1").requestFactory(transport)
+        return transport;
+    }
+
+    CampaignSearchPlanner(RestClient.Builder builder, ObjectMapper json, Clock clock, boolean enabled, String key, String model) {
+        this.client = builder.baseUrl("https://api.openai.com/v1")
                 .defaultHeaders(headers -> headers.setBearerAuth(key)).build();
         this.json = json;
         this.model = model;

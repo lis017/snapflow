@@ -94,15 +94,16 @@ class CampaignSearch {
     }
 
     Result execute(long owner, List<Branch> branches, String mode) {
-        var futures = new ArrayList<Future<List<Campaign>>>();
+        var futures = new ArrayList<Future<List<Match>>>();
         var failures = new ArrayList<Integer>();
         Map<Long, Match> matches = new HashMap<>();
         boolean limited = false;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         try {
-            for (var branch : branches) {
+            for (int i = 0; i < branches.size(); i++) {
+                int selected = i;
                 try {
-                    futures.add(executor.submit(() -> find(owner, branch)));
+                    futures.add(executor.submit(() -> find(owner, branches, selected)));
                 } catch (RejectedExecutionException saturated) {
                     futures.add(null);
                 }
@@ -116,9 +117,7 @@ class CampaignSearch {
                 try {
                     var rows = future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
                     limited |= rows.size() > LIMIT;
-                    int branchNumber = i + 1;
-                    rows.stream().limit(LIMIT).forEach(campaign -> matches.computeIfAbsent(campaign.id(),
-                            id -> new Match(campaign, new ArrayList<>())).matchedBranches().add(branchNumber));
+                    rows.stream().limit(LIMIT).forEach(match -> matches.putIfAbsent(match.campaign().id(), match));
                 } catch (ExecutionException | TimeoutException failed) {
                     failures.add(i + 1);
                 }
@@ -140,17 +139,49 @@ class CampaignSearch {
         return new Result(ordered, mode, branches, failures, limited || matches.size() > LIMIT);
     }
 
-    List<Campaign> find(long owner, Branch branch) {
-        // Column names come exclusively from DateField. All request input is bound as values.
-        String keyword = branch.keyword() == null ? "" : " AND LOCATE(LOWER(:keyword), LOWER(name)) > 0";
-        String status = branch.status() == null ? "" : " AND status = :status";
-        String dates = branch.dateField() == null ? "" : " AND " + branch.dateField().column + " BETWEEN :from AND :through";
-        var sql = jdbc.sql("SELECT " + CampaignStore.COLUMNS + " FROM campaign WHERE owner_id = :owner"
-                + keyword + status + dates + " ORDER BY id DESC LIMIT :limit")
-                .param("owner", owner).param("limit", LIMIT + 1);
-        if (!keyword.isEmpty()) sql.param("keyword", branch.keyword());
-        if (!status.isEmpty()) sql.param("status", branch.status().name());
-        if (!dates.isEmpty()) sql.param("from", branch.from()).param("through", branch.through());
-        return sql.query(CampaignStore.CAMPAIGN_ROW).list();
+    private static String condition(Branch branch, int index, Map<String, Object> params) {
+        var clauses = new ArrayList<String>();
+        if (branch.keyword() != null) {
+            clauses.add("LOCATE(LOWER(:keyword" + index + "), LOWER(name)) > 0");
+            params.put("keyword" + index, branch.keyword());
+        }
+        if (branch.status() != null) {
+            clauses.add("status = :status" + index);
+            params.put("status" + index, branch.status().name());
+        }
+        if (branch.dateField() != null) {
+            clauses.add(branch.dateField().column + " BETWEEN :from" + index + " AND :through" + index);
+            params.put("from" + index, branch.from());
+            params.put("through" + index, branch.through());
+        }
+        return String.join(" AND ", clauses);
+    }
+
+    List<Match> find(long owner, List<Branch> branches, int selected) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("owner", owner);
+        params.put("limit", LIMIT + 1);
+        var conditions = new ArrayList<String>();
+        var bits = new ArrayList<String>();
+        var scores = new ArrayList<String>();
+        for (int i = 0; i < branches.size(); i++) {
+            var match = condition(branches.get(i), i, params);
+            conditions.add(match);
+            bits.add("CASE WHEN " + match + " THEN " + (1 << i) + " ELSE 0 END");
+            scores.add("CASE WHEN " + match + " THEN 1 ELSE 0 END");
+        }
+        // Apply the same rank before each branch limit, so one-filter rows cannot hide a multi-filter row.
+        return jdbc.sql("SELECT " + CampaignStore.COLUMNS + ", " + String.join(" + ", bits)
+                        + " AS matched_mask FROM campaign WHERE owner_id = :owner AND ("
+                        + conditions.get(selected) + ") ORDER BY (" + String.join(" + ", scores)
+                        + ") DESC, id DESC LIMIT :limit")
+                .params(params).query((row, index) -> {
+                    var matching = new ArrayList<Integer>();
+                    int mask = row.getInt("matched_mask");
+                    for (int i = 0; i < branches.size(); i++) {
+                        if ((mask & (1 << i)) != 0) matching.add(i + 1);
+                    }
+                    return new Match(CampaignStore.CAMPAIGN_ROW.mapRow(row, index), List.copyOf(matching));
+                }).list();
     }
 }
