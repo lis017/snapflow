@@ -117,7 +117,7 @@ function preview(batch) {
   return { id: batch.id, base: batch.base, requests: batch.requests ?? null, waves,
     tasks: batch.tasks.map(task => ({
       id: task.id, requestIds: task.requestIds ?? [], scope: task.scope,
-      dependsOn: task.dependsOn ?? [], resources: task.resources, branch: `queue/${batch.id}/${task.id}`,
+      dependsOn: task.dependsOn ?? [], dependencies: task.dependencies ?? [], resources: task.resources ?? [], branch: `queue/${batch.id}/${task.id}`,
     })) };
 }
 
