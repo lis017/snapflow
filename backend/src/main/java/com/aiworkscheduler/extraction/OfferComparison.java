@@ -35,7 +35,8 @@ class OfferComparison {
     private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
     private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
     private static final Pattern TIME_LINE = Pattern.compile(
-            "^(?:(?:[0-9]{1,2} *[:：시])|(?:오전|오후) *[0-9]|정오|자정).*$");
+            "(?:[0-9]{1,2} *(?:[:：] *[0-9]{2}|시)|(?:오전|오후) *[0-9]|정오|자정)");
+    private static final Pattern LABEL_PREFIX = Pattern.compile("^(?:[\\p{P}\\p{S} ]|[0-9]{1,2}[.)])*");
     private static final Pattern LABEL_DECORATION = Pattern.compile("[*_~﹡﹏“”‘’ ]*");
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
     private static final Pattern DATE_AND_TIME = Pattern.compile(
@@ -94,7 +95,7 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^(?:[\\p{P}\\p{S} ]|[0-9]{1,2}[.)])*(?:" + name + ")");
+        return Pattern.compile("(?:" + name + ")");
     }
 
     private static String clean(String value) {
@@ -148,18 +149,21 @@ class OfferComparison {
             var original = lines.get(index);
             String line = original.group();
             int delimiter = firstColon(line);
-            String label = clean(delimiter < 0 ? line : line.substring(0, delimiter));
+            String label = LABEL_PREFIX.matcher(clean(delimiter < 0 ? line : line.substring(0, delimiter))).replaceFirst("");
             var known = pattern.matcher(label);
-            if (!known.lookingAt()) continue;
-            String suffix = label.substring(known.end()).strip();
-            boolean exactLabel = LABEL_DECORATION.matcher(suffix).matches();
+            boolean startsWithLabel = known.lookingAt();
+            if (!startsWithLabel && !pattern.matcher(clean(line)).find()) continue;
+            boolean exactLabel = startsWithLabel && LABEL_DECORATION.matcher(label.substring(known.end()).strip()).matches();
             String valueText = delimiter >= 0 && exactLabel ? line.substring(delimiter + 1) : "";
+            if (COST.matcher(valueText).find() || DEADLINE.matcher(valueText).find() || REQUIREMENT.matcher(valueText).find()) {
+                valueText = "";
+            }
             int evidenceEnd = original.end();
             if (pattern == DEADLINE && index + 1 < lines.size() && date(valueText) != null
                     && firstColon(normalizedValue(valueText)) < 0) {
                 var following = lines.get(index + 1);
                 String time = normalizedValue(following.group());
-                if (TIME_LINE.matcher(time).matches()) {
+                if (TIME_LINE.matcher(time).find()) {
                     valueText += " " + time;
                     evidenceEnd = following.end();
                 }
