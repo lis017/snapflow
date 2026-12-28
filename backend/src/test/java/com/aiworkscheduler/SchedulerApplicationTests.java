@@ -330,6 +330,32 @@ class SchedulerApplicationTests {
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
                 .andExpect(status().isBadRequest());
+        var blankRequirement = fixture.replace("사진 리뷰 1건", "\u00a0");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(blankRequirement))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"));
+
+        var timedConflict = fixture.replace("2026-12-31",
+                "2026-12-31 09:00\\n신청 마감일: 2026-12-31 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(timedConflict))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence.length()").value(2));
+
+        var timed = fixture.replace("2026-12-31", "2026-12-31 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(timed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        var mixedDeadline = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일: 공지 예정");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(mixedDeadline))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"));
+
         var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(separated))

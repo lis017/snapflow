@@ -20,26 +20,24 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
-import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 @RestController
 class OfferComparison {
-    private static final Pattern COST = Pattern.compile(
-            "^[\\t ]*(?:본인[\\t ]*부담(?:금)?|자부담|추가[\\t ]*결제(?:금액)?)[\\t ]*[:：][\\t ]*((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9}))[\\t ]*원[\\t ]*$",
-            Pattern.MULTILINE);
-    private static final Pattern DEADLINE = Pattern.compile(
-            "^[\\t ]*(?:신청|지원)[\\t ]*마감(?:일)?[\\t ]*[:：][\\t ]*([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})[\\t ]*$",
-            Pattern.MULTILINE);
-    private static final Pattern REQUIREMENT = Pattern.compile(
-            "^[\\t ]*(?:리뷰[\\t ]*조건|참여[\\t ]*조건|제출[\\t ]*조건|필수[\\t ]*조건)[\\t ]*[:：][\\t ]*(.+)$",
-            Pattern.MULTILINE);
+    private static final Pattern COST = label("본인\\h*부담(?:금)?|자부담|추가\\h*결제(?:금액)?");
+    private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
+    private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
+    private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
+    private static final Pattern DATE_AND_TIME = Pattern.compile(
+            "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2}))?");
+    private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\s\\x{0085}]+");
     private static final int MAX_BODY_BYTES = 64 * 1024;
     private final Semaphore slots = new Semaphore(4);
     private final Validator validator;
@@ -55,7 +53,7 @@ class OfferComparison {
     enum State { SUPPORTED, MISSING, CONFLICT }
     record Evidence(String quote, int start, int end) {}
     record Fact<T>(T value, State state, List<Evidence> evidence) {}
-    record Compared(int number, String name, Fact<Integer> costWon, Fact<LocalDate> deadline,
+    record Compared(int number, String name, Fact<Integer> costWon, Fact<String> deadline,
                     Fact<String> requirement) {}
     record Result(List<Compared> offers) {}
 
@@ -69,7 +67,8 @@ class OfferComparison {
         } catch (IOException invalidJson) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        if (request == null || !validator.validate(request).isEmpty()) {
+        if (request == null || !validator.validate(request).isEmpty() || request.offers().stream()
+                .anyMatch(offer -> clean(offer.name()).isEmpty() || clean(offer.source()).isEmpty())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if (!slots.tryAcquire()) return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
@@ -77,10 +76,10 @@ class OfferComparison {
         try {
             var offers = IntStream.range(0, request.offers().size()).mapToObj(index -> {
                 var offer = request.offers().get(index);
-                return new Compared(index + 1, offer.name().strip(),
-                        fact(offer.source(), COST, match -> Integer.parseInt(match.group(1).replace(",", ""))),
+                return new Compared(index + 1, clean(offer.name()),
+                        fact(offer.source(), COST, OfferComparison::won),
                         fact(offer.source(), DEADLINE, OfferComparison::date),
-                        fact(offer.source(), REQUIREMENT, match -> match.group(1).strip()));
+                        fact(offer.source(), REQUIREMENT, Function.identity()));
             }).toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Result(offers));
         } finally {
@@ -88,27 +87,51 @@ class OfferComparison {
         }
     }
 
-    private static LocalDate date(MatchResult match) {
+    private static Pattern label(String name) {
+        return Pattern.compile("^\\h*(?:" + name + ")\\h*[:：]\\h*(.*)$", Pattern.MULTILINE);
+    }
+
+    private static String clean(String value) {
+        return SPACES.matcher(value).replaceAll(" ").strip();
+    }
+
+    private static Integer won(String value) {
+        var match = WON.matcher(value);
+        return match.matches() ? Integer.valueOf(match.group(1).replace(",", "")) : null;
+    }
+
+    private static String date(String value) {
+        var match = DATE_AND_TIME.matcher(value);
+        if (!match.matches()) return null;
         int year = Integer.parseInt(match.group(1));
         if (year < 1000) return null;
         try {
-            return LocalDate.of(year, Integer.parseInt(match.group(2)), Integer.parseInt(match.group(3)));
+            var date = LocalDate.of(year, Integer.parseInt(match.group(2)), Integer.parseInt(match.group(3)));
+            if (match.group(4) == null) return date.toString();
+            var time = LocalTime.of(Integer.parseInt(match.group(4)), Integer.parseInt(match.group(5)));
+            return date + " " + time;
         } catch (DateTimeException invalid) {
             return null;
         }
     }
 
-    private static <T> Fact<T> fact(String source, Pattern pattern, Function<MatchResult, T> normalize) {
+    private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
-        pattern.matcher(source).results().forEach(match -> {
-            T value = normalize.apply(match);
-            if (value != null && !(value instanceof String text && text.isBlank())) {
-                choices.putIfAbsent(value, new Evidence(match.group(), match.start(), match.end()));
-            }
-        });
+        Evidence unparsed = null;
+        var matches = pattern.matcher(source);
+        while (matches.find()) {
+            String text = clean(matches.group(1));
+            if (text.isEmpty()) continue;
+            T value = normalize.apply(text);
+            var evidence = new Evidence(matches.group(), matches.start(), matches.end());
+            if (value == null) {
+                if (unparsed == null) unparsed = evidence;
+            } else choices.putIfAbsent(value, evidence);
+        }
         if (choices.isEmpty()) return new Fact<>(null, State.MISSING, List.of());
         if (choices.size() == 1) {
             var only = choices.entrySet().iterator().next();
+            if (unparsed != null) return new Fact<>(null, State.CONFLICT, List.of(only.getValue(), unparsed));
             return new Fact<>(only.getKey(), State.SUPPORTED, List.of(only.getValue()));
         }
         return new Fact<>(null, State.CONFLICT, choices.values().stream().limit(2).toList());
