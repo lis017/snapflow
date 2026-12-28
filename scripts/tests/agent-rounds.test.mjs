@@ -14,7 +14,7 @@ const plan = {
   criteria: ['normal', 'failure', 'boundary'].map(kind => ({ kind, check: 'node-test', expected: 'The exported value equals 2' })),
 };
 
-function fixture(t) {
+function fixture(t, { hasTests = true } = {}) {
   const parent = mkdtempSync(join(tmpdir(), 'agent-rounds-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const cwd = join(parent, 'repo');
@@ -24,16 +24,18 @@ function fixture(t) {
   git(cwd, 'config', 'user.email', 'fixture@example.invalid');
   git(cwd, 'config', 'commit.gpgsign', 'false');
   writeFileSync(join(cwd, 'value.mjs'), 'export default 0;\n');
-  writeFileSync(join(cwd, 'value.test.mjs'),
-    'import assert from "node:assert/strict";\nimport value from "./value.mjs";\nassert.equal(value, 2);\n');
+  if (hasTests) {
+    writeFileSync(join(cwd, 'value.test.mjs'),
+      'import assert from "node:assert/strict";\nimport value from "./value.mjs";\nassert.equal(value, 2);\n');
+  }
   git(cwd, 'add', '.');
   git(cwd, 'commit', '-qm', 'fixture');
   return { parent, cwd };
 }
 
-for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget']) {
+for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget', 'no-tests']) {
   test('agent rounds: ' + scenario, async t => {
-    const { parent, cwd } = fixture(t);
+    const { parent, cwd } = fixture(t, { hasTests: scenario !== 'no-tests' });
     const observed = [];
     let implementations = 0;
     const result = await runAgentRounds({ ...config, ...(scenario === 'budget' && { repairs: 0 }) }, parent, {
@@ -67,17 +69,21 @@ for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget']) {
       },
     });
     assert.equal(result.status, scenario === 'retry' ? 'candidates-ready' : 'blocked', JSON.stringify(result.tasks));
-    assert.deepEqual(observed, ['discover', 'plan', 'implement', ...(scenario === 'scope' ? [] : ['review']),
+    assert.deepEqual(observed, ['discover', 'plan', 'implement', ...(['scope', 'no-tests'].includes(scenario) ? [] : ['review']),
       ...(scenario === 'retry' ? ['implement', 'review'] : [])]);
     const [row] = result.tasks;
     const [tree] = result.worktrees;
     assert.match(row.reason, {
       retry: /review passed/u, stop: /judge stopped/u, 'false-accept': /evidence/u,
-      scope: /outside the pinned scope/u, budget: /budget exhausted/u,
+      scope: /outside the pinned scope/u, budget: /budget exhausted/u, 'no-tests': /verification command could not finish/iu,
     }[scenario]);
     assert.deepEqual(row.verdicts.map(verdict => verdict.decision), {
-      retry: ['retry', 'accept'], stop: ['stop'], 'false-accept': ['accept'], scope: [], budget: ['retry'],
+      retry: ['retry', 'accept'], stop: ['stop'], 'false-accept': ['accept'], scope: [], budget: ['retry'], 'no-tests': [],
     }[scenario]);
+    if (scenario === 'no-tests') {
+      const receipt = JSON.parse(readFileSync(join(result.queue, 'task-' + row.id, 'verification.json'), 'utf8'));
+      assert.equal(receipt.observations.find(check => check.name === 'node-test').passedTests, 0);
+    }
     assert.equal(row.head, git(tree.worktree, 'rev-parse', 'HEAD'));
     assert.equal(git(cwd, 'status', '--porcelain'), '');
   });

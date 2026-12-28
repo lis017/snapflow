@@ -35,14 +35,14 @@ const cases = [
   ['http', 'client.get().retrieve().body(String.class);', 1],
   ['broker', 'broker.send("topic", "event");', 0],
   ['cache', 'cache.opsForValue().set("id", "value");', 1],
-  ['indirect', 'mailer.send();', 2],
+  ['indirect', 'mailer.send();', null, undefined, true],
   ['builder-only', 'client.post().body("not sent");', null],
   ['comment-and-string', 'String text = "broker.send()"; /* client.get().retrieve().body(String.class) */', null],
   ['after-commit', 'org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() { public void afterCommit() { broker.send("topic", "event"); } });', null],
   ['separate-boundary', 'broker.send("topic", "event");', null, ''],
   ['suspended', 'broker.send("topic", "event");', null, '@Transactional(propagation = Propagation.NOT_SUPPORTED)'],
   ['never', 'broker.send("topic", "event");', null, '@Transactional(propagation = Propagation.NEVER)'],
-  ['supports', 'broker.send("topic", "event");', 2, '@Transactional(propagation = Propagation.SUPPORTS)'],
+  ['supports', 'broker.send("topic", "event");', null, '@Transactional(propagation = Propagation.SUPPORTS)', true],
   ['local-shadow', 'broker.send("topic", "event"); if (debug) { String broker = "local"; }', 0],
   ['local-http', 'RestClient local = createClient(); local.get().retrieve().body(String.class);', 1],
   ['local-cache', 'RedisTemplate local = createCache(); local.opsForValue().set("id", "v");', 1],
@@ -61,7 +61,7 @@ try {
   put(sourceWith('int local = 1;'));
   const base = commit();
 
-  for (const [name, body, severity, annotation] of cases) {
+  for (const [name, body, severity, annotation, observation = false] of cases) {
     git('switch', '--detach', '-q', base);
     put(sourceWith(body, annotation));
     const head = commit();
@@ -70,6 +70,8 @@ try {
     const wantedBlock = severity !== null && severity <= 1;
     if (mode === 'guarded') {
       assert.equal(report.blocked, wantedBlock, name);
+      assert.equal(report.severity, severity, name);
+      assert.equal(report.observations.length, Number(observation), name);
       assert.deepEqual(report.findings.map(row => row.severity), severity === null ? [] : [severity], name);
     }
     console.log(JSON.stringify({ mode, case: name, expectedBlock: wantedBlock, actualBlock: report.blocked,

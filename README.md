@@ -76,6 +76,13 @@ README와 공개 포트폴리오 문서의 내용 수정은 [문서 전용 Verif
 - 브라우저 검증은 임시 로컬 DB를 연결하고 OpenAI 키 없이 서버를 띄운 상태에서 실행한다. 서버가 앱을 제공하는 로컬 주소를 `SMOKE_BASE_URL`, 설치된 Chrome 또는 Chromium 실행 파일의 절대 경로를 `BROWSER_EXECUTABLE`에 설정한 뒤 `frontend`에서 `npm run smoke:extraction`을 실행한다. 합성 계정을 만들고 초안·저장·중복 확인·가림·수동 전환을 검증한다.
 - API 키를 설정한 환경에서는 `backend`에서 `mvnw.cmd -Dtest=OpenAiLiveEvaluation test`(Windows) 또는 `sh ./mvnw -Dtest=OpenAiLiveEvaluation test`(macOS·Linux)로 합성 문자 한 건을 실호출한다. 비용이 발생할 수 있으므로 공통 검증에는 포함하지 않는다.
 
+
+### 체험단 블로그 초안
+
+서버에 `BLOG_DRAFT_ENABLED=true`와 기존 `OPENAI_API_KEY`를 모두 설정하면 내 체험단 카드에서 블로그 초안을 만들 수 있다. 기본값은 비활성이다. 제목과 본문은 화면에서 검토·편집·복사한다. 예시는 화면을 사용하는 동안 다른 카드에서 재사용할 수 있다. 생성과 재시도는 일정 추출과 같은 계정별 일일 공급자 호출 한도를 사용한다. 예시·메모와 일정의 이름·상태·방문 예정일을 Responses에 `store: false`로 전달한다.
+
+합성 HTTP 검증은 `BlogDraftFlowTests`에서 실행한다. 모바일까지 확인하려면 프런트엔드를 빌드하고 `BROWSER_EXECUTABLE`에 Chrome 경로를 설정한 뒤 백엔드에서 `mvnw.cmd "-Dtest=BlogDraftFlowTests" "-Dsnapflow.blogDraft.browser=true" test`를 실행한다. 테스트는 루프백 서버, 인메모리 DB 및 합성 Responses를 사용한다.
+
 ## 이메일 알림
 
 월간 일정의 **이메일 알림**에서 계정 이메일 수신을 켠다. 방문·리뷰는 하루 전, 재지원은 당일 09:00(서울 시간)에 예약한다. 날짜가 바뀌거나 지워지면 기존 예약이 취소된다. 방문·리뷰 완료 시 각 알림이 취소되며 재지원은 별도로 유지된다.

@@ -43,6 +43,7 @@ function run(directory, command, args) {
 
 if (scope === 'all') run('scripts', 'node', ['--test', 'tests/registration-review-policy.test.mjs',
   'tests/diagnose-reminders.test.mjs', 'tests/screenshot-table.test.mjs', 'tests/task-queue-isolation.test.mjs',
+  'tests/stage-deadlines.test.mjs',
   'benchmarks/screenshot-table/release-check.test.mjs', 'tests/review-loop.test.mjs', 'tests/agent-rounds.test.mjs']);
 
 if (scope !== 'frontend') {
@@ -55,8 +56,14 @@ if (scope !== 'frontend') {
   }
 }
 
+if (scope === 'all') {
+  run('backend', 'java', ['../scripts/ci/CoreTestEvidence.java', 'target/surefire-reports']);
+}
+
 if (scope !== 'backend') {
   if (scope === 'all') run('frontend', 'npm', ['ci', '--no-audit', '--no-fund']);
+  run('frontend', 'node', ['scripts/train-device-dates.mjs', '--check']);
+  run('frontend', 'node', ['scripts/evaluate-device-dates.mjs']);
   run('frontend', 'npm', ['run', 'typecheck']);
   run('frontend', 'npm', ['run', 'build']);
 }

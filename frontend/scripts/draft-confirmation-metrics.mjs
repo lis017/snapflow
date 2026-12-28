@@ -96,7 +96,7 @@ try {
     return request;
   }
   async function startText() {
-    await page.getByRole('button', {name:'AI로 등록'}).click();
+    await page.getByRole('button', {name:/^(AI로 등록|스크린샷으로 등록)$/}).click();
     await page.getByRole('button', {name:'텍스트', exact:true}).click();
     await page.getByLabel('문자 내용').fill(synth);
     await page.getByRole('button', {name:'분석하고 검토하기'}).click();
@@ -132,7 +132,7 @@ try {
     canvas.width = canvas.height = 100;
     return canvas.toDataURL().split(',')[1];
   });
-  await page.getByRole('button', {name:'AI로 등록'}).click();
+  await page.getByRole('button', {name:/^(AI로 등록|스크린샷으로 등록)$/}).click();
   await page.getByLabel('사진 선택하고 분석', {exact:true}).setInputFiles({
     name:'fixture.png', mimeType:'image/png', buffer:Buffer.from(image, 'base64'),
   });
