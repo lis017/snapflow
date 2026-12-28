@@ -382,6 +382,17 @@ class SchedulerApplicationTests {
                 .andExpect(jsonPath("$.offers[0].costWon.evidence[0].start").value(3))
                 .andExpect(jsonPath("$.offers[0].costWon.evidence[0].end").value(3 + "본인 부담금: 12,000원".length()));
 
+        var bulleted = fixture.replace("12,000원", "12,000원\\n- 본인 부담금: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(bulleted))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("CONFLICT"));
+        var quotedRequirement = fixture.replace("사진 리뷰 1건", "사진 1\u200B0장");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(quotedRequirement))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 1\u200B0장"));
+
         var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(separated))

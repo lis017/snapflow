@@ -82,7 +82,7 @@ class OfferComparison {
                 return new Compared(index + 1, clean(offer.name()),
                         fact(offer.source(), COST, OfferComparison::won),
                         fact(offer.source(), DEADLINE, OfferComparison::date),
-                        fact(offer.source(), REQUIREMENT, value -> substantive(value) ? value : null));
+                        fact(offer.source(), REQUIREMENT, OfferComparison::requirement));
             }).toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Result(offers));
         } finally {
@@ -91,7 +91,7 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^(?:" + name + ")$");
+        return Pattern.compile("^(?:(?:[-*•▪◦·–—]|[0-9]{1,2}[.)]) +)?(?:" + name + ")$");
     }
 
     private static String clean(String value) {
@@ -108,12 +108,12 @@ class OfferComparison {
     }
 
     private static Integer won(String value) {
-        var match = WON.matcher(value);
+        var match = WON.matcher(normalizedValue(value));
         return match.matches() ? Integer.valueOf(match.group(1).replace(",", "")) : null;
     }
 
     private static String date(String value) {
-        var match = DATE_AND_TIME.matcher(value);
+        var match = DATE_AND_TIME.matcher(normalizedValue(value));
         if (!match.matches()) return null;
         int year = Integer.parseInt(match.group(1));
         if (year < 1000) return null;
@@ -125,6 +125,10 @@ class OfferComparison {
         } catch (DateTimeException invalid) {
             return null;
         }
+    }
+
+    private static String requirement(String raw) {
+        return substantive(raw) ? raw.strip() : null;
     }
 
     private static int firstColon(String line) {
@@ -141,8 +145,7 @@ class OfferComparison {
             String line = lines.group();
             int delimiter = firstColon(line);
             if (delimiter < 0 || !pattern.matcher(clean(line.substring(0, delimiter))).matches()) continue;
-            String text = normalizedValue(line.substring(delimiter + 1));
-            T value = normalize.apply(text);
+            T value = normalize.apply(line.substring(delimiter + 1));
             var evidence = new Evidence(line, lines.start(), lines.end());
             if (value == null) {
                 if (unparsed == null) unparsed = evidence;
