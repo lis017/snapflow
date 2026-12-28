@@ -124,14 +124,24 @@ class OpenAiExtraction {
     }
 
     private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier, Runnable reserveCall) {
+        return request(content, selectedModel, tier, INSTRUCTIONS, FORMAT, reserveCall);
+    }
+
+    String generateStructuredText(String instructions, String input, Map<String, Object> format, Runnable reserveCall) {
+        var content = List.of(Map.of("type", "input_text", "text", input));
+        return outputText(request(content, model, "blog_draft", instructions, format, reserveCall));
+    }
+
+    private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier,
+                             String instructions, Map<String, Object> format, Runnable reserveCall) {
         boolean economy = tier.equals("economy");
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", selectedModel,
                 "store", false,
-                "instructions", INSTRUCTIONS,
+                "instructions", instructions,
                 "max_output_tokens", economy ? 384 : 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
-                "text", Map.of("format", FORMAT)
+                "text", Map.of("format", format)
         ));
         if (economy) request.put("reasoning", Map.of("effort", "none"));
 
@@ -155,11 +165,15 @@ class OpenAiExtraction {
     private Draft decode(JsonNode envelope, String text, LocalDate reference) {
         try {
             String output = outputText(envelope);
-            JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
+            JsonNode result = readResult(output);
             return Draft.from(result, text, reference);
         } catch (JsonProcessingException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
+    }
+
+    JsonNode readResult(String output) throws JsonProcessingException {
+        return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
     }
 
     private void recordUsage(JsonNode envelope, String tier) {

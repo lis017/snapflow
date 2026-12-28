@@ -1,3 +1,4 @@
+import { BlogDraftEditor } from './BlogDraftEditor';
 import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
@@ -204,6 +205,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [loadingNext, setLoadingNext] = useState(false);
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
+  const [blogDraftEnabled, setBlogDraftEnabled] = useState(false);
+  const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
+  const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
@@ -224,6 +228,16 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const draftName = editor === 'new' ? draft?.name.value : null;
   const matchName = draftName ? compareName(draftName) : null;
   const hasOlderPages = nextBefore !== null;
+  const hasCampaigns = campaigns.length > 0;
+
+  useEffect(() => {
+    if (!hasCampaigns) return;
+    const request = new AbortController();
+    api<{ enabled: boolean }>('/campaigns/blog-draft/availability', { signal: request.signal })
+      .then(({ enabled }) => { if (!request.signal.aborted) setBlogDraftEnabled(enabled); })
+      .catch(() => { if (!request.signal.aborted) setBlogDraftEnabled(false); });
+    return () => request.abort();
+  }, [hasCampaigns, retry]);
   const checkingMatches = Boolean(matchName && hasOlderPages && historicalMatches === null);
   const matchLookupFailed = Boolean(matchName && hasOlderPages && historicalMatches === 'failed');
   const possibleMatches = matchName
@@ -435,6 +449,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                 <ReminderInquiry key={[campaign.status, campaign.visitDate, campaign.reviewDueDate, campaign.reapplyDate].join("|")}
                   campaignId={campaign.id} active={tab === 'campaigns'} onSignedOut={onSignedOut} />
                 <div className="campaign-actions">
+                  {blogDraftEnabled && deleteId !== campaign.id && <button type="button"
+                    disabled={editor !== null || extracting || deleting}
+                    aria-expanded={blogCampaignId === campaign.id}
+                    aria-controls={blogCampaignId === campaign.id ? 'campaign-blog-draft' : undefined}
+                    onClick={() => setBlogCampaignId(blogCampaignId === campaign.id ? null : campaign.id)}>
+                    {blogCampaignId === campaign.id ? '블로그 초안 닫기' : '블로그 초안 만들기'}
+                  </button>}
                   {deleteId === campaign.id ? <>
                     <button className="danger" disabled={deleting} aria-label={campaign.name + ' 삭제 확인'}
                       onClick={() => { void remove(campaign.id); }}>삭제 확인</button>
@@ -449,9 +470,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                         setEditor(campaign);
                       }}>수정</button>
                     <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 삭제'}
-                      onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
+                      onClick={() => { setNotice(''); setDeleteError(''); if (blogCampaignId === campaign.id) setBlogCampaignId(null); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
+                {blogDraftEnabled && blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
+                  <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
+                    onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut} />
+                </div>}
               </li>
             ))}
           </ul>}
