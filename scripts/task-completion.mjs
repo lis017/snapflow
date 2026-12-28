@@ -51,7 +51,7 @@ function atomic(path, value) {
   renameSync(tmp, path);
 }
 
-function policy(worktree, scope, legacy = false) {
+function policy(worktree, scope, previousRevision) {
   const codex = process.env.CODEX_HOME || join(homedir(), '.codex');
   const directories = new Set(['.']);
   for (const path of scope) {
@@ -64,10 +64,11 @@ function policy(worktree, scope, legacy = false) {
     });
     return file ? [file, readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n')] : null;
   });
-  if (legacy) {
-    const previous = git(dirname(source), 'show',
-      'cdc616237455815a982e581d5a5d4b4ae828297f:scripts/task-completion.mjs');
-    return digest([previous.replaceAll('\r\n', '\n'), contents]);
+  if (previousRevision) {
+    const previousSource = path => git(dirname(source), 'show', previousRevision + ':' + path).replaceAll('\r\n', '\n');
+    const files = ['scripts/task-completion.mjs'];
+    if (previousRevision !== 'cdc616237455815a982e581d5a5d4b4ae828297f') files.push('scripts/stage-process.mjs');
+    return digest([...files.map(previousSource), contents]);
   }
   return digest([normalizedSource(source), normalizedSource(stageSource), contents]);
 }
@@ -121,6 +122,9 @@ function context(directory) {
     && new Set(spec.criteria.map(row => row.id)).size === spec.criteria.length
     && spec.requirements.every(req => spec.criteria.some(row => row.requirement === req.id)), 'Requirement without an exact acceptance criterion');
   must(spec.level !== 'deep' || measurement(spec.baseline), 'Deep work needs a measured baseline before pinning');
+  must(spec.roundDecision === undefined || (spec.roundDecision === true && spec.level === 'feature'
+    && Array.isArray(spec.steps) && spec.steps.length && spec.steps.every(step => typeof step === 'string' && step.trim())),
+  'Agent rounds require a feature task and implementation steps');
   must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(relativeFile), 'Use explicit repository-relative scope paths');
   let level = requestedLevel;
   if (level === 'auto' || level === 'quick') level = spec.scope.every(quickPath) ? 'quick' : 'feature';
@@ -147,7 +151,9 @@ function context(directory) {
   const previous = optional(join(directory, 'pin.json'));
   if (previous && previous.policy !== pinned.policy
     && digest({ ...pinned, policy: previous.policy }) === digest(previous)
-    && supportsLegacyPin() && previous.policy === policy(worktree, spec.scope, true)) pinned.policy = previous.policy;
+    && !spec.roundDecision && supportsLegacyPin()
+    && ['81cf89769a111f0e5985002f43662ba8000bdbcd', 'cdc616237455815a982e581d5a5d4b4ae828297f']
+      .some(revision => previous.policy === policy(worktree, spec.scope, revision))) pinned.policy = previous.policy;
   const binding = digest([pinned, head]);
   return { spec, worktree, repo, head, pinned, binding, level };
 }
@@ -218,13 +224,18 @@ async function assess(directory, action = 'status') {
     try {
       const observations = [];
       for (const name of selected) {
-        const args = checks[name] ?? vueChecks[name];
+        const countTests = spec.roundDecision && name === 'node-test';
+        const args = countTests ? ['--test', '--test-reporter=tap'] : checks[name] ?? vueChecks[name];
         const started = performance.now();
         const remaining = Math.floor(expires - started);
+        const env = { ...process.env };
+        if (countTests) delete env.NODE_TEST_CONTEXT;
+        let tapTail = '';
+        const onStdout = countTests ? chunk => { tapTail = (tapTail + chunk).slice(-1024); } : undefined;
         cleanupKnown = remaining <= 0;
         const run = remaining <= 0 ? { timedOut: true } :
           await runStage(args ? process.execPath : 'git', args ?? ['diff', '--check', spec.base, head, '--'],
-            { cwd: worktree }, remaining);
+            { cwd: worktree, env, onStdout }, remaining);
         cleanupKnown = !run.cleanupFailed;
         if (run.timedOut && batchLimited && !run.cleanupFailed) {
           if (!observations.length) {
@@ -233,9 +244,12 @@ async function assess(directory, action = 'status') {
           observations.push({ name, status: 'batch-interrupted', elapsedMs: 0 });
           break;
         }
+        const passedTests = countTests ? Number([...tapTail.matchAll(/^# pass (\d+)\r?$/gmu)].at(-1)?.[1] ?? 0) : undefined;
         const status = run.cleanupFailed ? 'cleanup-unconfirmed' : run.timedOut ? 'timeout'
-          : run.launchError || run.status === null ? 'environment' : run.status === 0 ? 'passed' : 'failed';
-        observations.push({ name, status, elapsedMs: Math.round(performance.now() - started) });
+          : run.launchError || run.status === null || (run.status === 0 && passedTests === 0) ? 'environment'
+          : run.status === 0 ? 'passed' : 'failed';
+        observations.push({ name, status, elapsedMs: Math.round(performance.now() - started),
+          ...(countTests && { passedTests }) });
         if (status !== 'passed') break;
       }
       candidate(info);
@@ -262,20 +276,36 @@ async function assess(directory, action = 'status') {
     return report('blocked', 'Verification stage timed out; inspect the check and its budget');
   }
   if (receipt.observations.some(row => row.status === 'environment')) return report('blocked', 'Verification command could not finish within its environment or budget');
-  if (receipt.observations.some(row => row.status === 'failed')) {
+  const failedCheck = receipt.observations.some(row => row.status === 'failed');
+  if (failedCheck && !spec.roundDecision) {
     return report(receipt.attempts >= spec.budget.verificationRuns ? 'blocked' : 'repair-needed',
       'A verification failed', { checks: receipt.observations });
   }
-  must(selected.every(name =>
+  must(failedCheck || selected.every(name =>
     receipt.observations.some(row => row.name === name && row.status === 'passed')), 'Missing passing machine check');
   if (level === 'quick') return report('ready', 'Low-risk candidate cleared applicable verification');
   const review = optional(join(directory, 'review.json'));
-  if (review?.binding !== binding || typeof review.reviewer !== 'string' || !review.reviewer.trim()
+  if (review?.binding !== binding || (spec.roundDecision && review.verificationAttempt !== receipt.attempts)
+    || typeof review.reviewer !== 'string' || !review.reviewer.trim()
     || review.reviewer.trim().toLowerCase() === spec.author.trim().toLowerCase()
     || !Array.isArray(review.criteria) || review.criteria.length !== spec.criteria.length
     || !spec.criteria.every(c => review.criteria.filter(row => row.id === c.id && typeof row.passed === 'boolean'
       && typeof row.reason === 'string' && row.reason.trim()).length === 1)) {
     return report('review-needed', 'A separate review matching every criterion and the current candidate is required');
+  }
+  if (spec.roundDecision) {
+    const failedCriteria = review.criteria.filter(row => !row.passed);
+    if (!['accept', 'retry', 'stop'].includes(review.decision) || typeof review.reason !== 'string' || !review.reason.trim()
+      || (review.decision === 'accept' && (failedCheck || failedCriteria.length))
+      || (review.decision === 'retry' && !failedCheck && !failedCriteria.length)) {
+      return report('review-needed', 'Round decision must match the checks and criteria');
+    }
+    if (review.decision === 'stop') return report('blocked', 'Independent judge stopped the round', { decisionReason: review.reason });
+    if (review.decision === 'retry') {
+      return report(receipt.attempts >= spec.budget.verificationRuns ? 'blocked' : 'repair-needed',
+        receipt.attempts >= spec.budget.verificationRuns ? 'Verification retry budget exhausted' : 'Independent judge requested another round',
+        { decisionReason: review.reason, failedCriteria, checks: receipt.observations });
+    }
   }
   if (review.criteria.some(row => !row.passed)) return report('repair-needed', 'Independent review found a criterion that needs work',
     { failedCriteria: review.criteria.filter(row => !row.passed) });
@@ -315,8 +345,8 @@ if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || 
 } else if (action === 'spec') {
   const info = context(realpathSync(where));
   must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
-  const { goal, requirements, criteria, scope, budget, baseline } = info.spec;
-  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline }, null, 2));
+  const { goal, requirements, criteria, scope, budget, baseline, steps } = info.spec;
+  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline, steps }, null, 2));
 } else {
   const result = await evaluate(resolve(where), action);
   console.log(JSON.stringify(result));
