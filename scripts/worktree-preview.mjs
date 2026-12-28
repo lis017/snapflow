@@ -43,6 +43,15 @@ function preview(target) {
     SNAPFLOW_PREVIEW_RELEASE: release,
   });
 
+  const contextOptions = { env, cwd: root };
+  const context = env.DOCKER_CONTEXT || (env.DOCKER_HOST ? null : run('docker', ['context', 'show'], contextOptions));
+  const host = context
+    ? run('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', '--', context], contextOptions)
+    : env.DOCKER_HOST;
+  if (!host.startsWith('unix:///') && !host.toLowerCase().startsWith('npipe:////./pipe/')) {
+    throw new Error('Select a local Docker context using a Unix socket or Windows named pipe.');
+  }
+
   function compose(args, visible = false) {
     return run('docker', ['compose', '--project-directory', root, '-f', config, '-p', id, ...args], {
       env,
