@@ -137,6 +137,25 @@ class SearchAnswerTests {
     }
 
     @Test
+    void lengthLimitCountsBrowserLineEndingsOnce() throws Exception {
+        var providers = mock(SearchAnswerProviders.class);
+        when(providers.configured()).thenReturn(true);
+        String firstLine = "가".repeat(250);
+        String secondLine = "나".repeat(249);
+        var endpoint = new SearchAnswer(providers, 1);
+        try {
+            var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+            mvc.perform(multipart("/api/campaigns/search-answer").param("question", firstLine + "\r\n" + secondLine)
+                    .param("consent", "true")).andExpect(status().isOk());
+            mvc.perform(multipart("/api/campaigns/search-answer").param("question", firstLine + "\r\n" + secondLine + "다")
+                    .param("consent", "true")).andExpect(status().isBadRequest());
+            verify(providers).plan(firstLine + "\n" + secondLine, null);
+        } finally {
+            endpoint.shutdown();
+        }
+    }
+
+    @Test
     void disabledAndUnconsentedRequestsDoNotCallModel() throws Exception {
         var providers = mock(SearchAnswerProviders.class);
         var endpoint = new SearchAnswer(providers, 0);

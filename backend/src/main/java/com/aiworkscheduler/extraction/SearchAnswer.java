@@ -59,6 +59,7 @@ class SearchAnswer {
     @PostMapping(value = "/api/campaigns/search-answer", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<Answer> answer(@RequestParam String question, @RequestParam(required = false) MultipartFile image,
                                   @RequestParam(defaultValue = "false") boolean consent) {
+        question = question.replace("\r\n", "\n").replace('\r', '\n');
         if (!consent || question.isBlank() || question.length() > 500
                 || (image != null && (image.isEmpty() || image.getSize() > 2_000_000))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);

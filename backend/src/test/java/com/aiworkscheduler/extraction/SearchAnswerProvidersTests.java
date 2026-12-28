@@ -7,10 +7,24 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class SearchAnswerProvidersTests {
+    @Test
+    void rejectsModelOutputWithAnExtraJsonValue() {
+        var builder = RestClient.builder();
+        var http = MockRestServiceServer.bindTo(builder).build();
+        var providers = new SearchAnswerProviders(new ObjectMapper(), "fixture", "fixture-model", "fixture", builder.build());
+        http.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/fixture-model:generateContent"))
+                .andRespond(withSuccess("""
+                        {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"[] {}"}]}}]}
+                        """, MediaType.APPLICATION_JSON));
+        assertThrows(org.springframework.web.client.ResourceAccessException.class, () -> providers.plan("question", null));
+        http.verify();
+    }
+
     @Test
     void sendsImageOnlyToGeminiAndUsesBraveWebAndImagesContracts() {
         var builder = RestClient.builder();

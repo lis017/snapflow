@@ -1,5 +1,6 @@
 package com.aiworkscheduler.extraction;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,7 +108,8 @@ class SearchAnswerProviders {
                 .exchange((request, response) -> {
                     var candidate = json.readTree(responseBytes(response, 64_000)).path("candidates").path(0);
                     if (!"STOP".equals(candidate.path("finishReason").asText())) throw new IOException("No complete answer");
-                    return json.readTree(candidate.path("content").path("parts").path(0).path("text").asText());
+                    return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                            .readTree(candidate.path("content").path("parts").path(0).path("text").asText());
                 });
     }
 
