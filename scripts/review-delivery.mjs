@@ -363,7 +363,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
       sha: pull.merge_commit_sha, reviewedTreeMatches };
   };
-  const sameCandidate = data => data.state === 'open' && (!data.draft || managedDraft(data)) && data.base.repo.full_name === repo
+  const sameCandidate = data => data.state === 'open' && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
     && data.head.repo?.full_name === repo;
   const refreshStatus = data => {
@@ -377,6 +377,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const initialStatus = refreshStatus(initial);
   if (initialStatus) return { status: initialStatus };
   const pull = initial;
+  if (pull.draft && !managedDraft(pull)) return { status: 'manual-draft' };
   if (!await hasReviewRecord()) return { status: 'review-record-required' };
   let files = 0;
   for (let page = 1; ; page++) {
