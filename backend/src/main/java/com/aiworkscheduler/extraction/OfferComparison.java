@@ -37,7 +37,10 @@ class OfferComparison {
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
     private static final Pattern DATE_AND_TIME = Pattern.compile(
             "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2}))?");
-    private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\p{Cf}\\p{Cc}\\s]+");
+    private static final Pattern LINES = Pattern.compile("[^\\r\\n\\x{000B}\\x{000C}\\x{0085}\\x{2028}\\x{2029}]+");
+    private static final Pattern COPY_MARKS = Pattern.compile(
+            "[\\p{Cf}\\x{034F}\\x{115F}\\x{1160}\\x{2800}\\x{3164}\\x{FFA0}\\x{FE00}-\\x{FE0F}]");
+    private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\p{Cc}\\s]+");
     private static final int MAX_BODY_BYTES = 64 * 1024;
     private final Semaphore slots = new Semaphore(4);
     private final Validator validator;
@@ -79,7 +82,7 @@ class OfferComparison {
                 return new Compared(index + 1, clean(offer.name()),
                         fact(offer.source(), COST, OfferComparison::won),
                         fact(offer.source(), DEADLINE, OfferComparison::date),
-                        fact(offer.source(), REQUIREMENT, Function.identity()));
+                        fact(offer.source(), REQUIREMENT, value -> substantive(value) ? value : null));
             }).toList();
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Result(offers));
         } finally {
@@ -88,17 +91,16 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^\\h*(?:" + name + ")\\h*[:：]\\h*(.*)$", Pattern.MULTILINE);
+        return Pattern.compile("^(?:" + name + ") *[:：] *(.*)$");
     }
 
     private static String clean(String value) {
-        return SPACES.matcher(value).replaceAll(" ").strip();
+        return SPACES.matcher(COPY_MARKS.matcher(value).replaceAll("")).replaceAll(" ").strip();
     }
 
     private static boolean substantive(String value) {
-        return value.codePoints().anyMatch(point ->
-                point != 0x115F && point != 0x1160 && point != 0x3164 && point != 0xFFA0
-                        && (Character.isLetterOrDigit(point) || Character.getType(point) == Character.OTHER_SYMBOL));
+        return clean(value).codePoints().anyMatch(point ->
+                Character.isLetterOrDigit(point) || Character.getType(point) == Character.OTHER_SYMBOL);
     }
 
     private static Integer won(String value) {
@@ -124,12 +126,14 @@ class OfferComparison {
     private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
         Evidence unparsed = null;
-        var matches = pattern.matcher(source);
-        while (matches.find()) {
-            String text = clean(matches.group(1));
-            if (!substantive(text)) continue;
+        var lines = LINES.matcher(source);
+        while (lines.find()) {
+            var labeled = pattern.matcher(clean(lines.group()));
+            if (!labeled.matches()) continue;
+            String text = labeled.group(1);
+            if (text.isEmpty()) continue;
             T value = normalize.apply(text);
-            var evidence = new Evidence(matches.group(), matches.start(), matches.end());
+            var evidence = new Evidence(lines.group(), lines.start(), lines.end());
             if (value == null) {
                 if (unparsed == null) unparsed = evidence;
             } else choices.putIfAbsent(value, evidence);

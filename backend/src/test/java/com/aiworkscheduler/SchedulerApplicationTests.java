@@ -330,7 +330,7 @@ class SchedulerApplicationTests {
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
                 .andExpect(status().isBadRequest());
-        for (String blank : java.util.List.of("\u00a0", "\u200B", "\uFEFF", "\u034F", "\u3164")) {
+        for (String blank : java.util.List.of("\u00a0", "\u200B", "\uFEFF", "\u034F", "\u2800", "\u3164")) {
             var blankRequirement = fixture.replace("사진 리뷰 1건", blank);
             mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                     .contentType(MediaType.APPLICATION_JSON).content(blankRequirement))
@@ -352,11 +352,18 @@ class SchedulerApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
 
-        var mixedDeadline = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일: 공지 예정");
+        var mixedDeadline = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일: ???");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(mixedDeadline))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"));
+
+        var invisibleLabel = fixture.replace("12,000원", "12,000원\\n\u200B본인 부담금\uFEFF: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(invisibleLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].costWon.evidence.length()").value(2));
 
         var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
