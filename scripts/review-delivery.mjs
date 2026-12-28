@@ -152,8 +152,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       const approvedEvidence = evidenceHash({ body: reviewedBody });
       const binding = worktree.publicationEvidence?.(candidate.head);
-      const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence
-        && (!number || candidate.head !== previous || Boolean(binding));
+      const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
         const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
