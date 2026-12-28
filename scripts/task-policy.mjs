@@ -21,7 +21,8 @@ export function readTaskPolicy(cwd, base, scope) {
   const files = git('ls-tree', '-r', '-z', '--name-only', base).split('\0')
     .filter(path => names.includes(posix.basename(path)));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
-    .filter(directory => directory === '.' || scope.some(path => sameWriteScope(directory, path)))
+    .filter(directory => directory === '.' || scope.some(path => path === directory
+      || path.startsWith(directory + '/') || directory.startsWith(path + '/')))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   const rules = [];
   for (const directory of directories) {
