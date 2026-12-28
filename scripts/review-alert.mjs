@@ -77,8 +77,8 @@ export async function postReviewAlert(request, { repo, pr, recipient }, original
   if (candidate !== originalHead) throw new Error('Owner alert requires the reviewed candidate on the PR');
   const comments = `/repos/${repo}/issues/${pr}/comments`;
   const readPull = async () => (await request('/repos/' + repo + '/pulls/' + pr)).data;
-  const assertCurrent = pull => {
-    assertEvidence?.(pull);
+  const assertCurrent = async pull => {
+    await assertEvidence?.(pull);
     if (pull.state !== 'open' || pull.head.sha !== originalHead) throw new Error('PR is closed or has moved');
     return pull;
   };

@@ -202,16 +202,16 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return { candidate: { ...candidate, head: previous }, pull };
     },
-    async protectedCI(head) {
+    async protectedCI(head, { attempts = 24 } = {}) {
       let last = 'checks-pending';
-      for (let attempt = 0; attempt < 24; attempt++) {
+      for (let attempt = 0; attempt < attempts; attempt++) {
         await baseCurrent();
         const pull = await inspect(head);
         if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
         if (!waitingCI(last)) return last;
-        if (attempt < 23) await wait(15_000);
+        if (attempt + 1 < attempts) await wait(15_000);
       }
       return last;
     },

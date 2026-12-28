@@ -404,16 +404,22 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    const alert = await delivery.alertHead(result.head, { blockingReport: result.issue.id !== 'sensitive-change' });
+    const approval = result.issue.id === 'sensitive-change';
+    const alert = await delivery.alertHead(result.head, { blockingReport: !approval });
     if (!alert) return { ...result, status: 'needs-human-local' };
-    if (result.issue.id === 'sensitive-change') {
+    if (approval) {
       const ci = await delivery.protectedCI(result.head);
       if (ci !== 'ci-passed') return { ...result, status: ci };
     }
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
     await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
-      result.issue, alert.assertEvidence, candidateDefinesCI);
+      result.issue, async pull => {
+        alert.assertEvidence(pull);
+        if (approval && await delivery.protectedCI(result.head, { attempts: 1 }) !== 'ci-passed') {
+          throw new Error('The current protected CI has not passed');
+        }
+      }, candidateDefinesCI);
     return result;
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
