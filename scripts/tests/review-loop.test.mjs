@@ -9,15 +9,21 @@ import { reviewDecision } from '../review-severity.mjs';
 import { postReviewAlert } from '../review-alert.mjs';
 import { reviewPacket } from '../team-review.mjs';
 
-test('four levels use the most urgent finding, with advice and pass both non-blocking', () => {
+test('four defect levels use the most urgent finding and an empty report passes', () => {
   for (const severity of [0, 1, 2, 3]) {
-    const findings = severity === 3 ? [] : [{ severity: 2 }, { severity }];
+    const findings = [{ severity: 3 }, { severity }];
     assert.equal(reviewDecision(findings).severity, severity);
     assert.equal(reviewDecision(findings).blocked, severity < 2);
   }
   const head = 'a'.repeat(40);
-  assert.equal(reviewPacket({ head }, { head, blocked: true, severity: 0 }).severity, 0);
-  assert.equal(reviewPacket({ head }, { head, blocked: false }).severity, 1);
+  assert.deepEqual(reviewDecision([]), { severity: null, label: '통과', blocked: false });
+  assert.equal(reviewDecision([{ severity: 3 }]).label, '영향이 낮은 결함');
+  const critical = [{ severity: 0 }];
+  assert.equal(reviewPacket({ head }, { head, blocked: true, findings: critical }).severity, 0);
+  const incomplete = reviewPacket({ head }, { head, blocked: false, findings: [] });
+  assert.equal(incomplete.severity, null);
+  assert.equal(incomplete.label, '검증 실패');
+  assert.equal(incomplete.blocked, true);
 });
 
 test('the same evidenced issue must be endorsed by both bots for a person to be alerted', () => {
@@ -83,7 +89,7 @@ test('both bots send only blockers to repair in severity order and review the ne
   const fixed = { head: 'after', tree: '2' };
   for (const [teamSeverity, prSeverity] of [[0, 1], [1, 0], [2, 1], [1, 2], [2, 2], [3, 3]]) {
     const calls = [];
-    const findings = severity => severity === 3 ? [] : [{ severity }];
+    const findings = severity => [{ severity }];
     const lowers = [teamSeverity, prSeverity].filter(value => value < 2).sort();
     const end = runReviewLoop({
       initial: original,
@@ -141,8 +147,9 @@ test('reviewer must attach each finding to a changed file with concrete evidence
     impact: 'the dialog displays the prior day', reproduction: 'open an event at UTC midnight' };
   assert.deepEqual(readFindings({ findings: [finding] }, changed), [finding]);
   assert.deepEqual(readFindings({ findings: [{ ...finding, line: '7' }] }, changed), [finding]);
+  assert.deepEqual(readFindings({ findings: [{ ...finding, severity: 3 }] }, changed), [{ ...finding, severity: 3 }]);
   for (const malformed of [null, {}, { findings: [null] }, ...[
-    { path: 'README.md' }, { severity: 3 }, { line: 0 }, { reproduction: ' ' },
+    { path: 'README.md' }, { severity: 4 }, { line: 0 }, { reproduction: ' ' },
   ].map(update => ({ findings: [{ ...finding, ...update }] }))]) {
     assert.throws(() => readFindings(malformed, changed), /유효한 판정|findings 배열/);
   }
