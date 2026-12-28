@@ -83,19 +83,25 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
   const registrationKey = useRef<string | null>(null);
   const editTag = campaign ? campaign.editTag ?? campaign.version : undefined;
   const needsRefresh = Boolean(campaign && editTag === undefined);
+  const registrationDraft = campaign ? null : draft;
+  const reviewField = draft?.reviewDueDate;
+  const reviewProposal = campaign && reviewField?.value && reviewField.evidence?.trim() ? reviewField : null;
 
   useLayoutEffect(() => {
-    if (!campaign || draft || !editorHeading.current) return;
+    if (!campaign || !editorHeading.current) return;
     editorHeading.current.focus({ preventScroll: true });
     editorHeading.current.scrollIntoView({ block: 'start' });
-  }, [campaign, draft]);
+  }, [campaign]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || stale || needsRefresh || checkingMatches) return;
     const form = new FormData(event.currentTarget);
+    const name = String(form.get('name'));
+    // The date proposal leaves the stored name intact when the displayed name was left alone.
+    const unchangedDraftName = campaign && draft && name === campaign.name.replace(/[\r\n]/g, '');
     const payload: CampaignInput = {
-      name: String(form.get('name')).trim(),
+      name: unchangedDraftName ? campaign.name : name.trim(),
       status: form.get('status') as Status,
       visitDate: String(form.get('visitDate')) || null,
       reviewDueDate: String(form.get('reviewDueDate')) || null,
@@ -154,33 +160,39 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
 
   const fields = (
     <>
-      <CampaignField id="campaign-name" label="체험단 이름" draft={draft?.name}>
-        <input id="campaign-name" name="name" defaultValue={draft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
+      <CampaignField id="campaign-name" label="체험단 이름" draft={registrationDraft?.name}>
+        <input id="campaign-name" name="name" defaultValue={registrationDraft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
       </CampaignField>
-      <CampaignField id="campaign-status" label="상태" draft={draft?.status}>
-        <select id="campaign-status" name="status" defaultValue={draft?.status.value ?? campaign?.status ?? (draft ? '' : 'APPLIED')} required>
-          {draft && <option value="" disabled>상태 선택</option>}
+      <CampaignField id="campaign-status" label="상태" draft={registrationDraft?.status}>
+        <select id="campaign-status" name="status" defaultValue={registrationDraft?.status.value ?? campaign?.status ?? (registrationDraft ? '' : 'APPLIED')} required>
+          {registrationDraft && <option value="" disabled>상태 선택</option>}
           {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </CampaignField>
-      <CampaignField id="campaign-visit" label="방문일" draft={draft?.visitDate}>
-        <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.visitDate.value ?? campaign?.visitDate ?? ''} />
+      <CampaignField id="campaign-visit" label="방문일" draft={registrationDraft?.visitDate}>
+        <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={registrationDraft?.visitDate.value ?? campaign?.visitDate ?? ''} />
       </CampaignField>
-      <CampaignField id="campaign-review" label="리뷰 마감일" draft={draft?.reviewDueDate}>
-        <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
+      <CampaignField id="campaign-review" label="리뷰 마감일" draft={registrationDraft?.reviewDueDate}>
+        <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31"
+          aria-describedby={reviewProposal ? 'campaign-review-proposal' : undefined}
+          defaultValue={reviewProposal?.value ?? registrationDraft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
+        {reviewProposal && <div id="campaign-review-proposal" className="field-evidence">
+          <div>기존 마감일 {campaign?.reviewDueDate ?? '없음'} · 제안 마감일 {reviewProposal.value}</div>
+          <div>근거 · {reviewProposal.evidence}</div>
+        </div>}
       </CampaignField>
-      <CampaignField id="campaign-reapply" label="재지원 가능일" draft={draft?.reapplyDate}>
-        <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
+      <CampaignField id="campaign-reapply" label="재지원 가능일" draft={registrationDraft?.reapplyDate}>
+        <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={registrationDraft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
       </CampaignField>
     </>
   );
 
   return (
     <section className="panel" aria-labelledby="editor-title">
-      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign && !draft ? -1 : undefined}>{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
-      {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
+      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign ? -1 : undefined}>{registrationDraft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
+      {registrationDraft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
       <form onSubmit={save}>
-        {draft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
+        {registrationDraft ? <table className="draft-table" aria-label="등록 초안"><tbody>{fields}</tbody></table>
           : <div className="form-grid">{fields}</div>}
         {error && <p role="alert" className="error">{error}</p>}
         {needsRefresh && <p role="alert" className="error">현재 연결에서는 수정 내용을 확인할 수 없습니다. 최신 내용을 다시 불러와 주세요.</p>}
@@ -420,7 +432,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
           {possibleMatches.length > 0 && <section className="panel duplicate-warning" aria-label="기존 등록 확인">
             <p>이름이 같은 체험단이 있습니다.</p>
             {possibleMatches.map((match) => <button key={match.id} onClick={() => setEditor(match)}>
-              {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
+              {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · 방문 ' + match.visitDate : ''}
+              {match.reviewDueDate ? ' · 리뷰 마감 ' + match.reviewDueDate : ''}
             </button>)}
           </section>}
           {editor && <CampaignForm key={editor === 'new' ? 'new' : `${editor.id}:${editor.editTag ?? editor.version}:${editorReloadCount}`}
