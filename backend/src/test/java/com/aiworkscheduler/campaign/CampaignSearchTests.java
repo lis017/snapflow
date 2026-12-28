@@ -53,6 +53,8 @@ class CampaignSearchTests {
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"SELECTED\"", "\"0\""))).isEmpty());
         assertEquals(2, CampaignSearch.basicPlan("Cafe|CAFE|Dessert").size());
         assertEquals(1, CampaignSearch.basicPlan("로또는 행운").size());
+        assertEquals(List.of("카페", "디저트"), CampaignSearch.basicPlan("카페　또는　디저트").stream()
+                .map(CampaignSearch.Branch::keyword).toList());
         var extraSpace = new CampaignSearch.Branch("서울  카페", null, null, null, null);
         assertFalse(CampaignSearchPlanner.grounded(extraSpace, "서울 카페", java.time.LocalDate.of(2026, 12, 1)));
         var expected = CampaignSearch.basicPlan("카페 또는 디저트");

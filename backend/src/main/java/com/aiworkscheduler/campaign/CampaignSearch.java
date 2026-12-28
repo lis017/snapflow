@@ -112,7 +112,7 @@ class CampaignSearch {
 
     private static List<String> explicitTerms(String query) {
         var uniqueTerms = new LinkedHashMap<String, String>();
-        ALTERNATIVES.splitAsStream(query).filter(term -> !term.isBlank())
+        ALTERNATIVES.splitAsStream(query).map(String::strip).filter(term -> !term.isBlank())
                 .forEachOrdered(term -> uniqueTerms.putIfAbsent(term.toLowerCase(Locale.ROOT), term));
         if (uniqueTerms.size() > MAX_BRANCHES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
