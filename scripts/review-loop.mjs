@@ -9,7 +9,7 @@ import { notifyReviewAlert } from './review-alert.mjs';
 import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence, CandidateMoved } from './review-delivery.mjs';
 
 const maxRepairs = 2;
-const maxInputBytes = 160_000;
+const maxInputBytes = 170_000;
 const splitPaths = output => output.split('\0').filter(Boolean);
 const findingFields = ['id', 'severity', 'path', 'line', 'message', 'impact', 'reproduction'];
 const humanSchema = paths => ({ anyOf: [{ type: 'null' }, {
