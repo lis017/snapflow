@@ -95,12 +95,12 @@ function notifyLocalOwner(issue, description) {
   popup.unref();
 }
 
-function reportRound({ stage, head, team, pr, reason, detectedBy, nextHead, findings }) {
+function reportRound({ stage, head, localHead, team, pr, reason, detectedBy, nextHead, findings }) {
   if (pr) privateReview('round', { head, stage, findings: pr.findings });
   const summary = decision => decision && ({ severity: decision.severity, blocked: decision.blocked,
     findings: decision.findings.map(findingLocation) });
   console.log('REVIEW_ROUND ' + JSON.stringify({
-    stage, head, team: summary(team), pr: summary(pr), reason, detectedBy, nextHead, findings,
+    stage, head, localHead, team: summary(team), pr: summary(pr), reason, detectedBy, nextHead, findings,
   }));
 }
 
@@ -127,7 +127,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
           record({ stage: 'development', head: candidate.head, team: teamResult, pr: policy });
         }
         if (!policy?.findings.some(row => row.severity <= 1)) {
+          const localHead = candidate.head;
           ({ candidate, pull } = await publish(candidate, teamResult));
+          record({ stage: 'publication', head: candidate.head, localHead });
           policy = undefined;
         }
       }

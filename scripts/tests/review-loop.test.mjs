@@ -141,13 +141,15 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
   });
   assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
   assert.deepEqual(rounds.map(({ stage, head }) => [stage, head]), [
-    ['development', 'before'], ['repair', 'before'], ['development', 'after'], ['pull-request', 'after'],
+    ['development', 'before'], ['repair', 'before'], ['development', 'after'],
+    ['publication', 'after'], ['pull-request', 'after'],
   ]);
   assert.deepEqual(rounds[0].pr.findings, [policyFinding]);
   assert.equal(rounds[1].detectedBy, 'development');
   assert.equal(rounds[1].nextHead, result.head);
   assert.deepEqual(rounds[2].pr.findings, []);
-  assert.deepEqual(rounds[3].pr.findings, []);
+  assert.equal(rounds[3].localHead, after.head);
+  assert.deepEqual(rounds[4].pr.findings, []);
   assert.equal(result.status, 'verified');
 });
 test('both owner-decision reviewers receive the body for an already-published policy blocker', async () => {
