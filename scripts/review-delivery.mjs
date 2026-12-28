@@ -71,7 +71,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     return refs.find(entry => entry.ref === 'refs/heads/' + branch)?.object.sha;
   };
   const matchingPulls = async () => {
-    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
+    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch });
     const { data: pulls } = await request(api + '/pulls?' + query);
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
@@ -209,7 +209,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
           const [recovered] = await matchingPulls().catch(() => []);
           if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
           if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
-            throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+            if (!managedDraft(recovered) || recovered.user?.id !== owner.id || recovered.title !== title
+              || recovered.head?.sha !== previous || recovered.base?.sha !== base || recovered.base?.ref !== target) {
+              throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+            }
+            number = recovered.number;
+            await inspect(previous);
+            pin.pr = number;
+            throw new StaleEvidence('The recovered draft changed before independent review');
           }
           number = recovered.number;
         }
@@ -386,14 +393,20 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (finalStatus) return { status: finalStatus };
   if (managedDraft(snapshot)) {
     if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    const { data: promoted } = await request('/graphql', {
-      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-      variables: { id: snapshot.node_id },
-    });
-    if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-      throw new Error('GitHub did not mark the reviewed draft ready');
+    let promotionError;
+    try {
+      const { data: promoted } = await request('/graphql', {
+        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+        variables: { id: snapshot.node_id },
+      });
+      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+        throw new Error('GitHub did not confirm the reviewed draft was marked ready');
+      }
+    } catch (error) {
+      promotionError = error;
     }
     const { data: ready } = await request(path);
+    if (ready.draft && promotionError) throw promotionError;
     const changed = refreshStatus(ready);
     if (changed) {
       if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
