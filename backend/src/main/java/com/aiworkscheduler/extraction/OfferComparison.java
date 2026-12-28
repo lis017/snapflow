@@ -1,17 +1,23 @@
 package com.aiworkscheduler.extraction;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import jakarta.validation.Valid;
+import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -34,7 +40,15 @@ class OfferComparison {
     private static final Pattern REQUIREMENT = Pattern.compile(
             "^[\\t ]*(?:리뷰[\\t ]*조건|참여[\\t ]*조건|제출[\\t ]*조건|필수[\\t ]*조건)[\\t ]*[:：][\\t ]*([^\\r\\n]{1,160})$",
             Pattern.MULTILINE);
+    private static final int MAX_BODY_BYTES = 64 * 1024;
     private final Semaphore slots = new Semaphore(4);
+    private final Validator validator;
+    private final ObjectReader reader;
+
+    OfferComparison(Validator validator) {
+        this.validator = validator;
+        this.reader = new ObjectMapper().readerFor(Request.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
 
     record Offer(@NotBlank @Size(max = 120) String name, @NotBlank @Size(max = 2400) String source) {}
     record Request(@NotNull @Size(min = 2, max = 4) List<@NotNull @Valid Offer> offers) {}
@@ -45,9 +59,21 @@ class OfferComparison {
                     Fact<String> requirement) {}
     record Result(List<Compared> offers) {}
 
-    @PostMapping("/api/campaigns/offer-comparison")
-    ResponseEntity<Result> compare(@Valid @RequestBody Request request) {
-        if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+    @PostMapping(value = "/api/campaigns/offer-comparison", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<Result> compare(InputStream input) throws IOException {
+        byte[] body = input.readNBytes(MAX_BODY_BYTES + 1);
+        if (body.length > MAX_BODY_BYTES) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        Request request;
+        try {
+            request = reader.readValue(body);
+        } catch (IOException invalidJson) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        if (request == null || !validator.validate(request).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        if (!slots.tryAcquire()) return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", "1").cacheControl(CacheControl.noStore()).build();
         try {
             var offers = IntStream.range(0, request.offers().size()).mapToObj(index -> {
                 var offer = request.offers().get(index);

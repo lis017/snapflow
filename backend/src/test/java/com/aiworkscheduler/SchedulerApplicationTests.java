@@ -330,6 +330,12 @@ class SchedulerApplicationTests {
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture + " ".repeat(65_536)))
+                .andExpect(status().isPayloadTooLarge());
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture + " {}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(write(post("/api/campaigns/offer-comparison"), new MockHttpSession())
                 .contentType(MediaType.APPLICATION_JSON).content(fixture))
                 .andExpect(status().isUnauthorized());
