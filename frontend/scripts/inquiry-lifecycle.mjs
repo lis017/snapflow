@@ -17,9 +17,9 @@ async function fixture() {
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/auth/me")) return route.fulfill({ json: { email: "fixture@example.test" } });
-    if (path.endsWith("/campaigns")) {
-      return route.fulfill({ json: [{ id: 1, name: "합성 카드", status: "SELECTED",
-        visitDate: "2027-01-10", reviewDueDate: null, reapplyDate: null }] });
+    if (path.endsWith("/campaigns/page")) {
+      return route.fulfill({ json: { items: [{ id: 1, version: 0, name: "합성 카드", status: "SELECTED",
+        visitDate: "2027-01-10", reviewDueDate: null, reapplyDate: null }], nextBefore: null } });
     }
     if (path.endsWith("/schedule")) return route.fulfill({ json: [] });
     if (path.endsWith("/email-reminders")) return route.fulfill({ json: { enabled: false } });

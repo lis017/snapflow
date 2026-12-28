@@ -53,6 +53,8 @@ try {
   git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'core.autocrlf', 'false');
   write(repo, 'AGENTS.md', 'Use the fixture tests\n');
+  mkdirSync(join(repo, 'docs', 'measurements'), { recursive: true });
+  write(repo, 'docs/measurements/quick.md', 'Initial note\n');
   write(repo, 'value.mjs', 'export const value = 1;\n');
   const baseline = { metric: 'fixture-repeat-count', environment: 'node-fixture', runs: 3, values: [4, 4, 4], evidence: 'baseline.json' };
   const measurement = { ...baseline, values: [2, 2, 2], evidence: 'after.json' };
@@ -69,13 +71,14 @@ assert.ok(value > 0, 'A stored quantity must be positive');
     const task = join(queue, id);
     mkdirSync(task);
     git(repo, 'worktree', 'add', '-q', '--detach', worktree, base);
+    const file = level === 'quick' ? 'docs/measurements/quick.md' : 'value.mjs';
     const checks = level === 'quick' ? ['diff'] : ['node-test'];
     const kinds = level === 'quick' ? ['normal'] : ['normal', 'failure', 'boundary'];
     const spec = {
       id, goal: 'Verify quantity behavior', worktree, base, level, author: 'implementer',
       requirements: [{ id: 'quantity', text: 'Stored quantities stay positive' }],
       criteria: kinds.map(kind => ({ id: kind, kind, requirement: 'quantity', check: checks[0], expected: kind })),
-      scope: level === 'deep' ? ['value.mjs', 'after.json'] : ['value.mjs'], dependencies: [], resources: [],
+      scope: level === 'deep' ? [file, 'after.json'] : [file], dependencies: [], resources: [],
       budget: { verificationSeconds: 20, verificationRuns: id === 'retry-exhausted' ? 1 : 3 },
       ...(level === 'deep' && id !== 'missing-baseline' ? {
         baseline,
@@ -84,7 +87,8 @@ assert.ok(value > 0, 'A stored quantity must be positive');
     if (id === 'unmapped-request') spec.requirements.push({ id: 'second', text: 'Keep the second requirement' });
     json(task, 'task.json', spec);
     if (mode === 'guarded') gate('pin', task);
-    write(worktree, 'value.mjs', `export const value = ${['defect', 'retry-exhausted'].includes(id) ? -1 : 2};\n`);
+    write(worktree, file, level === 'quick' ? 'Updated note\n'
+      : `export const value = ${['defect', 'retry-exhausted'].includes(id) ? -1 : 2};\n`);
     if (id === 'deep') json(worktree, 'after.json', measurement);
     if (id === 'scope') write(worktree, 'value.test.mjs', '// unrelated change\n');
     git(worktree, 'add', '.');
@@ -98,7 +102,7 @@ assert.ok(value > 0, 'A stored quantity must be positive');
       gate('verify', task);
       if (id === 'policy-drift') write(home, 'AGENTS.md', 'Common fixture policy\n');
       if (id === 'stale') {
-        write(worktree, 'value.mjs', 'export const value = 3;\n');
+        write(worktree, file, 'Updated again\n');
         git(worktree, 'commit', '-qam', 'changed after verification');
       }
       if (['feature', 'deep', 'review-author', 'review-rejected', 'measurement-missing'].includes(id)) {

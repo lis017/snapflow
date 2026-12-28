@@ -128,10 +128,12 @@ try {
     page.setDefaultTimeout(7000);
     await page.route('**/*', route => new URL(route.request().url()).origin === baseURL
       ? route.continue() : route.abort());
+    const email = 'workspace@example.test';
+    const password = randomUUID();
     await page.goto('/', { timeout: 10_000 });
     await page.getByRole('button', { name: '새 계정 만들기', exact: true }).click();
-    await page.getByLabel('이메일', { exact: true }).fill('workspace@example.test');
-    await page.getByLabel('비밀번호', { exact: true }).fill(randomUUID());
+    await page.getByLabel('이메일', { exact: true }).fill(email);
+    await page.getByLabel('비밀번호', { exact: true }).fill(password);
     await page.getByRole('button', { name: '가입하고 시작하기', exact: true }).click();
     await page.getByRole('button', { name: '내 체험단', exact: true }).waitFor();
     console.log('PASS 독립 DB에서 합성 계정 가입');
@@ -140,7 +142,29 @@ try {
     const month = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit',
     }).format(new Date());
-    await verifyRegistration(page, month, { ticket: null, screenshot: null });
+    const saved = await verifyRegistration(page, month, { ticket: null, screenshot: null });
+
+    phase = 'logout';
+    const loginHeading = page.getByRole('heading', { name: '로그인', exact: true });
+    await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+    await loginHeading.waitFor();
+    const signedOut = await page.request.get('/api/auth/me');
+    assert.equal(signedOut.status(), 401, '로그아웃 후 서버 세션 확인은 HTTP 401이어야 함');
+    await page.reload({ timeout: 10_000 });
+    await loginHeading.waitFor();
+    console.log('PASS 로그아웃: 서버 세션 확인 HTTP 401, 새로고침 뒤 로그인 화면 유지');
+
+    phase = 'sign-in-again';
+    await page.getByLabel('이메일', { exact: true }).fill(email);
+    await page.getByLabel('비밀번호', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '로그인', exact: true }).click();
+    await page.getByRole('button', { name: '월간 일정', exact: true }).click();
+    const event = page.getByRole('listitem').filter({ hasText: saved.name });
+    await event.waitFor();
+    assert.equal(await event.count(), 1, '다시 로그인한 계정에 저장한 일정이 한 건 표시되어야 함');
+    assert.equal(await event.locator('time').getAttribute('datetime'), saved.date,
+      '다시 로그인한 뒤 수정한 방문일이 유지되어야 함');
+    console.log('PASS 재로그인: 저장한 월간 일정 1건과 수정한 방문일 확인');
     console.log('Browser workspace smoke passed.');
   }
 } catch (error) {
