@@ -370,8 +370,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
+    const updatedAt = Date.parse(pull.updated_at);
     const reviewRecordTime = Date.parse((await getReviewRecord())?.submitted_at);
-    const sameEvidence = evidenceHash(pull) === evidence;
+    const sameEvidence = Number.isFinite(updatedAt) && updatedAt <= mergedAt && evidenceHash(pull) === evidence;
     if (sameEvidence && Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
       return { status: 'manual-merge-timing-ambiguous', sha: pull.merge_commit_sha };
     }

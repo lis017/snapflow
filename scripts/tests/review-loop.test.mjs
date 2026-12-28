@@ -416,6 +416,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let failedSameBody = false;
   let submittedAt = '2026-01-01T00:00:00Z';
   let paginated = false;
+  let updatedAt = '2026-01-02T00:00:00Z';
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
@@ -441,7 +442,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
     return { data: { number: 8, state: merged ? 'closed' : 'open', draft, node_id: 'draft-id', mergeable_state: draft ? 'draft' : 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
-      merged, merged_at: '2026-01-02T00:00:00Z', merge_commit_sha: landed,
+      merged, merged_at: '2026-01-02T00:00:00Z', updated_at: updatedAt, merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
     } };
@@ -510,6 +511,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   liveBody = 'reviewed acceptance';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
+  updatedAt = '2026-01-02T00:10:00Z';
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-unverified', sha: landed });
+  updatedAt = '2026-01-02T00:00:00Z';
   submittedAt = '2026-01-02T00:00:00Z';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-timing-ambiguous', sha: landed });
