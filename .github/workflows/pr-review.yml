@@ -2,7 +2,7 @@ name: PR review evidence
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
 
 concurrency:
   group: pr-review-evidence-${{ github.event.number }}
