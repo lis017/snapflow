@@ -133,7 +133,9 @@ class SearchAnswer {
                     || OBVIOUS_IDENTIFIER.matcher(java.text.Normalizer.normalize(query, java.text.Normalizer.Form.NFKC)).find()) continue;
             unique.add(new Query(kind, query));
         }
-        return photo && unique.stream().noneMatch(query -> query.kind().equals("image")) ? List.of() : List.copyOf(unique);
+        if (photo && (!unique.stream().anyMatch(query -> query.kind().equals("image"))
+                || !unique.stream().anyMatch(query -> query.kind().equals("web")))) return List.of();
+        return List.copyOf(unique);
     }
 
     private static List<Section> sections(JsonNode draft, List<Source> sources) {

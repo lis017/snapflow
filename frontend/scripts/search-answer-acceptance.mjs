@@ -48,6 +48,8 @@ try {
   assert.equal(questions, 2);
   await page.getByLabel('검색 질문').fill('새 질문');
   assert.equal(await answer.count(), 0);
+  assert.equal(await page.getByLabel('참고 이미지 (선택)').inputValue(), '');
+  assert.equal(await submit.isDisabled(), true);
   console.log('SEARCH_ANSWER_UI image=1 consent=1 retry=1 partial=1 citations=1 stale=0 writes=0');
 } finally {
   await browser.close();

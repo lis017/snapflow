@@ -57,7 +57,7 @@ class SearchAnswerProviders {
     JsonNode plan(String question, String image) {
         return generate("Produce a JSON array of 1 to 4 objects with string fields query and kind. "
                 + "Kind is web or image. Break the question into distinct search topics. For a photo, "
-                + "derive useful visual keywords and include an image query. Never include private identifiers. "
+                + "derive useful visual keywords and include both an image query and a web query for textual evidence. Never include private identifiers. "
                 + "Keep every query within 140 characters.", question, image);
     }
 

@@ -24,6 +24,8 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const submitted = useRef(false);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     const statusRequest = new AbortController();
@@ -35,6 +37,14 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     return () => statusRequest.abort();
   }, [onSignedOut]);
 
+  function clearImage() {
+    if (imageInput.current) imageInput.current.value = '';
+    setImage(undefined);
+    setConsent(false);
+    setAnswer(undefined);
+    setError('');
+  }
+
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || !consent || !question.trim()) return;
@@ -44,6 +54,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     }
     const request = new AbortController();
     pending.current = request;
+    submitted.current = true;
     setBusy(true);
     setError('');
     setAnswer(undefined);
@@ -73,13 +84,22 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
         <p className="muted">질문과 사진에서 이름, 연락처와 같은 개인정보를 먼저 지워 주세요.</p>
         <label>검색 질문
           <textarea rows={3} required maxLength={500} value={question}
-            onChange={event => { setQuestion(event.target.value); setAnswer(undefined); setError(''); }} />
+            onChange={event => {
+              setQuestion(event.target.value);
+              setAnswer(undefined);
+              setError('');
+              if (submitted.current) {
+                clearImage();
+                submitted.current = false;
+              }
+            }} />
         </label>
         <label>참고 이미지 (선택)
-          <input type="file" accept="image/png,image/jpeg" onChange={event => {
-            setImage(event.target.files?.[0]); setAnswer(undefined); setError('');
+          <input ref={imageInput} type="file" accept="image/png,image/jpeg" onChange={event => {
+            setImage(event.target.files?.[0]); setConsent(false); setAnswer(undefined); setError('');
           }} />
         </label>
+        {image && <button type="button" onClick={clearImage}>사진 제거</button>}
         <label><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
           질문과 이미지가 Gemini에, 생성한 검색어가 Brave에 전송되는 데 동의합니다.
         </label>
