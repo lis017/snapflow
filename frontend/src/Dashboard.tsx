@@ -367,10 +367,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
           <div className="section-heading">
             <h1>내 체험단</h1>
             {editor === null && !extracting && <div className="campaign-actions">
+              <button className="primary" disabled={loading || loadingNext || Boolean(error)}
+                onClick={() => { setNotice(''); setExtracting(true); }}>스크린샷으로 등록</button>
               <button disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
-              <button className="primary" disabled={loading || loadingNext || Boolean(error)}
-                onClick={() => { setNotice(''); setExtracting(true); }}>AI로 등록</button>
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
