@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runQueue } from './run-task-queue.mjs';
+import { spawnStage, stageResult } from './stage-process.mjs';
 
 const execute = promisify(execFile);
 const prepare = fileURLToPath(new URL('./prepare-task-queue.mjs', import.meta.url));
@@ -27,7 +28,9 @@ const safePath = path => nonempty(path) && path.split('/').every(part =>
 const save = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 
-async function codexPlanner({ role, cwd, directory, name, prompt }) {
+export async function codexPlanner({ role, cwd, directory, name, prompt,
+  binary = process.env.CODEX_SESSION_BINARY || 'codex', timeoutMs = 120_000,
+}) {
   const schema = join(directory, name + '.schema.json');
   const output = join(directory, name + '.json');
   save(schema, schemas[role]);
@@ -35,13 +38,17 @@ async function codexPlanner({ role, cwd, directory, name, prompt }) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:OPENAI_API_KEY$|AZURE_OPENAI_API_KEY$|AWS_|GITHUB_TOKEN$|GH_TOKEN$)/i.test(key)));
   try {
-    const invoke = execute(process.env.CODEX_SESSION_BINARY || 'codex', ['-a', 'never', 'exec', '--ephemeral',
+    const child = spawnStage(binary, ['-a', 'never', 'exec', '--ephemeral',
       '--ignore-user-config', '--no-subagents', '--web-search', 'disabled', ...windows,
       '--sandbox', 'read-only', '--output-schema', schema, '--output-last-message', output, '-'],
-    { cwd, env, timeout: 120_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
-    invoke.child.stdin.on('error', () => { /* The child exit is reported by invoke. */ });
-    invoke.child.stdin.end(prompt, 'utf8');
-    await invoke;
+    { cwd, env, stdio: ['pipe', 'ignore', 'ignore'] });
+    const completion = stageResult(child, timeoutMs);
+    child.stdin.on('error', () => { /* The child exit is reported by stageResult. */ });
+    child.stdin.end(prompt, 'utf8');
+    const result = await completion;
+    if (result.timedOut) throw Object.assign(new Error('Planning stage timed out'), { code: 'timeout' });
+    if (result.status !== 0) throw Object.assign(new Error('Planning stage failed'),
+      { code: result.launchError ?? result.signal ?? result.status });
     return JSON.parse(readFileSync(output, 'utf8'));
   } catch (error) {
     throw new Error(name + ' Codex invocation failed (' + (error.code ?? error.signal ?? error.name) + ')');

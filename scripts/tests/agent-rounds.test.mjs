@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runAgentRounds } from '../agent-rounds.mjs';
+import { codexPlanner, runAgentRounds } from '../agent-rounds.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 const task = { id: 'value', goal: 'Return the value 2', scope: ['value.mjs'] };
@@ -118,4 +118,21 @@ test('rejects case-only task scope overlap when Git ignores case', async t => {
       ] };
     },
   }), /overlapping/u);
+});
+
+test('the planner deadline stops a CLI that ignores SIGTERM', { skip: process.platform === 'win32' }, async t => {
+  const { parent, cwd } = fixture(t);
+  const binary = join(parent, 'noncooperative-codex');
+  const marker = join(cwd, 'planner.pid');
+  writeFileSync(binary, [
+    '#!' + process.execPath,
+    'const { writeFileSync } = require("node:fs");',
+    'process.on("SIGTERM", () => {});',
+    'writeFileSync("planner.pid", String(process.pid));',
+    'setInterval(() => {}, 1000);',
+  ].join('\n'), { mode: 0o755 });
+  await assert.rejects(codexPlanner({ role: 'discover', cwd, directory: parent, name: 'deadline',
+    prompt: 'Inspect the synthetic repository', binary, timeoutMs: 1000 }), /invocation failed \(timeout\)/u);
+  const pid = Number(readFileSync(marker, 'utf8'));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
