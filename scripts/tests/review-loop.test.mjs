@@ -536,6 +536,7 @@ test('authentication source remains protected in mixed-purpose directories', asy
     'backend/src/main/java/com/aiworkscheduler/account/AccountController.java',
     'backend/src/main/java/com/aiworkscheduler/account/TokenDigest.java',
     'frontend/src/lib/authClient.ts',
+    'Jenkinsfile', 'render.yaml', 'fly.toml', 'deployment/app.tf',
   ]) {
     assert.equal(isSensitive(path), true, path);
   }
