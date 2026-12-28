@@ -164,7 +164,7 @@ function assess(directory, action = 'status') {
   }
   const pin = optional(join(directory, 'pin.json'));
   const { policyReviewVersion, ...originalPin } = pin ?? {};
-  must(pin && digest(originalPin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
+  must(pin && (policyReviewVersion === undefined || policyReviewVersion === 1) && digest(originalPin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
   if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
   const current = optional(join(directory, 'verification.json'));
   if (git(worktree, 'status', '--porcelain')) return report('blocked', 'Commit candidate changes first');
@@ -270,7 +270,9 @@ if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || 
     next: next.map(task => task.id) }));
 } else if (action === 'spec') {
   const info = context(realpathSync(where));
-  must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
+  const { policyReviewVersion, ...originalPin } = read(join(where, 'pin.json'));
+  must((policyReviewVersion === undefined || policyReviewVersion === 1)
+    && digest(originalPin) === digest(info.pinned), 'Task spec or policy changed');
   const { goal, requirements, criteria, scope, budget, baseline } = info.spec;
   console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline }, null, 2));
 } else {
