@@ -16,12 +16,13 @@ const confirmation = '(?:잡혔어요|정했습니다|정해졌습니다|배정�
 const dateEnding = new RegExp('^\\s*(?:입니다|로\\s*' + confirmation + ')?' + endOfStatement, 'u');
 const listStart = '^\\s*(?:[-*•]\\s*)?';
 const patterns = roles.map((role) => {
-  const cue = '(?<![\\p{L}\\p{N}])(?:' + cues[role] + ')(?:은|는|이|가|을|를|로|과|와)?(?![\\p{L}\\p{N}])';
+  const cue = '(?<![\\p{L}\\p{N}])(?:' + cues[role] + ')';
   return {
     role,
-    anywhere: new RegExp(cue, 'u'),
-    before: new RegExp(listStart + cue + '\\s*[:：]?\\s*$', 'u'),
-    after: new RegExp('^\\s*(?:은|는|이|가)?\\s*' + cue + '\\s*(?:입니다|' + confirmation + ')' + endOfStatement, 'u'),
+    anywhere: new RegExp(cue + '(?:입니다|은|는|이|가|을|를|로|과|와)?(?![\\p{L}\\p{N}])', 'u'),
+    before: new RegExp(listStart + cue + '(?:은|는|이|가)?\\s*[:：]?\\s*$', 'u'),
+    after: new RegExp('^\\s*(?:은|는|이|가)?\\s*' + cue
+      + '\\s*(?:입니다|로\\s*' + confirmation + ')' + endOfStatement, 'u'),
   };
 });
 const partialDate = /(?<![0-9])(?:[0-9]{1,2}[ \t]*월[ \t]*[0-9]{1,2}[ \t]*일|[0-9]{1,2}[./-][0-9]{1,2})(?![0-9])/g;
