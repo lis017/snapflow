@@ -232,6 +232,42 @@ if (id === 'stalled') {
   assert.equal(rows.fresh.status, 'ready', rows.fresh.reason);
 });
 
+test('queue CLI retains the candidate and quarantine when a Git write times out', async t => {
+  const { root, repo, base } = fixture(t);
+  git(repo, 'switch', '-qc', 'task/write-timeout');
+  const queue = join(root, 'queue');
+  const task = join(queue, 'git-write');
+  mkdirSync(task, { recursive: true });
+  writeFileSync(join(task, 'task.json'), JSON.stringify({
+    id: 'git-write', goal: 'Exercise a timed-out Git hook', worktree: repo, base, level: 'quick', author: 'fixture',
+    requirements: [{ id: 'result', text: 'Modify the fixture README' }],
+    criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'Clean diff' }],
+    scope: ['README.md'], resources: [], dependencies: [],
+    budget: { verificationSeconds: 30, verificationRuns: 2, workerSeconds: 150, tokens: 100, repairs: 0 },
+  }));
+  assert.equal(run(repo, [script('task-completion'), 'pin', task]).status, 0);
+  const hooks = join(root, 'hooks');
+  mkdirSync(hooks);
+  const hook = join(hooks, 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\nexec node -e ' + "'setTimeout(() => {}, 17000)'" + ' >/dev/null 2>&1\n');
+  chmodSync(hook, 0o755);
+  git(repo, 'config', 'core.hooksPath', hooks);
+  const launcher = join(root, 'worker.mjs');
+  writeFileSync(launcher, 'import { appendFileSync } from "node:fs"; appendFileSync("README.md", "synthetic worker\\n");'
+    + 'console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:2,output_tokens:1}}));');
+  const env = { ...process.env, CODEX_SESSION_BINARY: process.execPath, CODEX_SESSION_ENTRY: launcher };
+  const args = [script('run-task-queue'), queue, '1', '120'];
+  const result = run(repo, args, env);
+  assert.equal(result.status, 1, result.stderr);
+  const [row] = JSON.parse(result.stdout).tasks;
+  assert.match(row.reason, /Git stage stopped; cleanup unconfirmed/);
+  assert.equal(existsSync(join(task, 'worker-recovery.json')), true);
+  const replay = run(repo, args, env);
+  assert.equal(replay.status, 1, replay.stderr);
+  assert.equal(JSON.parse(replay.stdout).tasks[0].workerCalls, 1);
+  assert.match(readFileSync(join(repo, 'README.md'), 'utf8'), /synthetic worker/);
+});
+
 test('verification budget, batch deferral and independent review use distinct outcomes', async t => {
   const { root, repo, base } = fixture(t);
   const queue = join(root, 'queue');

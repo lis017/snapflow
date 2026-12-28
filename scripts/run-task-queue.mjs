@@ -177,9 +177,23 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 15) throw new Error('Concurrency must be 1–15');
   const lease = acquireQueueLease(queue);
   const childEnv = { ...process.env, ...lease.env };
-  const writeGit = (cwd, ...args) => execFileSync(process.execPath, [childEntry, '--git', ...args], {
-    cwd, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 15000,
-  });
+  const writeGit = (cwd, recovery, head, ...args) => {
+    writeFileSync(recovery, JSON.stringify({ phase: 'git', head }) + '\n', { flag: 'wx' });
+    let cleanupKnown = true;
+    try {
+      return execFileSync(process.execPath, [childEntry, '--git', ...args], {
+        cwd, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 15000,
+      });
+    } catch (error) {
+      if (error.code === 'ETIMEDOUT' || error.signal) {
+        cleanupKnown = false;
+        throw new Error('Git stage stopped; cleanup unconfirmed; inspect the worktree and hook processes');
+      }
+      throw error;
+    } finally {
+      if (cleanupKnown) rmSync(recovery);
+    }
+  };
   const start = performance.now();
   const batchUntil = Date.now() + runSeconds * 1000;
   const active = new Map();
@@ -248,10 +262,10 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
                 persist();
                 throw new Error('Worker returned no implementation changes');
               }
-              writeGit(spec.worktree, 'add', '-A', '--', ...changes);
+              writeGit(spec.worktree, workerRecovery, head, 'add', '-A', '--', ...changes);
               pending.tree = git(spec.worktree, 'write-tree');
               persist();
-              writeGit(spec.worktree, 'commit', '-m', 'work: ' + spec.id);
+              writeGit(spec.worktree, workerRecovery, head, 'commit', '-m', 'work: ' + spec.id);
             } else if (!pending.tree || stopIfOutOfScope(spec).length
               || git(spec.worktree, 'show', '-s', '--format=%P %T', head) !== pending.head + ' ' + pending.tree) {
               throw new Error('Candidate HEAD changed before the worker result could be committed');
