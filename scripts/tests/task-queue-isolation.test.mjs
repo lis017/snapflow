@@ -55,7 +55,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   ]);
   const upperCaseScope = readTaskPolicy(repo, base, ['DOMAIN/result.mjs']);
   assert.deepEqual(upperCaseScope, readTaskPolicy(repo, base,
-    process.platform === 'win32' ? ['domain/result.mjs'] : ['missing/result.mjs']));
+    ['win32', 'darwin'].includes(process.platform) ? ['domain/result.mjs'] : ['missing/result.mjs']));
   const spec = (id, path, resources = [], dependsOn = []) => ({
     id, goal: 'Update a synthetic file', requestIds: [id], level: 'auto', author: 'fixture',
     requirements: [{ id: 'result', text: 'Write a fixture value' }],
@@ -80,7 +80,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   for (const [update, reason] of [
     [draft => draft.requests.push('missing'), /Unassigned requests/],
     [draft => { delete draft.requests; }, /Declare unique request IDs/],
-    [draft => { draft.tasks[1].scope = [process.platform === 'win32' ? 'DOMAIN' : 'domain']; }, /Overlapping write scopes/],
+    [draft => { draft.tasks[1].scope = [['win32', 'darwin'].includes(process.platform) ? 'DOMAIN' : 'domain']; }, /Overlapping write scopes/],
     [draft => { draft.tasks[0].dependsOn = ['second']; }, /Dependency cycle/],
     [draft => { draft.tasks[0].dependencies = ['f'.repeat(40)]; }, /missing from the batch base/],
   ]) {

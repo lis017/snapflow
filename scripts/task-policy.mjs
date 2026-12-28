@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 
+const foldsCase = process.platform === 'win32' || process.platform === 'darwin';
+const matchPath = path => foldsCase ? path.normalize('NFC').toLowerCase() : path;
 const windowsAlias = part => /[. ]$|~[0-9]+(?:\.|$)|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 
 export function isTaskScopePath(path) {
@@ -9,8 +11,8 @@ export function isTaskScopePath(path) {
 }
 
 export function sameWriteScope(left, right) {
-  const first = process.platform === 'win32' ? left.toLowerCase() : left;
-  const second = process.platform === 'win32' ? right.toLowerCase() : right;
+  const first = matchPath(left);
+  const second = matchPath(right);
   return first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
 }
 
@@ -21,12 +23,12 @@ export function readTaskPolicy(cwd, base, scope) {
   const files = git('ls-tree', '-r', '-z', '--name-only', base).split('\0')
     .filter(path => names.includes(posix.basename(path)));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
-    .filter(directory => directory === '.' || scope.some(path => process.platform === 'win32'
+    .filter(directory => directory === '.' || scope.some(path => foldsCase
       ? sameWriteScope(directory, path) : path === directory
         || path.startsWith(directory + '/') || directory.startsWith(path + '/')))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
-  if (process.platform === 'win32' && new Set(directories.map(path => path.toLowerCase())).size !== directories.length) {
-    throw new Error('The pinned Git tree contains ambiguous Windows policy paths');
+  if (foldsCase && new Set(directories.map(matchPath)).size !== directories.length) {
+    throw new Error('The pinned Git tree contains ambiguous paths on a case-insensitive filesystem');
   }
   const rules = [];
   for (const directory of directories) {
