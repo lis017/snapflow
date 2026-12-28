@@ -35,11 +35,11 @@ class OfferComparison {
     private static final Pattern DEADLINE = label("(?:신청|지원)\\h*마감(?:일)?");
     private static final Pattern REQUIREMENT = label("(?:리뷰|참여|제출|필수)\\h*조건");
     private static final Pattern TIME_LINE = Pattern.compile(
-            "^(?:(?:[0-9]{1,2} *[:시])|(?:오전|오후) *[0-9]|정오|자정).*$");
-    private static final Pattern VALUE_PREFIX = Pattern.compile("^(?:[0-9?+−₩]|미정|없음|공지 예정).*$");
+            "^(?:(?:[0-9]{1,2} *[:：시])|(?:오전|오후) *[0-9]|정오|자정).*$");
+    private static final Pattern LABEL_DECORATION = Pattern.compile("[*_~﹡﹏“”‘’ ]*");
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
     private static final Pattern DATE_AND_TIME = Pattern.compile(
-            "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2}))?");
+            "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2})[:：]([0-9]{2}))?");
     private static final Pattern LINES = Pattern.compile("[^\\r\\n\\x{000B}\\x{000C}\\x{0085}\\x{2028}\\x{2029}]+");
     private static final Pattern COPY_MARKS = Pattern.compile(
             "[\\p{Cf}\\x{034F}\\x{115F}\\x{1160}\\x{2800}\\x{3164}\\x{FFA0}\\x{FE00}-\\x{FE0F}]");
@@ -56,7 +56,7 @@ class OfferComparison {
 
     record Offer(@NotBlank @Size(max = 120) String name, @NotBlank @Size(max = 2400) String source) {}
     record Request(@NotNull @Size(min = 2, max = 4) List<@NotNull @Valid Offer> offers) {}
-    enum State { SUPPORTED, MISSING, CONFLICT }
+    enum State { SUPPORTED, MISSING, CONFLICT, REVIEW }
     record Evidence(String quote, int start, int end) {}
     record Fact<T>(T value, State state, List<Evidence> evidence) {}
     record Compared(int number, String name, Fact<Integer> costWon, Fact<String> deadline,
@@ -152,11 +152,11 @@ class OfferComparison {
             var known = pattern.matcher(label);
             if (!known.lookingAt()) continue;
             String suffix = label.substring(known.end()).strip();
-            if (!suffix.isEmpty() && !VALUE_PREFIX.matcher(suffix).matches()) continue;
-            String valueText = delimiter >= 0 && suffix.isEmpty() ? line.substring(delimiter + 1) : "";
+            boolean exactLabel = LABEL_DECORATION.matcher(suffix).matches();
+            String valueText = delimiter >= 0 && exactLabel ? line.substring(delimiter + 1) : "";
             int evidenceEnd = original.end();
             if (pattern == DEADLINE && index + 1 < lines.size() && date(valueText) != null
-                    && !normalizedValue(valueText).contains(":")) {
+                    && firstColon(normalizedValue(valueText)) < 0) {
                 var following = lines.get(index + 1);
                 String time = normalizedValue(following.group());
                 if (TIME_LINE.matcher(time).matches()) {
@@ -173,7 +173,7 @@ class OfferComparison {
         if (choices.isEmpty()) return new Fact<>(null, State.MISSING, unparsed == null ? List.of() : List.of(unparsed));
         if (choices.size() == 1) {
             var only = choices.entrySet().iterator().next();
-            if (unparsed != null) return new Fact<>(null, State.CONFLICT, List.of(only.getValue(), unparsed));
+            if (unparsed != null) return new Fact<>(null, State.REVIEW, List.of(only.getValue(), unparsed));
             return new Fact<>(only.getKey(), State.SUPPORTED, List.of(only.getValue()));
         }
         return new Fact<>(null, State.CONFLICT, choices.values().stream().limit(2).toList());

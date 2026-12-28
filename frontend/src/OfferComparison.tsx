@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from './api';
 
-type Fact = { value: string | number | null; state: 'SUPPORTED' | 'MISSING' | 'CONFLICT'; evidence: { quote: string }[] };
+type Fact = { value: string | number | null; state: 'SUPPORTED' | 'MISSING' | 'CONFLICT' | 'REVIEW'; evidence: { quote: string }[] };
 type Compared = { number: number; name: string; costWon: Fact; deadline: Fact; requirement: Fact };
 type Offer = { name: string; source: string };
 
 const sourceLimit = 2400;
 const empty = () => ({ name: '', source: '' });
 
+const unresolvedLabels = {
+  MISSING: '확인 필요',
+  CONFLICT: '서로 다른 조건 확인 필요',
+  REVIEW: '원문 확인 필요',
+} as const;
+
 function FactValue({ fact, currency = false }: { fact: Fact; currency?: boolean }) {
-  const label = fact.state === 'MISSING' ? '확인 필요' : fact.state === 'CONFLICT' ? '서로 다른 조건 확인 필요'
-    : currency ? Number(fact.value).toLocaleString('ko-KR') + '원' : String(fact.value);
+  const value = currency ? Number(fact.value).toLocaleString('ko-KR') + '원' : String(fact.value);
+  const label = fact.state === 'SUPPORTED' ? value : unresolvedLabels[fact.state];
   return <>{label}{fact.evidence.map(({ quote }) => <small key={quote}> · {quote}</small>)}</>;
 }
 
@@ -86,6 +92,7 @@ export function OfferComparison({ onSignedOut }: { onSignedOut: () => void }) {
     {error && <p role="alert" className="error">{error}</p>}
     {result && <section aria-label="공지 비교 결과">
       <p role="status">공지 {result.length}개 비교 결과</p>
+      <p className="muted">근거가 표시된 항목을 원문과 대조해 주세요.</p>
       {result.map((item) => <article key={item.number}>
         <h3>{item.name}</h3>
         <dl>
