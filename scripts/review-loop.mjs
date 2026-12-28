@@ -134,7 +134,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     }
     const outsideTeamRepair = teamResult?.blocked && canRepair
       && teamResult.findings.some(row => row.severity < 2 && !canRepair(row.path));
-    if (failedCheck || outsideTeamRepair) pull = await readPublished?.(candidate.head);
+    if (failedCheck || outsideTeamRepair) pull = readProposal ? await readProposal() : await readPublished?.(candidate.head);
     const { team, pr } = failedCheck || outsideTeamRepair
       ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
