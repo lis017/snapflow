@@ -55,6 +55,10 @@ if (scope !== 'frontend') {
   }
 }
 
+if (scope === 'all') {
+  run('backend', 'java', ['../scripts/ci/CoreTestEvidence.java', 'target/surefire-reports']);
+}
+
 if (scope !== 'backend') {
   if (scope === 'all') run('frontend', 'npm', ['ci', '--no-audit', '--no-fund']);
   run('frontend', 'node', ['scripts/train-device-dates.mjs', '--check']);
