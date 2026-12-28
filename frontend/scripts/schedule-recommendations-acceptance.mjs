@@ -16,7 +16,10 @@ try {
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { email: 'fixture@example.test' } });
     if (url.pathname === '/api/campaigns/page') return route.fulfill({ json: { items: [], nextBefore: null } });
     if (url.pathname === '/api/campaigns/email-reminders') return route.fulfill({ json: { enabled: false } });
-    if (url.pathname === '/api/campaigns/schedule') return route.fulfill({ json: [] });
+    if (url.pathname === '/api/campaigns/schedule') return route.fulfill({ json: [{
+      campaignId: 6, campaignName: '합성 월간 일정', status: 'SELECTED', type: 'VISIT',
+      date: url.searchParams.get('month') + '-01',
+    }] });
     if (url.pathname === '/api/campaigns/recommendations') {
       requested.push(url.searchParams.get('theme'));
       if (requested.length === 1) return route.fulfill({ status: 503 });
@@ -33,14 +36,16 @@ try {
   await page.goto(base.href);
   await page.getByRole('button', { name: '월간 일정', exact: true }).click();
   await page.getByRole('heading', { name: '월간 일정' }).waitFor();
-  const region = page.getByRole('region', { name: '이번 주 먼저 확인할 일정' });
+  const region = page.getByRole('region', { name: '앞으로 7일 먼저 확인할 일정' });
   await region.getByRole('alert').waitFor();
+  await page.getByText('합성 월간 일정', { exact: true }).waitFor();
   await region.getByRole('button', { name: '추천 다시 받기' }).click();
   await region.getByText('합성 리뷰 일정').waitFor();
   await region.getByText('리뷰 마감 · 2026-12-31 (오늘)', { exact: true }).waitFor();
   await region.getByLabel('추천 종류').selectOption('VISIT');
   await region.getByRole('status').getByText('해당 기간에 추천할 일정이 없습니다.', { exact: true }).waitFor();
   await page.getByRole('heading', { name: '월간 일정' }).waitFor();
+  await page.getByText('합성 월간 일정', { exact: true }).waitFor();
   assert.deepEqual(requested, ['ALL', 'ALL', 'VISIT']);
   console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 writes=0');
 } finally {

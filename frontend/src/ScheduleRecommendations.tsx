@@ -33,7 +33,7 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
 
   return <section className="panel schedule-list" aria-labelledby="schedule-recommendations">
     <div className="section-heading">
-      <h2 id="schedule-recommendations">이번 주 먼저 확인할 일정</h2>
+      <h2 id="schedule-recommendations">앞으로 7일 먼저 확인할 일정</h2>
     </div>
     <label htmlFor="recommendation-theme">추천 종류</label>
     <select id="recommendation-theme" value={theme}
