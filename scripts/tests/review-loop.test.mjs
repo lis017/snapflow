@@ -1064,6 +1064,8 @@ test('a posted review cannot yield a verified receipt after main advances or its
   let remoteBase = base;
   let superseded = false;
   let unavailableAfterPosting = false;
+  let lostResponse = false;
+  let savedReview;
   const request = async (path, input, method) => {
     if (path.includes('/git/ref/heads/main')) {
       if (unavailableAfterPosting && remoteBase !== base) throw new Error('GitHub request failed (503)');
@@ -1075,7 +1077,13 @@ test('a posted review cannot yield a verified receipt after main advances or its
       superseded = true;
       return { data: { id: 12 } };
     }
-    if (input) { remoteBase = 'c'.repeat(40); return { data: { id: 12 } }; }
+    if (path.includes('/reviews?')) return { data: [savedReview] };
+    if (input) {
+      remoteBase = 'c'.repeat(40);
+      savedReview = { id: 12, user: { id: 19 }, state: 'COMMENTED', commit_id: head, body: input.body };
+      if (lostResponse) throw new Error('GitHub response lost');
+      return { data: { id: 12 } };
+    }
     return { data: { number: 24, state: 'open', body: 'Acceptance evidence',
       base: { ref: 'main', sha: base, repo: { full_name: repo } }, head: { ref: 'feat/test', sha: head, repo: { full_name: repo } } } };
   };
@@ -1086,6 +1094,12 @@ test('a posted review cannot yield a verified receipt after main advances or its
   superseded = false;
   unavailableAfterPosting = true;
   await assert.rejects(flow.receipt(head), /503/);
+  assert.equal(superseded, true);
+  remoteBase = base;
+  superseded = false;
+  unavailableAfterPosting = false;
+  lostResponse = true;
+  await assert.rejects(flow.receipt(head), CandidateMoved);
   assert.equal(superseded, true);
 });
 

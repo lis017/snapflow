@@ -234,20 +234,38 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(head);
       if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed after review');
-      const { data } = await request(api + '/pulls/' + number + '/reviews', {
-        commit_id: head, event: 'COMMENT', body: reviewRecord(head, base, reviewedEvidence),
-      });
-      if (!Number.isSafeInteger(data.id) || data.id < 1) throw new Error('GitHub did not record the two-bot review');
+      const path = api + '/pulls/' + number + '/reviews';
+      const body = reviewRecord(head, base, reviewedEvidence);
+      let review;
+      try {
+        ({ data: review } = await request(path, { commit_id: head, event: 'COMMENT', body }));
+        if (!Number.isSafeInteger(review?.id) || review.id < 1) {
+          throw new Error('GitHub did not record the two-bot review');
+        }
+      } catch (error) {
+        review = undefined;
+        try {
+          for (let page = 1; !review; page++) {
+            const { data, more } = await request(path + '?per_page=100&page=' + page);
+            review = data.find(row => row.user?.id === owner.id && row.commit_id === head
+              && row.state === 'COMMENTED' && row.body === body && Number.isSafeInteger(row.id) && row.id > 0);
+            if (!more) break;
+          }
+        } catch {
+          throw error;
+        }
+        if (!review) throw error;
+      }
       try {
         await baseCurrent();
         const recorded = await inspect(head);
         if (evidenceHash(recorded) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed while recording the review');
       } catch (error) {
-        await request(api + '/pulls/' + number + '/reviews/' + data.id,
+        await request(path + '/' + review.id,
           { body: '현재 PR과 검수 근거의 일치를 확인할 수 없어 이 검수 기록은 효력을 잃었습니다.' }, 'PUT');
         throw error;
       }
-      return { evidence: reviewedEvidence, review: data.id };
+      return { evidence: reviewedEvidence, review: review.id };
     },
   };
 }
