@@ -89,14 +89,14 @@ function notifyLocalOwner(issue, description) {
     issue.path + ':' + issue.line, description.message, description.impact, description.reproduction,
   ].filter(Boolean).map(value => value.replaceAll(String.fromCharCode(0), '').slice(0, 220)).join('\n');
   const popup = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-    '$null = (New-Object -ComObject WScript.Shell).Popup($env:SNAPFLOW_REVIEW_LOCAL_NOTICE, 60, "SnapFlow 검수 알림", 48)'],
+    '$ErrorActionPreference = [System.Management.Automation.ActionPreference]::Stop; $null = (New-Object -ComObject WScript.Shell).Popup($env:SNAPFLOW_REVIEW_LOCAL_NOTICE, 60, "SnapFlow 검수 알림", 48)'],
   { detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, SNAPFLOW_REVIEW_LOCAL_NOTICE: message } });
   return new Promise(resolve => {
     popup.once('error', () => {
       console.error('Windows 검수 알림을 표시할 수 없습니다.');
       resolve(false);
     });
-    popup.once('spawn', () => { popup.unref(); resolve(true); });
+    popup.once('close', code => resolve(code === 0));
   });
 }
 
