@@ -53,8 +53,9 @@ test('routed batch previews independent groups, rejects overlaps and passes base
     { path: 'AGENTS.md', content: 'Common policy' },
     { path: 'domain/AGENTS.override.md', content: 'Domain policy' },
   ]);
-  assert.deepEqual(readTaskPolicy(repo, base, ['DOMAIN/result.mjs']),
-    readTaskPolicy(repo, base, ['domain/result.mjs']));
+  const upperCaseScope = readTaskPolicy(repo, base, ['DOMAIN/result.mjs']);
+  assert.deepEqual(upperCaseScope, readTaskPolicy(repo, base,
+    process.platform === 'win32' ? ['domain/result.mjs'] : ['missing/result.mjs']));
   const spec = (id, path, resources = [], dependsOn = []) => ({
     id, goal: 'Update a synthetic file', requestIds: [id], level: 'auto', author: 'fixture',
     requirements: [{ id: 'result', text: 'Write a fixture value' }],
