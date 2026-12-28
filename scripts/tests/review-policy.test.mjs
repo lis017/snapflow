@@ -198,6 +198,9 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.ok(ids.includes('reminder-worker-claim'));
     const rulePaths = worktree.rulePathsFor(worktree.initial.head);
     assert.deepEqual(rulePaths(reminder), [reminder, extraction]);
+    const diff = worktree.diff(worktree.initial.head, 0);
+    assert.ok(diff.includes('-class ReviewFixture'));
+    assert.ok(diff.includes('+class ReviewFixture'));
     const policyBase = openPolicyBase(workspace, base);
     for (const role of ['team', 'pr']) {
       const finding = { ...stale, path: reminder, ruleId: 'relative-anchor' };

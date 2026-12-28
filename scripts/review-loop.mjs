@@ -246,7 +246,8 @@ export function openReviewWorktree(workspace, baseRef) {
   let anchor = original;
   const base = git('merge-base', commit(baseRef), original).trim();
   const changed = head => new Set(splitPaths(git('diff', '--name-only', '--no-renames', '-z', base, head, '--')));
-  const diff = (head, context = 3) => git('diff', '--no-ext-diff', '--no-textconv', '--unified=' + context, base, head, '--');
+  const diff = (head, context = 3) => git('diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+    '--unified=' + context, base, head, '--');
   const rulePathsFor = head => renamedPolicyPaths(cwd, base, head);
   const editable = splitPaths(git('diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', base, original, '--'))
     .filter(path => /^(backend\/src\/main\/java\/.*\.java|(?:frontend|ops-vue)\/src\/.*\.(?:ts|tsx|vue|css))$/.test(path)
