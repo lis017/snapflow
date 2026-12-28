@@ -213,7 +213,14 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
           const [recovered] = await matchingPulls().catch(() => []);
           if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
           if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
-            throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+            if (!managedDraft(recovered) || recovered.user?.id !== owner.id || recovered.title !== title
+              || recovered.head?.sha !== previous || recovered.base?.sha !== base || recovered.base?.ref !== target) {
+              throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+            }
+            number = recovered.number;
+            await inspect(previous);
+            pin.pr = number;
+            throw new StaleEvidence('The recovered draft changed before independent review');
           }
           number = recovered.number;
         }
