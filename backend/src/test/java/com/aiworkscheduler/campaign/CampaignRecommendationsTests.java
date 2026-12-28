@@ -59,6 +59,7 @@ class CampaignRecommendationsTests {
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.asOf").value("2026-12-31"))
                 .andExpect(jsonPath("$.through").value("2027-01-06"))
+                .andExpect(jsonPath("$.refreshAfterMs").value(86_400_000))
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].theme").value("REVIEW"))
                 .andExpect(jsonPath("$.items[1].theme").value("VISIT"))

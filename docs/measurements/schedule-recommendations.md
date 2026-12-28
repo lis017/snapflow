@@ -14,3 +14,5 @@ cd backend
 ```
 
 프런트엔드는 Vite preview를 루프백으로 열고 `SMOKE_BASE_URL`과 `BROWSER_EXECUTABLE`로 `node scripts/schedule-recommendations-acceptance.mjs`를 실행한다.
+
+서버가 서울 자정까지 남은 시간을 응답에 포함한다. 기기 시계가 앞선 모바일 합성 환경에서 서버 기준 갱신 직후 기간이 다음 날로 바뀌는지 확인한다.

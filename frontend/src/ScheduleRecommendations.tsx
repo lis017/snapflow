@@ -3,61 +3,50 @@ import { ApiError, api, eventLabels } from './api';
 
 type Theme = keyof typeof eventLabels;
 type Item = { campaignId: number; name: string; theme: Theme; date: string; daysRemaining: number };
-type Response = { asOf: string; through: string; items: Item[] };
+type Response = { asOf: string; through: string; refreshAfterMs: number; items: Item[] };
 const themes = ['ALL', 'REVIEW', 'VISIT', 'REAPPLY'] as const;
 const dayMs = 24 * 60 * 60 * 1000;
-const seoulOffsetMs = 9 * 60 * 60 * 1000;
-
-function seoulDay(now: number) {
-  return Math.floor((now + seoulOffsetMs) / dayMs);
-}
 
 export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => void }) {
   const [theme, setTheme] = useState<(typeof themes)[number]>('ALL');
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<Response | null>(null);
   const [failed, setFailed] = useState(false);
-  const [day, setDay] = useState(() => seoulDay(Date.now()));
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-
-    function checkDay() {
-      clearTimeout(timer);
-      const now = Date.now();
-      const currentDay = seoulDay(now);
-      if (currentDay !== day) {
-        setResult(null);
-        setFailed(false);
-        setDay(currentDay);
-      }
-      const nextMidnight = (currentDay + 1) * dayMs - seoulOffsetMs;
-      timer = setTimeout(checkDay, nextMidnight - now);
-    }
-
-    checkDay();
-    document.addEventListener('visibilitychange', checkDay);
-    window.addEventListener('focus', checkDay);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', checkDay);
-      window.removeEventListener('focus', checkDay);
-    };
-  }, [day]);
-
   useEffect(() => {
     const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expiry = Number.POSITIVE_INFINITY;
+    function refresh() {
+      if (request.signal.aborted) return;
+      request.abort();
+      setResult(null);
+      setFailed(false);
+      setRetry(value => value + 1);
+    }
+    function resume() {
+      if (!document.hidden && performance.now() >= expiry) refresh();
+    }
     api<Response>('/campaigns/recommendations?theme=' + theme, { signal: request.signal })
       .then((value) => {
-        if (!request.signal.aborted && seoulDay(Date.now()) === day) setResult(value);
+        if (request.signal.aborted) return;
+        setResult(value);
+        const ttl = Number.isFinite(value.refreshAfterMs) ? value.refreshAfterMs : 60_000;
+        const delay = Math.max(250, Math.min(dayMs, ttl));
+        expiry = performance.now() + delay;
+        timer = setTimeout(refresh, delay);
       })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-        else if (seoulDay(Date.now()) === day) setFailed(true);
+        else setFailed(true);
       });
-    return () => request.abort();
-  }, [theme, retry, onSignedOut, day]);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      request.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [theme, retry, onSignedOut]);
 
   function select(next: (typeof themes)[number]) {
     if (next === theme) return;

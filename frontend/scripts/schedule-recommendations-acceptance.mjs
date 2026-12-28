@@ -9,7 +9,8 @@ const requested = [];
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
   page.setDefaultTimeout(8_000);
-  await page.clock.install({ time: new Date('2026-12-31T14:59:55Z') });
+  await page.clock.install({ time: new Date('2026-12-31T15:01:00Z') });
+  let serverDayChanged = false;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -25,8 +26,9 @@ try {
       requested.push(url.searchParams.get('theme'));
       if (requested.length === 1) return route.fulfill({ status: 503 });
       return route.fulfill({ json: {
-        asOf: requested.length > 3 ? '2027-01-01' : '2026-12-31',
-        through: requested.length > 3 ? '2027-01-07' : '2027-01-06',
+        asOf: serverDayChanged ? '2027-01-01' : '2026-12-31',
+        through: serverDayChanged ? '2027-01-07' : '2027-01-06',
+        refreshAfterMs: serverDayChanged ? 86_400_000 : 60_000,
         items: requested.at(-1) === 'VISIT' ? [] : [{
           campaignId: 5, name: '합성 리뷰 일정', theme: 'REVIEW', date: '2026-12-31', daysRemaining: 0,
         }],
@@ -48,7 +50,9 @@ try {
   await region.getByRole('status').getByText('해당 기간에 추천할 일정이 없습니다.', { exact: true }).waitFor();
   await page.getByRole('heading', { name: '월간 일정' }).waitFor();
   await page.getByText('합성 월간 일정', { exact: true }).waitFor();
-  await page.clock.fastForward(6000);
+  assert.equal(await page.evaluate(() => new Date().getUTCHours()), 15);
+  serverDayChanged = true;
+  await page.clock.fastForward(60_000);
   await region.getByText('2027-01-01 ~ 2027-01-07 · 날짜가 가까운 일정순', { exact: true }).waitFor();
   assert.deepEqual(requested, ['ALL', 'ALL', 'VISIT', 'VISIT']);
   console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 midnight_refresh=1 writes=0');

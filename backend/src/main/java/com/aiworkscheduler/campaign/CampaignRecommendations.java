@@ -10,8 +10,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -47,12 +49,12 @@ class CampaignRecommendations {
     }
 
     record Item(long campaignId, String name, Theme theme, LocalDate date, long daysRemaining) {}
-    record Result(LocalDate asOf, LocalDate through, List<Item> items) {}
+    record Result(LocalDate asOf, LocalDate through, long refreshAfterMs, List<Item> items) {}
 
     @GetMapping("/api/campaigns/recommendations")
     ResponseEntity<Result> recommend(@AuthenticationPrincipal AccountPrincipal user,
                                      @RequestParam(defaultValue = "ALL") Theme theme) {
-        LocalDate today = LocalDate.now(clock.withZone(SEOUL));
+        LocalDate today = ZonedDateTime.now(clock.withZone(SEOUL)).toLocalDate();
         LocalDate end = today.plusDays(WINDOW_DAYS - 1);
         List<Theme> active = theme == Theme.ALL
                 ? Arrays.stream(Theme.values()).filter(type -> type != Theme.ALL).toList() : List.of(theme);
@@ -60,7 +62,10 @@ class CampaignRecommendations {
                 .sorted(Comparator.comparing(Item::date)
                         .thenComparingInt(item -> item.theme().tieOrder).thenComparingLong(Item::campaignId))
                 .limit(LIMIT).toList();
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Result(today, end, items));
+        var nextMidnight = today.plusDays(1).atStartOfDay(SEOUL).toInstant();
+        long refreshAfterMs = Math.max(250, Duration.between(clock.instant(), nextMidnight).toMillis());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new Result(today, end, refreshAfterMs, items));
     }
 
     private List<Item> eligible(long owner, Theme theme, LocalDate from, LocalDate through) {
