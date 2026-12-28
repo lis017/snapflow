@@ -107,8 +107,8 @@ class ReminderLifecycleTests extends ReminderIntegrationSupport {
 
 
     @ParameterizedTest(name = "Retry-After {0} -> retry second {1}")
-    @CsvSource({"120,120", "1,60", "malformed,60", "999999999999999999999,-1"})
-    void providerRateLimitRespectsRetryAfterAndKeepsDeliveryKey(String retryAfter, long retryAt) throws Exception {
+    @CsvSource({"120,120,0", "120,121,900", "1,60,0", "malformed,60,0", "999999999999999999999,-1,0"})
+    void providerRateLimitRespectsRetryAfterAndKeepsDeliveryKey(String retryAfter, long retryAt, long responseMillis) throws Exception {
         var owner = account();
         preference(owner, true);
         create(owner, campaign("visitDate", "2026-12-28", "SELECTED"));
@@ -132,11 +132,12 @@ class ReminderLifecycleTests extends ReminderIntegrationSupport {
                     .andRespond(withSuccess("{\"id\":\"fixture-message\"}", MediaType.APPLICATION_JSON));
         }
 
+        at(due.plusMillis(responseMillis).toString());
         scheduler.sendDue();
         if (retryAt < 0) {
             assertEquals("FAILED", jobs.lock(id).orElseThrow().state());
         } else {
-            long probe = retryAt > 60 ? 60 : retryAt - 1;
+            long probe = responseMillis == 0 && retryAt > 60 ? 60 : retryAt - 1;
             at(due.plusSeconds(probe).toString());
             scheduler.sendDue();
             verify(mail, times(1).description("no request before retry eligibility")).send(any());
