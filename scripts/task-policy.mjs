@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 
 export function sameWriteScope(left, right) {
@@ -11,12 +11,8 @@ export function readTaskPolicy(cwd, base, scope) {
   const options = { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   const git = (...args) => execFileSync('git', args, options);
   const names = ['AGENTS.override.md', 'AGENTS.md'];
-  const discovery = spawnSync('git', ['grep', '-Ilz', '--no-textconv', '-e', '.', base, '--',
-    ...names.map(name => ':(glob)**/' + name)], options);
-  if (discovery.error) throw discovery.error;
-  if (discovery.status === 1) return { base, rules: [] };
-  if (discovery.status !== 0) throw new Error('Unable to locate policy documents at the pinned base');
-  const files = discovery.stdout.split('\0').filter(Boolean).map(entry => entry.slice(base.length + 1));
+  const files = git('ls-tree', '-r', '-z', '--name-only', base).split('\0')
+    .filter(path => names.includes(posix.basename(path)));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
     .filter(directory => directory === '.' || scope.some(path => sameWriteScope(directory, path)))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
