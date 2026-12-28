@@ -81,9 +81,9 @@ class SearchAnswerProviders {
         for (JsonNode row : results) {
             if (hits.size() == 4) break;
             String url = safeUrl(row.path("url").asText());
-            String title = bounded(row.path("title").asText(), 180);
+            String title = bounded(text(row.path("title")), 180);
             if (url.isEmpty() || title.isBlank()) continue;
-            String snippet = bounded(row.path("description").asText(), 350);
+            String snippet = bounded(text(row.path("description")), 350);
             String imageUrl = image ? safeUrl(row.path("properties").path("url").asText()) : "";
             hits.add(new Hit(query.kind(), title, url, snippet, imageUrl));
         }
@@ -127,6 +127,10 @@ class SearchAnswerProviders {
         } catch (IllegalArgumentException ignored) {
             return "";
         }
+    }
+
+    private static String text(JsonNode node) {
+        return node.isTextual() ? node.textValue() : "";
     }
 
     private static String bounded(String value, int maximum) {

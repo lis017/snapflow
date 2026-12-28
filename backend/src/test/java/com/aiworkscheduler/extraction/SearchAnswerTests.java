@@ -73,7 +73,7 @@ class SearchAnswerTests {
                 new SearchAnswerProviders.Hit("web", "원문", "https://example.test/web", "", "")));
         when(providers.find(new SearchAnswer.Query("image", "실패"))).thenThrow(new IllegalStateException());
         when(providers.answer(anyString(), anyList())).thenReturn(json.readTree("""
-                [{"text":"잘못된 답변","sourceIds":[0]},{"text":null,"sourceIds":[1]}]
+                [{"text":"잘못된 답변","sourceIds":[0]},{"text":null,"sourceIds":[1]},{"text":"본문 근거 없음","sourceIds":[1]}]
                 """));
         var endpoint = new SearchAnswer(providers, 1);
         try {
@@ -91,9 +91,11 @@ class SearchAnswerTests {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);
         when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
-                [{"kind":"web","query":"관리법"},{"kind":"image","query":"꽃"}]
+                [{"kind":"web","query":"관리법"},{"kind":"image","query":"꽃"},{"kind":"web","query":"실패"}]
                 """));
-        when(providers.find(new SearchAnswer.Query("web", "관리법"))).thenThrow(new IllegalStateException());
+        when(providers.find(new SearchAnswer.Query("web", "실패"))).thenThrow(new IllegalStateException());
+        when(providers.find(new SearchAnswer.Query("web", "관리법"))).thenReturn(List.of(
+                new SearchAnswerProviders.Hit("web", "합성 관리법 출처", "https://example.test/web", "토양 표면이 마르면 물을 주세요.", "")));
         when(providers.find(new SearchAnswer.Query("image", "꽃"))).thenReturn(List.of(
                 new SearchAnswerProviders.Hit("image", "합성 근거", "https://example.test/source", "", "https://example.test/photo")));
         when(providers.answer(anyString(), anyList())).thenReturn(json.readTree("""
@@ -116,7 +118,7 @@ class SearchAnswerTests {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);
         when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
-                [{"kind":"web","query":null},{"kind":"image","query":5},{"kind":"web","query":"fixture@example.test"}]
+                [{"kind":"web","query":null},{"kind":"image","query":5},{"kind":"web","query":"fixture@example.test"},{"kind":"web","query":"010.1234.5678"}]
                 """));
         var endpoint = new SearchAnswer(providers, 1);
         try {

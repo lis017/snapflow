@@ -42,7 +42,7 @@ try {
   await page.getByRole('alert').getByText('검색 한도에 도달했습니다.', {exact:false}).waitFor();
   await submit.click();
   const answer = page.getByRole('region', { name: '웹·이미지 검색 답변' });
-  await answer.getByText('합성 관리법', {exact:false}).waitFor();
+  await answer.locator('p').filter({hasText:'합성 관리법'}).waitFor();
   assert.equal(await answer.getByRole('link', {name:'출처 1'}).getAttribute('href'), '#answer-source-1');
   assert.equal(await answer.getByRole('link', {name:'이미지 열기'}).getAttribute('href'), 'https://example.test/photo');
   assert.equal(questions, 2);

@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @RestController
 class SearchAnswer {
     private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
-            "@|(?:[+]?[0-9][ -]?){8,}[0-9]");
+            "@|(?:\\p{Nd}[\\p{Zs}().+\\-]*+){8,}\\p{Nd}");
 
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
@@ -113,7 +113,7 @@ class SearchAnswer {
         if (sources.isEmpty()) return new Answer(failures > 0 ? "unavailable" : "empty", List.of(), List.of());
         List<Section> sections;
         try {
-            sections = sections(providers.answer(question, sources), sources.size());
+            sections = sections(providers.answer(question, sources), sources);
         } catch (RuntimeException failure) {
             sections = List.of();
         }
@@ -130,13 +130,13 @@ class SearchAnswer {
             String query = queryNode.textValue().strip();
             if ((!kind.equals("web") && !kind.equals("image")) || query.isBlank() || query.length() > 140
                     || query.codePoints().anyMatch(Character::isISOControl)
-                    || OBVIOUS_IDENTIFIER.matcher(query).find()) continue;
+                    || OBVIOUS_IDENTIFIER.matcher(java.text.Normalizer.normalize(query, java.text.Normalizer.Form.NFKC)).find()) continue;
             unique.add(new Query(kind, query));
         }
         return photo && unique.stream().noneMatch(query -> query.kind().equals("image")) ? List.of() : List.copyOf(unique);
     }
 
-    private static List<Section> sections(JsonNode draft, int size) {
+    private static List<Section> sections(JsonNode draft, List<Source> sources) {
         if (draft == null || !draft.isArray() || draft.size() > 5) return List.of();
         var result = new ArrayList<Section>();
         for (var item : draft) {
@@ -146,15 +146,21 @@ class SearchAnswer {
             var refs = item.path("sourceIds");
             if (text.isBlank() || text.length() > 600 || !refs.isArray() || refs.isEmpty() || refs.size() > 6) continue;
             var ids = new LinkedHashSet<Integer>();
+            boolean hasTextEvidence = false;
             for (var ref : refs) {
-                if (ref.isIntegralNumber() && ref.canConvertToInt() && ref.intValue() >= 1 && ref.intValue() <= size) {
-                    ids.add(ref.intValue());
+                if (ref.isIntegralNumber() && ref.canConvertToInt() && ref.intValue() >= 1 && ref.intValue() <= sources.size()) {
+                    int id = ref.intValue();
+                    var source = sources.get(id - 1);
+                    if ("web".equals(source.kind()) && source.snippet() != null && !source.snippet().isBlank()) {
+                        hasTextEvidence = true;
+                    }
+                    ids.add(id);
                 } else {
                     ids.clear();
                     break;
                 }
             }
-            if (!ids.isEmpty()) result.add(new Section(text, List.copyOf(ids)));
+            if (hasTextEvidence && !ids.isEmpty()) result.add(new Section(text, List.copyOf(ids)));
         }
         return result;
     }

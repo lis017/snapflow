@@ -25,7 +25,7 @@ class SearchAnswerProvidersTests {
         http.expect(requestTo("https://api.search.brave.com/res/v1/web/search?q=care%20tips&count=4&search_lang=ko&country=kr&safesearch=strict"))
                 .andExpect(header("X-Subscription-Token", "fixture"))
                 .andRespond(withSuccess("""
-                        {"web":{"results":[{"url":"https://example.test/web","title":"Web result"}]}}
+                        {"web":{"results":[{"url":"https://example.test/web","title":"Web result","description":null}]}}
                         """, MediaType.APPLICATION_JSON));
         http.expect(requestTo("https://api.search.brave.com/res/v1/images/search?q=flower&count=4&search_lang=ko&country=kr&safesearch=strict"))
                 .andRespond(withSuccess("""
@@ -36,7 +36,9 @@ class SearchAnswerProvidersTests {
                         """, MediaType.APPLICATION_JSON));
 
         assertEquals(0, providers.plan("question", "data:image/png;base64,AA==").size());
-        assertEquals("https://example.test/web", providers.find(new SearchAnswer.Query("web", "care tips")).getFirst().url());
+        var web = providers.find(new SearchAnswer.Query("web", "care tips")).getFirst();
+        assertEquals("https://example.test/web", web.url());
+        assertEquals("", web.snippet());
         var image = providers.find(new SearchAnswer.Query("image", "flower"));
         assertEquals(1, image.size());
         assertEquals("https://example.test/image.png", image.getFirst().imageUrl());
