@@ -46,6 +46,12 @@ try {
     await fields.getByLabel('공지 내용', { exact: true }).fill(offer.source);
   }
   const submit = page.getByRole('button', { name: '공지 비교', exact: true });
+  const firstName = page.getByRole('group', { name: '공지 1', exact: true }).getByLabel('이름', { exact: true });
+  await firstName.fill('   ');
+  await submit.click();
+  await page.getByText('공백만으로 입력할 수 없습니다.', { exact: false }).waitFor();
+  assert.equal(compares, 0);
+  await firstName.fill(fixture.offers[0].name);
   const firstSource = page.getByRole('group', { name: '공지 1', exact: true }).getByLabel('공지 내용', { exact: true });
   await firstSource.fill(fixture.offers[0].source + '합'.repeat(2400) + '\n본인 부담금: 5,000원');
   await page.getByText('공지 전체가 2,400자를 넘습니다.', { exact: false }).waitFor();

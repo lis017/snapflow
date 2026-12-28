@@ -33,7 +33,13 @@ export function OfferComparison({ onSignedOut }: { onSignedOut: () => void }) {
 
   async function compare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (tooLong || offers.some(({ name, source }) => !name.trim() || !source.trim())) return;
+    if (tooLong) return;
+    const invalidIndex = offers.findIndex(({ name, source }) => !name.trim() || !source.trim());
+    if (invalidIndex !== -1) {
+      const field = !offers[invalidIndex].name.trim() ? '이름' : '공지 내용';
+      setError(`공지 ${invalidIndex + 1}의 ${field}을 공백만으로 입력할 수 없습니다.`);
+      return;
+    }
     const active = new AbortController();
     request.current?.abort();
     request.current = active;

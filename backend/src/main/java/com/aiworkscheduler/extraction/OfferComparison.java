@@ -38,7 +38,7 @@ class OfferComparison {
             "^[\\t ]*(?:신청|지원)[\\t ]*마감(?:일)?[\\t ]*[:：][\\t ]*([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})[\\t ]*$",
             Pattern.MULTILINE);
     private static final Pattern REQUIREMENT = Pattern.compile(
-            "^[\\t ]*(?:리뷰[\\t ]*조건|참여[\\t ]*조건|제출[\\t ]*조건|필수[\\t ]*조건)[\\t ]*[:：][\\t ]*([^\\r\\n]+)$",
+            "^[\\t ]*(?:리뷰[\\t ]*조건|참여[\\t ]*조건|제출[\\t ]*조건|필수[\\t ]*조건)[\\t ]*[:：][\\t ]*(.+)$",
             Pattern.MULTILINE);
     private static final int MAX_BODY_BYTES = 64 * 1024;
     private final Semaphore slots = new Semaphore(4);
