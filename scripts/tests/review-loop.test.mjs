@@ -402,6 +402,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let ready = false;
   let merged = false;
   let landedTree = 'same-verified-tree';
+  let draft = false;
+  let promotions = 0;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let removeReviewDuringCI = false;
@@ -419,7 +421,15 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
       state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
-    assert.equal(body, undefined, 'Readiness must never write to GitHub');
+    if (path === '/graphql') {
+      assert.equal(draft, true);
+      assert.match(body.query, /markPullRequestReadyForReview/);
+      assert.equal(body.variables.id, 'draft-id');
+      draft = false;
+      promotions++;
+      return { data: { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } } };
+    }
+    assert.equal(body, undefined, 'Readiness must never merge or rewrite GitHub branches');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
     if (path.endsWith('/jobs')) {
@@ -435,7 +445,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], updated_at: '2026-01-01T00:00:00Z', status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
       conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
-    return { data: { number: 8, state: merged ? 'closed' : 'open', mergeable_state: 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
+    return { data: { number: 8, state: merged ? 'closed' : 'open', draft, node_id: 'draft-id', mergeable_state: draft ? 'draft' : 'clean', changed_files: 1, body: liveBody, title: 'Review demo',
       merged, merged_at: '2026-01-02T00:00:00Z', merge_commit_sha: landed,
       head: { sha: remoteHead, ref: 'feat/demo', repo: { full_name: repo } },
       base: { sha: base, ref: 'main', repo: { full_name: repo } },
@@ -504,6 +514,19 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   landedTree = 'different-tree';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-mismatch', sha: landed, reviewedTreeMatches: false });
+  merged = false;
+  draft = true;
+  liveBody = 'reviewed draft\n<!-- snapflow-managed-draft -->';
+  receipt.evidence = createHash('sha256').update(liveBody).digest('hex');
+  protectedFile = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'owner-required');
+  protectedFile = false;
+  ready = false;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  assert.equal(promotions, 0);
+  ready = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  assert.equal(promotions, 1);
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {
@@ -560,7 +583,11 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
     if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: head } }] };
     if (path.includes('/pulls?')) return { data: hasPull ? [pull] : [] };
-    if (path.endsWith('/pulls') && input) { hasPull = true; created++; return { data: pull }; }
+    if (path.endsWith('/pulls') && input) {
+      assert.equal(input.draft, true);
+      Object.assign(pull, { body: input.body, draft: input.draft });
+      hasPull = true; created++; return { data: pull };
+    }
     assert.ok(path.endsWith('/pulls/24'));
     return { data: pull };
   };
@@ -569,7 +596,7 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
     { base, initial }, base, { request: ownerRequests(request), pin, push: () => assert.fail('The exact candidate branch is already published') });
   const pin = {};
   const first = await open(pin);
-  assert.deepEqual(await first.readProposal(), { number: null, body });
+  assert.deepEqual(await first.readProposal(), { number: null, body: body + '\n\n<!-- snapflow-managed-draft -->' });
   assert.equal((await first.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   const alert = await first.alertHead(head);
   assert.equal(alert.head, head);
@@ -582,6 +609,7 @@ test('a new delivery resumes the matching branch or existing PR without rewritin
   assert.equal((await retry.publish(initial, { head, findings: [], blocked: false })).pull.number, 24);
   assert.equal(created, 1);
   pull.body = body + '\nChanged acceptance criteria';
+  pull.draft = false;
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
   pull.body = null;
   await assert.rejects(retry.publish(initial, { head, findings: [], blocked: false }), /evidence changed before publication/);
@@ -640,13 +668,14 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
     '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
   ].join('\n');
   let remote = previous;
+  let remoteBody = body;
   let pushes = 0;
   const request = async (path, input) => {
     if (path.includes('/git/ref/heads/main')) return { data: { object: { sha: base } } };
     if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: remote } }] };
     if (path.includes('/pulls?')) return { data: [] };
-    if (input) return { data: { number: 24, head: { sha: remote }, base: { sha: base } } };
-    return { data: { number: 24, state: 'open', body, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+    if (input) { remoteBody = input.body; return { data: { number: 24, head: { sha: remote }, base: { sha: base } } }; }
+    return { data: { number: 24, state: 'open', body: remoteBody, base: { ref: 'main', sha: base, repo: { full_name: repo } },
       head: { ref: branch, sha: remote, repo: { full_name: repo } } } };
   };
   const flow = await openDelivery({ repo, recipient: 'owner', branch, title: 'Resume', body },
@@ -1049,6 +1078,7 @@ test('a PR created despite a lost response is reused only at the reviewed head',
       if (path.includes('/pulls?')) return { data: created ? [pull] : [] };
       if (path.endsWith('/pulls') && input) {
         assert.equal(created, false);
+        Object.assign(pull, { body: input.body, draft: input.draft });
         created = true;
         throw new Error('GitHub response lost');
       }

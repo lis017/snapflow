@@ -8,6 +8,8 @@ import { githubRequest } from './review-alert.mjs';
 import { reviewPacket } from './team-review.mjs';
 
 const reviewRecord = (head, base, evidence) => ['SnapFlow two-bot review', head, base, evidence].join('\n');
+const draftMarker = '<!-- snapflow-managed-draft -->';
+export const managedDraft = pull => Boolean(pull.draft && pull.body?.includes(draftMarker));
 const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest('hex');
 const waitingCI = status => ['checks-pending', 'ci-evidence-missing'].includes(status);
 const sha = /^[a-f0-9]{40}$/;
@@ -41,7 +43,8 @@ function gitPush(cwd, repo, branch, head, previous) {
 }
 
 export async function openDelivery(spec, worktree, base, { request = githubRequest(), push = gitPush, pin = {} } = {}) {
-  const { repo, recipient, target = 'main', title, body } = spec;
+  const { repo, recipient, target = 'main', title } = spec;
+  const body = typeof spec.body === 'string' ? spec.body + '\n\n' + draftMarker : spec.body;
   let number = spec.pr ?? pin.pr;
   if (!repository.test(repo) || target !== 'main' || !sha.test(base) || worktree.base !== base
     || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(recipient)
@@ -75,7 +78,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || pull.draft) throw new CandidateMoved('PR is closed or draft');
+    if (pull.state !== 'open' || (pull.draft && !managedDraft(pull))) throw new CandidateMoved('PR is closed or draft');
     if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
@@ -133,7 +136,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || current.draft || current.head.sha !== candidate
+        if (current.state !== 'open' || (current.draft && !managedDraft(current)) || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -197,7 +200,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
         let created;
         try {
-          ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body }));
+          ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body, draft: true }));
           if (!Number.isSafeInteger(created?.number) || created.number < 1) {
             throw new Error('GitHub did not return the created PR');
           }
@@ -347,7 +350,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     return { status: reviewedTreeMatches ? 'manual-merge-observed' : 'manual-merge-mismatch',
       sha: pull.merge_commit_sha, reviewedTreeMatches };
   };
-  const sameCandidate = data => data.state === 'open' && !data.draft && data.base.repo.full_name === repo
+  const sameCandidate = data => data.state === 'open' && (!data.draft || managedDraft(data)) && data.base.repo.full_name === repo
     && data.base.ref === 'main' && data.base.sha === base && data.head.sha === head
     && data.head.repo?.full_name === repo;
   const refreshStatus = data => {
@@ -372,14 +375,27 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (!more) break;
   }
   if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
-  if (pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (!managedDraft(pull) && pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
   const ci = await requiredCI(request, api, pull, base, head, evidence);
   if (ci.status !== 'ci-passed') return ci;
   if (!await hasReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
-  if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (managedDraft(snapshot)) {
+    if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
+    const { data: promoted } = await request('/graphql', {
+      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+      variables: { id: snapshot.node_id },
+    });
+    if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+      throw new Error('GitHub did not mark the reviewed draft ready');
+    }
+    const { data: ready } = await request(path);
+    const changed = refreshStatus(ready);
+    if (changed) return { status: changed };
+    if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
