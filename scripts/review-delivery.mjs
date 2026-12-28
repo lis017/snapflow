@@ -78,8 +78,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
   };
-  const acceptsDraft = pull => !pull.draft || managedDraft(pull)
-    || (spec.deferMerge !== true && spec.pr === pull.number);
+  const acceptsDraft = pull => !pull.draft || managedDraft(pull);
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
     if (pull.state !== 'open' || !acceptsDraft(pull)) throw new CandidateMoved('PR is closed or draft');
