@@ -128,13 +128,23 @@ function prepareBatch(manifest, outputParent) {
   return { queue, tasks: prepared };
 }
 
-const [manifest, output, ...extra] = process.argv.slice(2);
-if (!manifest || !output || extra.length) {
-  console.error('Usage: node scripts/prepare-task-queue.mjs MANIFEST EXISTING_OUTPUT_PARENT');
+const [manifest, output, mode, ...extra] = process.argv.slice(2);
+if (!manifest || !output || (mode !== undefined && mode !== '--run') || extra.length) {
+  console.error('Usage: node scripts/prepare-task-queue.mjs MANIFEST EXISTING_OUTPUT_PARENT [--run]');
   process.exitCode = 2;
 } else {
   try {
-    console.log(JSON.stringify(prepareBatch(manifest, output), null, 2));
+    const batch = prepareBatch(manifest, output);
+    console.log(JSON.stringify(batch, null, 2));
+    if (mode === '--run') {
+      const runner = fileURLToPath(new URL('./run-task-queue.mjs', import.meta.url));
+      const result = spawnSync(process.execPath, [runner, batch.queue, '2', '3600'], {
+        stdio: 'inherit',
+        windowsHide: true,
+      });
+      if (result.error) throw result.error;
+      process.exitCode = result.status ?? 1;
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

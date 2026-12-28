@@ -318,6 +318,14 @@ test('prepares a batch and runs independent tasks before their dependent', async
   assert.match(submit('nested', [task('alpha')], repo).stderr, /outside Git repositories/);
   assert.equal(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
 
+  writeFileSync(manifest, JSON.stringify({ id: 'launch', base, tasks: [{ ...task('alpha'), level: 'external' }] }));
+  const launched = spawnSync(process.execPath, [prepare, manifest, root, '--run'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(launched.status, 1, launched.stderr);
+  const reportPath = join(root, 'batch-launch', 'queue', 'report.json');
+  const launchedReport = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.deepEqual(launchedReport.counts, { 'approval-needed': 1 });
+  assert.equal(launchedReport.tasks[0].workerCalls, 0);
+
   const batch = [task('after', ['alpha', 'beta']), task('alpha'), task('beta')];
   const result = submit('valid', batch);
   assert.equal(result.status, 0, result.stderr);
