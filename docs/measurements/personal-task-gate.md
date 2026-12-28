@@ -2,21 +2,37 @@
 
 ## 여러 작업을 한 번에 준비하기
 
-저장소에서 작업 목록 JSON을 하나 작성한다. 기존 `task.json` 예시에서 `worktree`와
+여러 자연어 요청을 받은 Codex가 원래 요구에 ID를 붙이고, 검증 가능한 단위로 나눠
+저장소 밖에 작업 목록 JSON을 만든다. 각 작업에 수정 범위, 공통 자원, 정상·실패·경계
+조건, 선행 작업을 지정한다. 작업마다 다음 단계가 필요한 이유는 요구사항에 적는다.
+정책 해석이 필요하거나 요구가 충돌하면 영향을 받는 작업만 대기시킨다.
+
+작업 목록은 기존 `task.json` 예시에서 `worktree`와
 `base`를 뺀 객체를 작업별로 `tasks`에 넣는다. 배치 최상위에는 고유한
-`id`, 작업들이 공유하는 전체 40자리 기준 커밋 `base`, `tasks` 배열을 둔다.
+`id`, 작업들이 공유하는 전체 40자리 기준 커밋 `base`, 요청 ID 배열 `requests`와
+`tasks`를 둔다. 각 작업의 `requestIds`는 실제 담당하는 요청을 가리킨다.
 예를 들어 `provider`와 `independent`의 `dependsOn`은 빈 배열로 두고,
 `consumer`에는 `"dependsOn": ["provider"]`를 적는다. 같은 DB나 포트를 쓰는
 작업에 동일한 `resources` 이름을 넣으면 동시에 실행되지 않는다.
 
 ```powershell
+$manifest = 'C:/path/to/batch.json'
+node scripts/prepare-task-queue.mjs --plan $manifest
+if ($LASTEXITCODE -ne 0) { throw '작업 계획을 확인하세요' }
 $queueHome = Join-Path $env:LOCALAPPDATA 'SnapFlowTaskQueues'
 New-Item -ItemType Directory -Force -Path $queueHome | Out-Null
-$batch = node scripts/prepare-task-queue.mjs C:/path/to/batch.json $queueHome | ConvertFrom-Json
+$batch = node scripts/prepare-task-queue.mjs $manifest $queueHome | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw '작업 큐 준비 실패' }
 node scripts/run-task-queue.mjs $batch.queue 3 3600
 Get-Content -LiteralPath (Join-Path $batch.queue 'report.json') -Raw
 ```
+
+미리보기의 `waves`는 자원과 선행 작업을 반영해 함께 시작할 수 있는 작업 묶음이다.
+실제 큐는 동시성·시간 예산과 작업별 상태를 계속 다시 판단한다. 요청이 누락되거나,
+두 작업이 같은 파일이나 부모·자식 경로를 소유하거나, 필요한 SHA가 배치 기준 커밋에
+포함되지 않았으면 작업 트리를 만들기 전에 중단한다. 공통 파일은 한 작업에 맡긴다.
+후속 코드가 선행 변경을 읽어야 하면 해당 변경을 통합한 SHA로 새 배치를 준비한다.
+기존 `requests` 없는 목록은 기존 방식으로 준비할 수 있다.
 
 준비 명령은 의존성 ID와 순환을 검사하고 `queue/<배치 ID>/<작업 ID>` 브랜치와
 전용 worktree를 만든다. 모든 작업의 `pin`을 마친 뒤에만 `batch-<배치 ID>/queue`를
@@ -71,6 +87,10 @@ node scripts/task-completion.mjs batch /path/to/queue
 ```
 
 자동 실행은 별도 Codex 작업자와 읽기 전용 검토자를 실행한다. 작업자는 허용 범위 안에서만 수정하고, 큐가 변경 경로를 확인해 커밋한다. 기계 검증과 독립 검토가 모두 통과한 후보만 완료로 집계한다. 실패하면 이전 판정을 전달해 제한 횟수 내에서 수정한다. 승인 대기와 실패가 다른 독립 작업을 막지 않는다. 단순 작업은 지정 검사만 수행한다.
+
+작업자는 등록한 수정 범위에 맞는 저장소 지침을, 검토자는 실제 변경 경로에 맞는 지침을
+받는다. 정책은 배치 기준 커밋에서 읽고 경로와 함께 전달한다. 같은 디렉터리에 비어
+있지 않은 `AGENTS.override.md`가 있으면 해당 파일을 적용한다.
 
 Herdr 탭에서는 같은 명령을 실행한다. 기본 동시성 3, 최대 15다. 요청한 실행 시간까지 새 작업을 배정하며 이미 시작한 검증의 종료는 기다린다. 토큰은 세션 로거의 실제 사용량으로 집계하고 다음 모델 호출 전에 한도를 확인한다. 한 번의 응답 중 한도를 넘길 수 있으며 사용량을 읽지 못하면 다음 호출을 보류한다. 프로세스가 멈추면 같은 큐 명령을 다시 실행한다. 새 큐의 `run.lock`과 `queue-activity.sqlite`는 큐의 지속 상태 파일이다. 시작할 때 기존 감독 프로세스와 하위 작업의 SQLite 잠금을 확인한다. 이전 하위 작업이 끝나면 파일 삭제 없이 다시 실행할 수 있다. 이전 버전의 PID 텍스트 잠금을 가진 큐를 옮길 때는 기존 감독 프로세스와 하위 작업이 모두 종료됐음을 확인한 뒤 PID 파일을 별도로 보관한다.
 

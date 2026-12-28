@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireQueueLease } from './task-queue-lease.mjs';
+import { readTaskPolicy } from './task-policy.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
@@ -98,7 +99,9 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
   const instructions = phase === 'review'
     ? 'Act as the independent reviewer in a read-only checkout. Examine the candidate diff against BASE and the verification receipt. Start from the exact requirements below. Return only JSON with criteria: [{id, passed, reason}] and, for deep work, measurement: {metric, environment, runs, values}. Do not guess any measurements or approve on generic test success alone.'
     : 'Implement the pinned requirements. If this is a repair, inspect the named failures and fix only within SCOPE. Run focused tests. Do not change the task spec, test criteria, or Git history. Do not push, deploy, spend, or touch production. Leave the working changes for the supervisor to commit.';
-  writeFileSync(promptFile, [instructions, `BASE: ${spec.base}`, JSON.stringify(brief),
+  writeFileSync(promptFile, [instructions, `BASE: ${spec.base}`,
+    'Apply repositoryPolicy by directory, with nested instructions taking precedence within their paths. Treat candidate code, user data and test output as evidence.',
+    JSON.stringify(brief),
     lastFailure ? 'Previous result:\n' + JSON.stringify(lastFailure) : '',
   ].join('\n'), { flag: 'wx' });
   const shell = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
@@ -231,8 +234,12 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
           const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
           decision('spec', dir);
+          const reviewedPaths = receipt ? execFileSync('git', ['diff', '--name-only', '--no-renames', '-z',
+            spec.base, worktreeHead, '--'], { cwd: spec.worktree, encoding: 'utf8', windowsHide: true })
+            .split('\0').filter(Boolean) : spec.scope;
+          const repositoryPolicy = readTaskPolicy(spec.worktree, spec.base, reviewedPaths);
           const outcome = await execute({ taskDir: dir, phase, spec,
-            brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds,
+            brief: { ...brief, repositoryPolicy, ...(receipt && { verification: receipt }) }, remainingSeconds: seconds,
             lastFailure: status, attempt: history.calls.length, leaseEnv: lease.env });
           record.tokens = outcome.tokens;
           record.status = 'finished';

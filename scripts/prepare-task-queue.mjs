@@ -3,10 +3,13 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateWorkerBudget } from './run-task-queue.mjs';
+import { sameWriteScope } from './task-policy.mjs';
 
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
+const relativePath = path => typeof path === 'string' && !/[:\\\x00-\x1f]/u.test(path)
+  && path.split('/').every(part => part && part !== '.' && part !== '..');
 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
@@ -48,12 +51,72 @@ function validateBatch(batch) {
     }
   }
 
+  if (batch.requests !== undefined) validateRouting(batch);
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));
     if (!runnable.length) throw new Error(`Dependency cycle prevents scheduling: ${[...remaining].join(', ')}`);
     for (const id of runnable) remaining.delete(id);
   }
+}
+
+function validateRouting({ requests, tasks }) {
+  if (!Array.isArray(requests) || !requests.length || new Set(requests).size !== requests.length
+    || requests.some(id => typeof id !== 'string' || !idPattern.test(id))) {
+    throw new Error('Declare unique request IDs for a routed batch');
+  }
+  const covered = new Set();
+  for (const task of tasks) {
+    if (!Array.isArray(task.requestIds) || !task.requestIds.length
+      || new Set(task.requestIds).size !== task.requestIds.length
+      || task.requestIds.some(id => !requests.includes(id))) {
+      throw new Error(task.id + ': link the task to declared request IDs');
+    }
+    task.requestIds.forEach(id => covered.add(id));
+    if (!Array.isArray(task.scope) || !task.scope.length || !task.scope.every(relativePath)
+      || !Array.isArray(task.resources) || task.resources.some(id => typeof id !== 'string' || !idPattern.test(id))
+      || !Array.isArray(task.dependencies) || task.dependencies.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
+      throw new Error(task.id + ': declare write scope, shared resources and prerequisite commit SHAs');
+    }
+  }
+  const missing = requests.filter(id => !covered.has(id));
+  if (missing.length) throw new Error('Unassigned requests: ' + missing.join(', '));
+
+  for (const [index, task] of tasks.entries()) {
+    for (const other of tasks.slice(index + 1)) {
+      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
+        throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
+      }
+    }
+  }
+}
+
+function preview(batch) {
+  const pending = [...batch.tasks];
+  const done = new Set();
+  const waves = [];
+  while (pending.length) {
+    const wave = [];
+    const resources = new Set();
+    for (const task of pending) {
+      if (!(task.dependsOn ?? []).every(id => done.has(id))
+        || (task.resources ?? []).some(resource => resources.has(resource))
+        || wave.some(other => (task.scope ?? []).some(path =>
+          (other.scope ?? []).some(candidate => sameWriteScope(path, candidate))))) continue;
+      wave.push(task);
+      for (const resource of task.resources ?? []) resources.add(resource);
+    }
+    waves.push(wave.map(task => task.id));
+    for (const task of wave) {
+      done.add(task.id);
+      pending.splice(pending.indexOf(task), 1);
+    }
+  }
+  return { id: batch.id, base: batch.base, requests: batch.requests ?? null, waves,
+    tasks: batch.tasks.map(task => ({
+      id: task.id, requestIds: task.requestIds ?? [], scope: task.scope,
+      dependsOn: task.dependsOn ?? [], resources: task.resources, branch: `queue/${batch.id}/${task.id}`,
+    })) };
 }
 
 function pin(directory) {
@@ -65,11 +128,25 @@ function pin(directory) {
   }
 }
 
-function prepareBatch(manifest, outputParent) {
+function readBatch(manifest, repo) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
-  const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
+  if (batch.requests !== undefined) {
+    for (const task of batch.tasks) {
+      for (const sha of task.dependencies) {
+        const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', sha, batch.base], {
+          cwd: repo, windowsHide: true, stdio: 'ignore',
+        });
+        if (ancestor.error) throw ancestor.error;
+        if (ancestor.status !== 0) throw new Error(`${task.id}: prerequisite commit ${sha} is missing from the batch base`);
+      }
+    }
+  }
+  return batch;
+}
+
+function prepareBatch(batch, repo, outputParent) {
   const parent = realpathSync(outputParent);
   const outputContext = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: parent, windowsHide: true, stdio: 'ignore' });
   if (outputContext.error) throw outputContext.error;
@@ -128,13 +205,17 @@ function prepareBatch(manifest, outputParent) {
   return { queue, tasks: prepared };
 }
 
-const [manifest, output, ...extra] = process.argv.slice(2);
-if (!manifest || !output || extra.length) {
-  console.error('Usage: node scripts/prepare-task-queue.mjs MANIFEST EXISTING_OUTPUT_PARENT');
+const args = process.argv.slice(2);
+const planOnly = args[0] === '--plan';
+const [manifest, output, ...extra] = planOnly ? args.slice(1) : args;
+if (!manifest || (planOnly ? output !== undefined : !output || extra.length)) {
+  console.error('Usage: node scripts/prepare-task-queue.mjs --plan MANIFEST | MANIFEST EXISTING_OUTPUT_PARENT');
   process.exitCode = 2;
 } else {
   try {
-    console.log(JSON.stringify(prepareBatch(manifest, output), null, 2));
+    const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
+    const batch = readBatch(manifest, repo);
+    console.log(JSON.stringify(planOnly ? preview(batch) : prepareBatch(batch, repo, output), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
