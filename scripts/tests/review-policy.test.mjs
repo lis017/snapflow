@@ -45,6 +45,9 @@ test('selects related domain rules and preserves shared-API and no-change covera
   assert.ok(ids([extraction]).includes('relative-anchor'));
   assert.ok(ids(['frontend/src/api.ts']).includes('draft-confirmation'));
   assert.ok(ids(['ops-search/src/main/java/example.java']).includes('ops-event-contract'));
+  const producer = reminder.replace('ReminderJobs.java', 'ReminderEventRelay.java');
+  assert.ok(ids([producer]).includes('ops-event-contract'));
+  assert.ok(!ids([producer]).includes('pwa-private-cache'));
   assert.ok(!ids(['docs/report.md']).includes('campaign-stale-edit'));
 });
 
@@ -174,6 +177,10 @@ test('Git rename and file-to-directory changes preserve removed source locations
     const ids = selectReviewRules(worktree.changed(worktree.initial.head)).map(rule => rule.id);
     assert.ok(ids.includes('relative-anchor'));
     assert.ok(ids.includes('reminder-worker-claim'));
+    const rulePaths = worktree.rulePathsFor(worktree.initial.head);
+    assert.deepEqual(rulePaths(reminder), [reminder, extraction]);
+    assert.equal(review('team', response({ ...stale, path: reminder, ruleId: 'relative-anchor' }), { rulePaths })
+      .findings[0].ruleId, 'relative-anchor');
     assert.deepEqual(worktree.editable, [reminder]);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 2 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);

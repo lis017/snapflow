@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 const catalog = JSON.parse(readFileSync(new URL('./review-policy.json', import.meta.url), 'utf8'));
 const product = /^(?:backend|frontend|ops-search|ops-vue)\//;
 const shared = /^(?:backend\/src\/main\/resources\/|frontend\/(?:src\/|public\/)|backend\/src\/test\/java\/com\/aiworkscheduler\/SchedulerApplicationTests\.java$)/;
+const eventProducer = /^backend\/src\/(?:main|test)\/java\/com\/aiworkscheduler\/reminder\/(?:ReminderOutbox|ReminderEvent\w*|KafkaReminderEvents|RabbitReminderEvents)\.java$/;
 const scopes = {
   persistence: /^(?:backend|ops-search)\//,
   campaign: /\/(?:campaign|reminder)\//,
@@ -21,7 +22,11 @@ export function selectReviewRules(paths) {
       if (group === 'operations') return scopes.operations.test(path);
       return product.test(path) && scopes[group].test(path);
     });
-    return applies ? rules : [];
+    if (applies) return rules;
+    if (group === 'operations' && changed.some(path => eventProducer.test(path))) {
+      return rules.filter(rule => rule.id === 'ops-event-contract');
+    }
+    return [];
   });
 }
 
@@ -38,12 +43,12 @@ export function policyInstructions(role) {
   ];
 }
 
-export function validatePolicyFindings(findings, rules, role) {
+export function validatePolicyFindings(findings, rules, role, rulePaths) {
   const allowed = new Map(rules.map(rule => [rule.id, rule.maxSeverity]));
   for (const { ruleId, severity, path } of findings) {
     if (role !== 'team' && ruleId === null) continue;
     if (!allowed.has(ruleId) || severity < allowed.get(ruleId)
-      || !selectReviewRules([path]).some(rule => rule.id === ruleId)) {
+      || !selectReviewRules(rulePaths(path)).some(rule => rule.id === ruleId)) {
       throw new Error('Review finding has an unknown, inapplicable or over-graded policy rule.');
     }
   }
