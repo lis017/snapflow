@@ -463,14 +463,14 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
     }
     if (result.issue.id !== 'sensitive-change' && !worktree.hasLocation(result.head, result.issue)) return { ...result, status: 'invalid-human-decision' };
     const candidateDefinesCI = protectedFiles.some(path => path.startsWith('.github/') || path.startsWith('scripts/'));
-    await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
+    const notified = await notifyReviewAlert({ ...alertSpec, pr: delivery.number }, alert.head, result.head,
       result.issue, async pull => {
         alert.assertEvidence(pull);
         if (approval && await delivery.protectedCI(result.head, { attempts: 1, draft: alert.draft }) !== 'ci-passed') {
           throw new Error('The current protected CI has not passed');
         }
       }, candidateDefinesCI);
-    return result;
+    return { ...result, notified };
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
     throw error;
@@ -495,7 +495,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
     const { description, issue, ...report } = result;
-    if (description && ['needs-human', 'needs-human-local'].includes(result.status)) {
+    if (description && result.notified !== false && ['needs-human', 'needs-human-local'].includes(result.status)) {
       if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
         const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
         privateReview('owner', local);
