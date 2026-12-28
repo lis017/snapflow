@@ -26,7 +26,7 @@ jobs:
           const evidence = createHash('sha256').update(event.pull_request.body ?? '').digest('hex');
           appendFileSync(process.env.GITHUB_OUTPUT, 'evidence=' + evidence + '\n');
           NODE
-      - name: Reviewed PR body ${{ steps.fingerprint.outputs.evidence }}
+      - name: Reviewed PR body ${{ steps.fingerprint.outputs.evidence }} state ${{ github.event.pull_request.draft && 'draft' || 'ready' }}
         run: test -n "$EVIDENCE"
         env:
           EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}

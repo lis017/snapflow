@@ -403,6 +403,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let merged = false;
   let landedTree = 'same-verified-tree';
   let draft = false;
+  let ciDraft;
   let draftBodyChangesDuringCI = false;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
@@ -432,7 +433,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       if (draftBodyChangesDuringCI) liveBody += ' edited during CI';
       return { data: { jobs: [{ name: 'review', status: 'completed', conclusion: 'success',
       steps: unknownFingerprint && path.includes('/16/') ? [] : [{ conclusion: 'success',
-        name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
+        name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body')
+          + ' state ' + ((ciDraft ?? draft) ? 'draft' : 'ready') }] }] } };
     }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
@@ -526,6 +528,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   ready = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'draft-reviewed');
   assert.equal(draft, true);
+  ciDraft = true;
+  draft = false;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  ciDraft = undefined;
+  draft = true;
   draftBodyChangesDuringCI = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'stale-review');
   assert.equal(draft, true);

@@ -314,6 +314,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   if (verifyRun?.conclusion !== 'success') {
     return { status: 'checks-pending' };
   }
+  const expectedReview = 'Reviewed PR body ' + evidence + ' state ' + (pull.draft ? 'draft' : 'ready');
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
@@ -326,7 +327,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
+    if (fingerprint.name !== expectedReview) continue;
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
@@ -394,6 +395,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
+  if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
   // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
   if (managedDraft(snapshot)) return { status: 'draft-reviewed' };
   if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
