@@ -120,6 +120,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
 }) {
   const [mode, setMode] = useState<'photo' | 'text' | 'image'>('photo');
   const [imageReady, setImageReady] = useState(false);
+  const [retryImage, setRetryImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -155,6 +156,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     if (pending.current) return;
     const request = new AbortController();
     pending.current = request;
+    setRetryImage(null);
     setBusy(true);
     setError('');
     try {
@@ -193,7 +195,13 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (cause instanceof ApiError && cause.status === 429) setError(unavailableMessages.quota_exhausted);
-      else setError(errorMessage(cause));
+      else {
+        if (mode === 'photo' && cause instanceof ApiError && cause.status === 502) {
+          const image = data.get('image');
+          if (image instanceof File) setRetryImage(image);
+        }
+        setError(errorMessage(cause));
+      }
     } finally {
       pending.current = null;
       if (!request.signal.aborted) setBusy(false);
@@ -217,6 +225,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   function selectMode(next: typeof mode) {
     if (mode === next) return;
     setImageReady(false);
+    setRetryImage(null);
     setMode(next);
     setError('');
   }
@@ -260,6 +269,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
                   if (!file) return;
+                  setRetryImage(null);
                   if (validImage(file)) void extract(new FormData(), file);
                   else setError('5MB 이하의 PNG 또는 JPEG를 선택해 주세요.');
                 }} />
@@ -278,6 +288,11 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           {error && <p role="alert" className="error">{error}</p>}
         </div>
         <div className="actions">
+          {retryImage && <button type="button" className="primary" disabled={busy} onClick={() => {
+            const data = new FormData();
+            data.set('image', retryImage);
+            void extract(data);
+          }}>사진 분석 다시 시도</button>}
           {mode !== 'photo' && <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
             {busy ? '분석 중…' : '분석하고 검토하기'}
           </button>}
