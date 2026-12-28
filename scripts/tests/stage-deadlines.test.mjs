@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -131,6 +131,32 @@ test('integration CLI quarantines a timed-out verifier and permits a retry after
   const fixed = git(repo, 'rev-parse', 'HEAD');
   git(repo, 'switch', 'integrate/deadline');
   assert.equal(run(repo, [script('integrate-worktree'), fixed, '--verify', 'check.mjs']).status, 0);
+});
+
+test('integration CLI preserves its quarantine when a Git hook times out', async t => {
+  const { root, repo, base } = fixture(t);
+  git(repo, 'switch', '-qc', 'hook-candidate');
+  writeFileSync(join(repo, 'README.md'), 'candidate\n');
+  git(repo, 'commit', '-qam', 'candidate');
+  const revision = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'switch', '-qc', 'integrate/hook', base);
+  const hooks = join(root, 'hooks');
+  mkdirSync(hooks);
+  const hook = join(hooks, 'pre-commit');
+  const finished = join(root, 'hook-finished');
+  const source = 'setTimeout(() => require("node:fs").writeFileSync(' + JSON.stringify(finished) + ', "late"), 12000)';
+  writeFileSync(hook, '#!/bin/sh\nexec node -e ' + "'" + source.replaceAll("'", "'\\''") + "'" + ' >/dev/null 2>&1\n');
+  chmodSync(hook, 0o755);
+  git(repo, 'config', 'core.hooksPath', hooks);
+  const result = run(repo, [script('integrate-worktree'), revision, '--verify', 'check.mjs']);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /Git command stopped/);
+  assert.equal(existsSync(join(repo, '.git', 'snapflow-integration-pending')), true);
+  const repeated = run(repo, [script('integrate-worktree'), revision, '--verify', 'check.mjs']);
+  assert.equal(repeated.status, 2, repeated.stderr);
+  assert.match(repeated.stderr, /Integration is locked/);
+  const hookDeadline = Date.now() + 4000;
+  while (!existsSync(finished) && Date.now() < hookDeadline) await setTimeout(50);
 });
 
 test('queue CLI preserves a timed-out worker and skips dependent calls on resume', t => {

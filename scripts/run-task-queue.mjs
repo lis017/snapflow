@@ -143,9 +143,9 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, unti
       const ending = telemetry.timedOut ? 'timed out' : 'stopped';
       throw new Error(phase + ' stage ' + ending + '; cleanup unconfirmed; inspect the worktree and processes');
     }
-    if (telemetry?.notStarted) {
+    if (telemetry?.notStarted || (telemetry?.launchError && !telemetry.cleanupFailed)) {
       rmSync(promptFile, { force: true });
-      return { notStarted: true };
+      return { notStarted: true, launchFailed: Boolean(telemetry.launchError) };
     }
     if (telemetry?.timedOut) throw new Error(phase + ' stage timed out; candidate preserved and usage unconfirmed');
     throw new Error(phase + ' stage did not finish with confirmed usage; cleanup unconfirmed');
@@ -317,7 +317,9 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           if (execute === codexWorker) rmSync(workerRecovery);
           if (outcome.notStarted) {
             history.calls.pop();
-            deferred.set(spec.id, 'Stage deadline reached before worker launch; retry in a new batch');
+            deferred.set(spec.id, outcome.launchFailed
+              ? 'Worker executable did not start; retry after restoring the environment'
+              : 'Stage deadline reached before worker launch; retry in a new batch');
             return;
           }
           delete record.stopReason;

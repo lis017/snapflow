@@ -5,6 +5,9 @@ import { runStage } from './stage-process.mjs';
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 10000, ...options });
+  if (result.error?.code === 'ETIMEDOUT' || result.signal) {
+    throw new IntegrationUnconfirmed('Git command stopped; inspect hook processes and the integration worktree');
+  }
   if (result.error) throw result.error;
   return result;
 }
