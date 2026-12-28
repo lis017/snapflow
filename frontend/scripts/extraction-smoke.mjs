@@ -24,6 +24,7 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   let submitted;
+  let draftResponse = draft;
   let extractionRequests = 0;
   let availability = 'ready';
   await page.route('**/api/campaigns/extract/availability', route => availability === 'failed'
@@ -41,7 +42,7 @@ try {
     current?.started();
     await current?.release;
     try {
-      await route.fulfill({ json: draft });
+      await route.fulfill({ json: draftResponse });
     } finally {
       current?.finished();
     }
@@ -148,17 +149,83 @@ try {
   assert.deepEqual(await savedCampaigns(), []);
   assert.equal(await page.getByLabel('리뷰 마감일', { exact: true }).inputValue(), '2026-12-22');
   assert.equal(await page.getByLabel('재지원 가능일', { exact: true }).inputValue(), '');
-  await page.getByLabel('리뷰 마감일', { exact: true }).fill('2026-12-23');
+  await page.getByLabel('체험단 이름', { exact: true }).fill('가상  체험단');
+  await page.getByLabel('상태', { exact: true }).selectOption('VISITED');
+  await page.getByLabel('방문일', { exact: true }).fill('2026-12-19');
+  await page.getByLabel('리뷰 마감일', { exact: true }).fill('2026-12-21');
+  await page.getByLabel('재지원 가능일', { exact: true }).fill('2027-01-02');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByText('저장했습니다.', { exact: true }).waitFor();
-  assert.equal((await savedCampaigns())[0].reviewDueDate, '2026-12-23');
+  const [registered] = await savedCampaigns();
+  assert.equal(registered.reviewDueDate, '2026-12-21');
+  const csrf = await page.request.get(new URL('/api/auth/csrf', base).href);
+  assert.equal(csrf.status(), 200);
+  const { headerName, token } = await csrf.json();
+  // The API accepts a name that a browser text input cannot present verbatim.
+  const storedName = '\u00a0' + registered.name.replace('  ', '\n') + '\u00a0';
+  const seeded = await page.request.put(new URL('/api/campaigns/' + registered.id, base).href, {
+    headers: { [headerName]: token, 'If-Match': '"' + (registered.editTag ?? registered.version) + '"' },
+    data: {
+      name: storedName, status: registered.status, visitDate: registered.visitDate,
+      reviewDueDate: registered.reviewDueDate, reapplyDate: registered.reapplyDate,
+    },
+  });
+  assert.equal(seeded.status(), 200);
+  const original = await seeded.json();
+  assert.equal(original.name, storedName);
+  await page.reload();
 
-  await textDraft();
   const duplicates = page.getByRole('region', { name: '기존 등록 확인' });
-  await duplicates.getByRole('button', { name: /가상 체험단 수정/ }).click();
+  const edits = [];
+  page.on('request', request => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/campaigns/' + original.id) {
+      edits.push(request);
+    }
+  });
+  async function chooseExisting() {
+    await textDraft();
+    await duplicates.getByRole('button', { name: /가상\s+체험단 수정/ }).click();
+  }
+  const reviewInput = page.getByLabel('리뷰 마감일', { exact: true });
+  const cancelEdit = page.getByRole('button', { name: '취소', exact: true });
+  await chooseExisting();
+  const displayedName = original.name.replace(/[\r\n]/g, '');
+  const preserved = [displayedName, original.status, original.visitDate, original.reapplyDate];
+  const displayed = await Promise.all(['체험단 이름', '상태', '방문일', '재지원 가능일']
+    .map(label => page.getByLabel(label, { exact: true }).inputValue()));
+  console.log('REVIEW_DEADLINE_REPLAY ' + JSON.stringify({
+    unchangedFields: displayed.filter((value, index) => value === preserved[index]).length,
+    writesBeforeConfirmation: edits.length,
+  }));
+  assert.deepEqual(displayed, preserved);
+  assert.equal(await reviewInput.inputValue(), draft.reviewDueDate.value);
+  await page.getByText('기존 마감일 2026-12-21 · 제안 마감일 2026-12-22', { exact: true }).waitFor();
+  await page.getByText('근거 · 내일', { exact: true }).waitFor();
+  assert.equal(edits.length, 0);
+  assert.deepEqual(await savedCampaigns(), [original]);
+  await cancelEdit.click();
+
+  for (const unconfirmed of [{ value: null, evidence: '확인 필요' }, { value: '2026-12-22', evidence: null }]) {
+    draftResponse = { ...draft, reviewDueDate: unconfirmed };
+    await chooseExisting();
+    assert.equal(await reviewInput.inputValue(), original.reviewDueDate);
+    await cancelEdit.click();
+  }
+  draftResponse = draft;
+  await chooseExisting();
+  assert.equal(edits.length, 0);
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByText('저장했습니다.', { exact: true }).waitFor();
-  assert.equal((await savedCampaigns()).length, 1);
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].headers()['if-match'], '"' + (original.editTag ?? original.version) + '"');
+  const expectedEdit = {
+    name: original.name, status: original.status, visitDate: original.visitDate,
+    reviewDueDate: draft.reviewDueDate.value, reapplyDate: original.reapplyDate,
+  };
+  assert.deepEqual(edits[0].postDataJSON(), expectedEdit);
+  const updated = await savedCampaigns();
+  assert.equal(updated.length, 1);
+  for (const [field, value] of Object.entries(expectedEdit)) assert.equal(updated[0][field], value);
 
   await startExtraction.click();
   await page.getByRole('button', { name: '사진 가리기', exact: true }).click();
