@@ -265,7 +265,9 @@ export function openReviewWorktree(workspace, baseRef) {
       git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path)));
     if (!source) return false;
     const content = git('show', source + ':' + issue.path);
-    return content.length > 0 && issue.line <= content.replace(/\r?\n$/, '').split(/\r?\n/).length;
+    if (content.length) return issue.line <= content.replace(/\r?\n$/, '').split(/\r?\n/).length;
+    return issue.id === 'sensitive-change' && issue.severity === 1 && issue.ruleId === null
+      && issue.line === 1 && isSensitive(issue.path);
   };
   function materialize(expected, evidence) {
     assertCandidate(expected);
