@@ -91,7 +91,7 @@ class OfferComparison {
     }
 
     private static Pattern label(String name) {
-        return Pattern.compile("^(?:(?:[-*•▪◦·–—]|[0-9]{1,2}[.)]) +)?(?:" + name + ")$");
+        return Pattern.compile("^(?:(?:[-*•▪◦·–—]|[0-9]{1,2}[.)]) *)?(?:" + name + ")");
     }
 
     private static String clean(String value) {
@@ -144,8 +144,11 @@ class OfferComparison {
         while (lines.find()) {
             String line = lines.group();
             int delimiter = firstColon(line);
-            if (delimiter < 0 || !pattern.matcher(clean(line.substring(0, delimiter))).matches()) continue;
-            T value = normalize.apply(line.substring(delimiter + 1));
+            String label = clean(delimiter < 0 ? line : line.substring(0, delimiter));
+            var known = pattern.matcher(label);
+            if (!known.lookingAt()) continue;
+            T value = delimiter >= 0 && known.end() == label.length()
+                    ? normalize.apply(line.substring(delimiter + 1)) : null;
             var evidence = new Evidence(line, lines.start(), lines.end());
             if (value == null) {
                 if (unparsed == null) unparsed = evidence;
