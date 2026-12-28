@@ -38,7 +38,7 @@ jobs:
       - name: Verify evidence bound to the published commit
         env:
           EVIDENCE: ${{ steps.fingerprint.outputs.evidence }}
-          BINDING_REQUIRED: ${{ github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || contains(github.event.pull_request.body, '<!-- snapflow-managed-draft -->')) }}
+          BINDING_REQUIRED: ${{ github.event.pull_request.base.ref == 'main' && github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || contains(github.event.pull_request.body, '<!-- snapflow-managed-draft -->')) }}
         run: |
           binding="$(git show -s --format='%(trailers:key=SnapFlow-PR-Body,valueonly)' HEAD)"
           if [ "$BINDING_REQUIRED" = true ] && [ "$binding" != "$EVIDENCE" ]; then
