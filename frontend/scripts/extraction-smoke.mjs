@@ -294,6 +294,50 @@ try {
     structuredDraft.reviewDueDate.value);
   console.log('STRUCTURED_TEXT_BROWSER fields=5/5 evidence=5/5 savedBeforeConfirm=0 savedAfterConfirm=1');
 
+  await page.unroute('**/api/campaigns/extract');
+  const photoAttempts = [];
+  await page.route('**/api/campaigns/extract', async (route) => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    photoAttempts.push(Buffer.from(await form.get('image').arrayBuffer()));
+    if (photoAttempts.length === 1) await route.fulfill({ status: 502 });
+    else await route.fulfill({ json: draft });
+  });
+  await startExtraction.click();
+  await photo.setInputFiles(image);
+  await page.getByRole('alert').filter({ hasText: '분석에 실패했습니다.' }).waitFor();
+  assert.equal(photoAttempts.length, 1);
+  assert.deepEqual(await savedCampaigns(), savedAfterStructured);
+  const retryPhoto = page.getByRole('button', { name: '사진 분석 다시 시도', exact: true });
+  const canRetry = await retryPhoto.isVisible();
+  console.log('PHOTO_RETRY_AFTER_502 ' + JSON.stringify({
+    retryButton: canRetry, requests: photoAttempts.length, saved: 0,
+  }));
+  assert.equal(canRetry, true, 'A transient photo analysis failure should be recoverable without reselecting the photo.');
+  await retryPhoto.click();
+  await draftHeading.waitFor();
+  assert.equal(photoAttempts.length, 2);
+  assert.deepEqual(photoAttempts[1], photoAttempts[0]);
+  assert.deepEqual(await savedCampaigns(), savedAfterStructured);
+  const recoveredName = '다시 분석한 가상 체험단';
+  await table.getByLabel('체험단 이름', { exact: true }).fill(recoveredName);
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('heading', { name: recoveredName, exact: true }).waitFor();
+  assert.equal((await savedCampaigns()).length, savedAfterStructured.length + 1);
+  console.log('PHOTO_RETRY_BROWSER requests=2 sameImage=true savedBeforeConfirm=0 savedAfterConfirm=1');
+
+  await page.unroute('**/api/campaigns/extract');
+  await page.route('**/api/campaigns/extract', route => route.fulfill({ status: 429 }));
+  await startExtraction.click();
+  await photo.setInputFiles(image);
+  await page.getByRole('alert').filter({ hasText: 'AI 분석 요청 한도' }).waitFor();
+  assert.equal(await retryPhoto.count(), 0);
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  console.log('PHOTO_QUOTA_BROWSER retryButton=false');
+
+
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
   await page.getByRole('checkbox', { name: preferenceLabel }).check();
