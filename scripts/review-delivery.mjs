@@ -136,6 +136,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (evidenceHash(current) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed before the owner alert');
       };
       assertEvidence(pull);
+      const binding = worktree.publicationEvidence?.(pull.head.sha);
+      if (binding && binding !== reviewedEvidence) return null;
       return { head: pull.head.sha, assertEvidence };
     },
     async publish(candidate, team) {
@@ -148,9 +150,15 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       const packet = reviewPacket({ head: candidate.head, body: reviewedBody }, team);
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
-      if (candidate.head !== previous) {
+      const approvedEvidence = evidenceHash({ body: reviewedBody });
+      const binding = worktree.publicationEvidence?.(candidate.head);
+      if (candidate.head !== previous || (binding && binding !== approvedEvidence)) {
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
-        const published = locallyCommitted ? candidate : worktree.materialize(candidate);
+        const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
+        const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
+        if (worktree.publicationEvidence && worktree.publicationEvidence(published.head) !== approvedEvidence) {
+          throw new Error('Published candidate does not contain the verified PR evidence');
+        }
         if (previous && previous !== published.head && !worktree.contains(previous, published.head)) {
           throw new Error('Repair does not preserve the remote PR head');
         }

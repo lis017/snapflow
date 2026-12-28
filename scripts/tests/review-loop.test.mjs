@@ -274,7 +274,10 @@ test('a linked worktree snapshots real repairs and refuses unrelated or staged c
     assert.throws(() => worktree.assertCandidate(worktree.initial), /후보 내용/);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), worktree.initial.head);
     assert.match(git(linked, 'show', fixed.head + ':' + source), /value = 2/);
-    const published = worktree.materialize(fixed);
+    const evidence = 'c'.repeat(64);
+    const published = worktree.materialize(fixed, evidence);
+    assert.equal(worktree.publicationEvidence(published.head), evidence);
+    assert.equal(published.tree, fixed.tree);
     worktree.acceptPublished(published);
     assert.equal(git(linked, 'rev-parse', 'HEAD'), published.head);
     assert.equal(worktree.current(), published.head);
@@ -925,6 +928,59 @@ test('a new PR is not opened when main advances during the branch push', async (
   const delivery = await openDelivery({ repo, recipient: 'owner', branch: 'feat/test', title: 'Test', body },
     { base, initial, acceptPublished: () => {} }, base, { request: ownerRequests(request), push() { remoteBase = 'c'.repeat(40); } });
   await assert.rejects(delivery.publish(initial, { head, findings: [], blocked: false }), CandidateMoved);
+});
+
+test('an edit racing a repair push cannot approve the old evidence and is rebound after a fresh review', async () => {
+  const { createHash } = await import('node:crypto');
+  const { openDelivery, StaleEvidence } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repair = 'c'.repeat(40);
+  const oldBinding = 'd'.repeat(40), newBinding = 'e'.repeat(40);
+  const repo = 'owner/repo', branch = 'fix/race';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 검수한 기준을 다시 확인하는 방식을 선택했다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  let remote = head;
+  let liveBody = body;
+  let current = repair;
+  const pin = {};
+  const bound = new Map();
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const request = ownerRequests(async path => path.includes('/git/ref/heads/main')
+    ? { data: { object: { sha: base } } }
+    : { data: { number: 24, state: 'open', body: liveBody, base: { ref: 'main', sha: base, repo: { full_name: repo } },
+      head: { ref: branch, sha: remote, repo: { full_name: repo } } } });
+  const open = () => openDelivery({ repo, recipient: 'owner', pr: 24 }, {
+    cwd: 'fixture', base, initial: { head: current }, contains: () => true, current: () => current,
+    publicationEvidence: sha => bound.get(sha),
+    materialize(candidate, evidence) {
+      const sha = candidate.head === repair ? oldBinding : newBinding;
+      bound.set(sha, evidence);
+      return { ...candidate, head: sha };
+    },
+    acceptPublished(candidate) { current = candidate.head; },
+  }, base, { request, pin, push(_, __, ___, next, previous) {
+    assert.equal(remote, previous);
+    remote = next;
+    if (next === oldBinding) liveBody += '\n- 새 수용 조건';
+  } });
+  const first = await open();
+  assert.equal((await first.readProposal()).body, body);
+  await assert.rejects(first.publish({ head: repair, tree: 'fixed' },
+    { head: repair, findings: [], blocked: false }), StaleEvidence);
+  assert.equal(remote, oldBinding);
+  assert.equal(bound.get(oldBinding), hash(body));
+  assert.notEqual(bound.get(oldBinding), hash(liveBody));
+  const second = await open();
+  assert.equal(await second.alertHead(oldBinding), null);
+  assert.equal((await second.readProposal()).body, liveBody);
+  const next = await second.publish({ head: oldBinding, tree: 'fixed' },
+    { head: oldBinding, findings: [], blocked: false });
+  assert.equal(next.candidate.head, newBinding);
+  assert.equal(next.candidate.tree, 'fixed');
+  assert.equal(bound.get(newBinding), hash(liveBody));
+  assert.equal((await second.alertHead(newBinding)).head, newBinding);
 });
 
 test('a changed branch cannot leave a new PR open at an unreviewed head', async () => {

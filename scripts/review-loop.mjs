@@ -198,13 +198,15 @@ export function openReviewWorktree(workspace, baseRef) {
     const source = [head, base].find(ref => git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path));
     return !!source && issue.line <= git('show', source + ':' + issue.path).split(/\r?\n/).length;
   };
-  function materialize(expected) {
+  function materialize(expected, evidence) {
     assertCandidate(expected);
     // Chain the verified tree to the current local anchor, including the most recent published repair.
     const head = git('-c', 'commit.gpgsign=false', 'commit-tree', expected.tree, '-p', anchor,
-      '-m', 'fix: apply verified review repair').trim();
+      '-m', evidence ? 'chore: bind reviewed PR evidence' : 'fix: apply verified review repair',
+      ...(evidence ? ['-m', 'SnapFlow-PR-Body: ' + evidence] : [])).trim();
     return candidate(head);
   }
+  const publicationEvidence = head => git('show', '-s', '--format=%(trailers:key=SnapFlow-PR-Body,valueonly)', head).trim();
   function acceptPublished(published) {
     assertCandidate(published);
     if (candidate(published.head).tree !== published.tree) throw new Error('Published SHA and verified tree differ');
@@ -237,7 +239,7 @@ export function openReviewWorktree(workspace, baseRef) {
     if (result.error) throw result.error;
     return { passed: result.status === 0, output: (result.stdout + '\n' + result.stderr).trim() };
   };
-  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
+  return { cwd, base, preflight, receiptPath, contains, current, restoreRepairRoot, materialize, publicationEvidence, acceptPublished, changed, diff, editable, snapshot, assertCandidate, hasLocation, initial: candidate(original) };
 }
 
 function runCodex({ cwd, scratch, name, prompt, schema }) {
