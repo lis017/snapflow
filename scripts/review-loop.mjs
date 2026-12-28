@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
 import { openPolicyBase, policyForPaths, policyInstructions, renamedPolicyPaths, validatePolicyFindings } from './review-policy.mjs';
-import { notifyReviewAlert } from './review-alert.mjs';
+import { notifyReviewAlert, notifyLocalOnce } from './review-alert.mjs';
 import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence, CandidateMoved } from './review-delivery.mjs';
 
 const maxRepairs = 2;
@@ -109,16 +109,21 @@ function privateReview(type, evidence) {
 }
 
 function notifyLocalOwner(issue, description) {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32') return Promise.resolve(false);
   const message = [
     '두 검수 봇이 같은 P' + issue.severity + ' 건에 담당자 판단이 필요하다고 확인했습니다.',
     issue.path + ':' + issue.line, description.message, description.impact, description.reproduction,
   ].filter(Boolean).map(value => value.replaceAll(String.fromCharCode(0), '').slice(0, 220)).join('\n');
   const popup = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-    '$null = (New-Object -ComObject WScript.Shell).Popup($env:SNAPFLOW_REVIEW_LOCAL_NOTICE, 60, "SnapFlow 검수 알림", 48)'],
+    '$ErrorActionPreference = [System.Management.Automation.ActionPreference]::Stop; $null = (New-Object -ComObject WScript.Shell).Popup($env:SNAPFLOW_REVIEW_LOCAL_NOTICE, 60, "SnapFlow 검수 알림", 48)'],
   { detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, SNAPFLOW_REVIEW_LOCAL_NOTICE: message } });
-  popup.on('error', () => console.error('Windows 검수 알림을 표시할 수 없습니다.'));
-  popup.unref();
+  return new Promise(resolve => {
+    popup.once('error', () => {
+      console.error('Windows 검수 알림을 표시할 수 없습니다.');
+      resolve(false);
+    });
+    popup.once('close', code => resolve(code === 0));
+  });
 }
 
 function reportRound({ stage, head, localHead, team, pr, reason, detectedBy, nextHead, findings }) {
@@ -522,7 +527,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           throw new Error('The current protected CI has not passed');
         }
       }, candidateDefinesCI);
-    return { ...result, notified };
+    return { ...result, notified, noticeEvidence: alert.evidence };
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
     throw error;
@@ -546,13 +551,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
-    const { description, issue, ...report } = result;
-    if (description && result.notified !== false && ['needs-human', 'needs-human-local'].includes(result.status)) {
+    const { description, issue, noticeEvidence, ...report } = result;
+    if (description && ['needs-human', 'needs-human-local'].includes(result.status)) {
       if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
         const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
         privateReview('owner', local);
       } else {
-        notifyLocalOwner(issue, description);
+        const noticeKey = JSON.stringify([alert.repo, alert.pr ?? null, result.head, noticeEvidence ?? null, issue.id, issue.path, issue.line]);
+        await notifyLocalOnce(noticeKey, () => notifyLocalOwner(issue, description));
       }
     }
     console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));

@@ -119,6 +119,39 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   pin.head = previous;
   pin.pr = number;
   if (typeof branch !== 'string' || !ref.test(branch) || branch === target) throw new Error('Invalid delivery branch');
+  async function openDraft(reviewedBody) {
+    await baseCurrent();
+    if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
+    if (body !== reviewedBody) throw new StaleEvidence('The draft body changed after the reviewed proposal was prepared');
+    let created;
+    try {
+      ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body: reviewedBody, draft: true }));
+      if (!Number.isSafeInteger(created?.number) || created.number < 1) {
+        throw new Error('GitHub did not return the created PR');
+      }
+    } catch (error) {
+      created = undefined;
+      const [recovered] = await matchingPulls().catch(() => []);
+      if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
+      if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
+        if (!managedDraft(recovered) || recovered.user?.id !== owner.id || recovered.title !== title
+          || recovered.head?.sha !== previous || recovered.base?.sha !== base || recovered.base?.ref !== target) {
+          throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+        }
+        number = recovered.number;
+        await inspect(previous);
+        pin.pr = number;
+        throw new StaleEvidence('The recovered draft changed before independent review');
+      }
+      number = recovered.number;
+    }
+    if (created && (created.head?.sha !== previous || created.base?.sha !== base)) {
+      // GitHub creates from branch names. Close only the new PR returned by our own request.
+      await request(api + '/pulls/' + created.number, { state: 'closed' }, 'PATCH');
+      throw new CandidateMoved('GitHub opened the PR at a different head or base');
+    }
+    if (created) number = created.number;
+  }
   return {
     get number() { return number; },
     async readProposal() {
@@ -150,7 +183,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
       if (!blockingReport && binding && binding !== reviewedEvidence) return null;
-      return { head: pull.head.sha, draft: Boolean(pull.draft), assertEvidence };
+      return { head: pull.head.sha, draft: Boolean(pull.draft), evidence: reviewedEvidence, assertEvidence };
     },
     async publish(candidate, team) {
       await baseCurrent();
@@ -166,6 +199,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const binding = worktree.publicationEvidence?.(candidate.head);
       const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
+        if (!number && previous && !/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
+          throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
+        }
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
         const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
         if (worktree.publicationEvidence && worktree.publicationEvidence(published.head) !== approvedEvidence) {
@@ -199,38 +235,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         previous = published.head;
         pin.head = previous;
       }
-      if (!number) {
-        await baseCurrent();
-        if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
-        let created;
-        try {
-          ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body, draft: true }));
-          if (!Number.isSafeInteger(created?.number) || created.number < 1) {
-            throw new Error('GitHub did not return the created PR');
-          }
-        } catch (error) {
-          created = undefined;
-          const [recovered] = await matchingPulls().catch(() => []);
-          if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
-          if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
-            if (!managedDraft(recovered) || recovered.user?.id !== owner.id || recovered.title !== title
-              || recovered.head?.sha !== previous || recovered.base?.sha !== base || recovered.base?.ref !== target) {
-              throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
-            }
-            number = recovered.number;
-            await inspect(previous);
-            pin.pr = number;
-            throw new StaleEvidence('The recovered draft changed before independent review');
-          }
-          number = recovered.number;
-        }
-        if (created && (created.head?.sha !== previous || created.base?.sha !== base)) {
-          // GitHub creates from branch names. Close only the new PR returned by our own request.
-          await request(api + '/pulls/' + created.number, { state: 'closed' }, 'PATCH');
-          throw new CandidateMoved('GitHub opened the PR at a different head or base');
-        }
-        if (created) number = created.number;
-      }
+      if (!number) await openDraft(reviewedBody);
       await baseCurrent();
       const pull = await inspect(previous);
       pin.pr = number;
@@ -306,14 +311,18 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   for (let page = 1; ; page++) {
     const { data, more } = await request(api + '/actions/runs?event=pull_request&per_page=100&head_sha=' + head + '&page=' + page);
     applicable.push(...data.workflow_runs.filter(run =>
-      (!completedBy || (run.status === 'completed' && Date.parse(run.updated_at) <= Date.parse(completedBy)))
-      && run.head_sha === head && run.head_branch === pull.head.ref
+      run.head_sha === head && run.head_branch === pull.head.ref
       && run.pull_requests?.some(item => item.number === pr && item.base?.ref === 'main'
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
   }
-  applicable.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
+  applicable.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)
+    || (right.run_number ?? 0) - (left.run_number ?? 0)
+    || (right.id ?? 0) - (left.id ?? 0));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
+  const completedInTime = run => !completedBy || (run.status === 'completed'
+    && Date.parse(run.updated_at) < Date.parse(completedBy));
+  if (verifyRun && !completedInTime(verifyRun)) return { status: 'ci-evidence-missing' };
   if (verifyRun?.status === 'completed' && verifyRun.conclusion !== 'success') {
     return { status: 'ci-failed' };
   }
@@ -323,6 +332,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   const expectedReview = 'Reviewed PR body ' + evidence + ' state ' + (pull.draft ? 'draft' : 'ready');
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
+    if (!completedInTime(run)) return { status: 'ci-evidence-missing' };
     if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
     const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs');
     const job = jobs.jobs.find(candidate => candidate.name === 'review');
@@ -333,7 +343,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== expectedReview) continue;
+    if (fingerprint.name !== expectedReview) return { status: 'checks-pending' };
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
@@ -410,6 +420,7 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
   const latestCI = await requiredCI(request, api, snapshot, base, head, evidence);
   if (latestCI.status !== 'ci-passed') return latestCI;
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   const { data: confirmed } = await request(path);
   const confirmedStatus = refreshStatus(confirmed);
   if (confirmedStatus) return { status: confirmedStatus };

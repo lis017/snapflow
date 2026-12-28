@@ -232,13 +232,11 @@ test('unresolved, out-of-scope and repeated repairs cannot pass; failed verifica
 
 test('reviewer must attach each finding to a changed file with concrete evidence', () => {
   const changed = new Set(['frontend/src/app.ts']);
-  const finding = { severity: 1, path: 'frontend/src/app.ts', line: 7, message: 'wrong date',
+  const finding = { id: 'timezone-boundary', severity: 1, path: 'frontend/src/app.ts', line: 7, message: 'wrong date',
     impact: 'the dialog displays the prior day', reproduction: 'open an event at UTC midnight' };
   assert.deepEqual(readFindings({ findings: [finding] }, changed), [finding]);
   assert.deepEqual(readFindings({ findings: [{ ...finding, line: '7' }] }, changed), [finding]);
-  const identified = { ...finding, id: 'timezone-boundary' };
-  assert.deepEqual(readFindings({ findings: [identified] }, changed), [identified]);
-  assert.throws(() => readFindings({ findings: [identified, identified] }, changed), /id/);
+  assert.throws(() => readFindings({ findings: [finding, finding] }, changed), /id/);
   for (const malformed of [null, {}, { findings: [null] }, ...[
     { path: 'README.md' }, { severity: 3 }, { line: 0 }, { reproduction: ' ' },
   ].map(update => ({ findings: [{ ...finding, ...update }] }))]) {
@@ -438,7 +436,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
     }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
-      id: name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, run_attempt: 2, path: '.github/workflows/' + (name.includes('verify') ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
+      id: name === 'cancelled-verify' ? 18 : name === 'other' ? 16 : name === 'failed-same-body' ? 17 : 15, run_attempt: 2, path: '.github/workflows/' + (name.includes('verify') ? 'verify' : 'pr-review') + '.yml', head_sha: head, head_branch: 'feat/demo',
       pull_requests: [{ number: 8, base: { ref: 'main', sha: runBase }, head: { sha: head } }], updated_at: '2026-01-01T00:00:00Z', status: name === 'other' && latestState === 'in_progress' ? 'in_progress' : 'completed',
       conclusion: name === 'cancelled-verify' ? 'cancelled' : name === 'other' ? latestState : name === 'failed-same-body' ? 'failure' : 'success',
     })) } };
@@ -481,7 +479,8 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-evidence-missing');
   unknownFingerprint = false;
   latestState = 'failure';
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
+  extraBodyRun = false;
   latestState = 'success';
   failedSameBody = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ci-failed');
@@ -676,7 +675,7 @@ test('publishing a repair saves a clean local head before an ambiguous push resu
   await assert.rejects(moved.publish(repair, team), /PR branch changed before its update/);
 });
 
-test('a new PR retry fast-forwards an ancestor branch even when its tree already matches', async () => {
+test('new delivery cannot change an existing branch without an eligible PR', async () => {
   const { openDelivery } = await import('../review-delivery.mjs');
   const previous = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40), repo = 'owner/repo', branch = 'feat/same-tree';
   const initial = { head, tree: 'same-tree' };
@@ -704,8 +703,8 @@ test('a new PR retry fast-forwards an ancestor branch even when its tree already
       remote = published;
       pushes++;
     } });
-  assert.equal((await flow.publish(initial, { head, findings: [], blocked: false })).candidate.head, head);
-  assert.equal(pushes, 1);
+  await assert.rejects(flow.publish(initial, { head, findings: [], blocked: false }), /requires an eligible PR/);
+  assert.equal(pushes, 0);
 });
 
 test('prepublication repair retains a newer base already merged into the local candidate', async () => {
