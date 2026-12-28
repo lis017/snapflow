@@ -404,6 +404,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let landedTree = 'same-verified-tree';
   let draft = false;
   let promotions = 0;
+  let changedOnPromotion = false;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let removeReviewDuringCI = false;
@@ -424,11 +425,17 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
     if (path === '/graphql') {
+      if (body.query.includes('convertPullRequestToDraft')) {
+        assert.equal(draft, false);
+        draft = true;
+        return { data: { data: { convertPullRequestToDraft: { pullRequest: { isDraft: true } } } } };
+      }
       assert.equal(draft, true);
       assert.match(body.query, /markPullRequestReadyForReview/);
       assert.equal(body.variables.id, 'draft-id');
       draft = false;
       promotions++;
+      if (changedOnPromotion) liveBody += ' edited during promotion';
       return { data: { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } } };
     }
     assert.equal(body, undefined, 'Readiness must never merge or rewrite GitHub branches');
@@ -533,6 +540,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   ready = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
   assert.equal(promotions, 1);
+  draft = true;
+  changedOnPromotion = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'stale-review');
+  assert.equal(draft, true);
 });
 
 test('a severe product decision outside protected files still needs two matching findings', async () => {

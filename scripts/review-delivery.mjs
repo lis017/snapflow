@@ -395,7 +395,18 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     }
     const { data: ready } = await request(path);
     const changed = refreshStatus(ready);
-    if (changed) return { status: changed };
+    if (changed) {
+      if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
+        const { data: restored } = await request('/graphql', {
+          query: 'mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+          variables: { id: snapshot.node_id },
+        });
+        if (restored?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true) {
+          throw new Error('GitHub did not restore the draft after the PR changed');
+        }
+      }
+      return { status: changed };
+    }
     if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
   } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
