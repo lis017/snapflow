@@ -123,7 +123,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       reviewedEvidence = evidenceHash(pull);
       return pull;
     },
-    async alertHead(candidate) {
+    async alertHead(candidate, { blockingReport = false } = {}) {
       if (!number || candidate !== previous) return null;
       await baseCurrent();
       const pull = await inspect(previous);
@@ -137,7 +137,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       };
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
-      if (binding && binding !== reviewedEvidence) return null;
+      if (!blockingReport && binding && binding !== reviewedEvidence) return null;
       return { head: pull.head.sha, assertEvidence };
     },
     async publish(candidate, team) {

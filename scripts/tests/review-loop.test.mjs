@@ -974,6 +974,7 @@ test('an edit racing a repair push cannot approve the old evidence and is reboun
   assert.notEqual(bound.get(oldBinding), hash(liveBody));
   const second = await open();
   assert.equal(await second.alertHead(oldBinding), null);
+  assert.equal((await second.alertHead(oldBinding, { blockingReport: true })).head, oldBinding);
   assert.equal((await second.readProposal()).body, liveBody);
   const next = await second.publish({ head: oldBinding, tree: 'fixed' },
     { head: oldBinding, findings: [], blocked: false });

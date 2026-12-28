@@ -404,7 +404,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       return { ...receipt, ...settlement, receipt: output };
     }
     if (result.status !== 'needs-human') return result;
-    const alert = await delivery.alertHead(result.head);
+    const alert = await delivery.alertHead(result.head, { blockingReport: result.issue.id !== 'sensitive-change' });
     if (!alert) return { ...result, status: 'needs-human-local' };
     if (result.issue.id === 'sensitive-change') {
       const ci = await delivery.protectedCI(result.head);
