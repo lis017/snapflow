@@ -299,8 +299,10 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
   }
   const evidenceRuns = applicable.filter(run => run.path === '.github/workflows/pr-review.yml');
   for (const run of evidenceRuns) {
-    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/jobs');
-    const steps = jobs.jobs.find(job => job.name === 'review')?.steps ?? [];
+    if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return { status: 'ci-evidence-missing' };
+    const { data: jobs } = await request(api + '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs');
+    const job = jobs.jobs.find(candidate => candidate.name === 'review');
+    const steps = job?.steps ?? [];
     const fingerprint = steps.find(step => step.name.startsWith('Reviewed PR body ') && step.conclusion === 'success');
     if (!fingerprint) {
       if (run.status !== 'completed') return { status: 'checks-pending' };
@@ -308,8 +310,8 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       return { status: 'ci-evidence-missing' };
     }
     if (fingerprint.name !== 'Reviewed PR body ' + evidence) continue;
-    if (run.status !== 'completed') return { status: 'checks-pending' };
-    return { status: run.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
+    if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
+    return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
   return { status: 'checks-pending' };
 }
