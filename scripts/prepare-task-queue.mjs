@@ -68,9 +68,9 @@ function pin(directory) {
 function prepareBatch(manifest, outputParent) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
-  const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
+  const repo = realpathSync.native(git(process.cwd(), 'rev-parse', '--show-toplevel'));
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  const parent = realpathSync(outputParent);
+  const parent = realpathSync.native(outputParent);
   const outputContext = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: parent, windowsHide: true, stdio: 'ignore' });
   if (outputContext.error) throw outputContext.error;
   if (outputContext.status !== 128) throw new Error('Choose an existing output directory outside Git repositories');

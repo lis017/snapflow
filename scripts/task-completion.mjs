@@ -116,8 +116,8 @@ function context(directory) {
     && spec.budget.verificationSeconds <= 3600 && Number.isSafeInteger(spec.budget.verificationRuns)
     && spec.budget.verificationRuns >= 1 && spec.budget.verificationRuns <= 5, 'Verification budget out of range');
 
-  const worktree = realpathSync(spec.worktree);
-  must(realpathSync(git(worktree, 'rev-parse', '--show-toplevel').trim()) === worktree, 'Expected exact Git worktree root');
+  const worktree = realpathSync.native(spec.worktree);
+  must(realpathSync.native(git(worktree, 'rev-parse', '--show-toplevel').trim()) === worktree, 'Expected exact Git worktree root');
   const repo = git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
   must(!directory.startsWith(worktree + sep) && directory !== worktree, 'Store receipts outside the editable worktree');
   const head = git(worktree, 'rev-parse', 'HEAD').trim();
@@ -232,7 +232,7 @@ function assess(directory, action = 'status') {
 
 function evaluate(directory, action) {
   try {
-    return assess(realpathSync(directory), action);
+    return assess(realpathSync.native(directory), action);
   } catch (error) {
     return { id: directory.split(/[\\/]/).at(-1), status: 'blocked', reason: error.message };
   }
@@ -257,7 +257,7 @@ if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || 
   console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
     next: next.map(task => task.id) }));
 } else if (action === 'spec') {
-  const info = context(realpathSync(where));
+  const info = context(realpathSync.native(where));
   must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
   const { goal, requirements, criteria, scope, budget, baseline } = info.spec;
   console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline }, null, 2));
