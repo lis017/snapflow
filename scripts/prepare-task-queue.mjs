@@ -56,13 +56,6 @@ function validateBatch(batch) {
   }
 
   if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch);
-  for (const [index, task] of batch.tasks.entries()) {
-    for (const other of batch.tasks.slice(index + 1)) {
-      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
-        throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
-      }
-    }
-  }
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));
@@ -91,6 +84,13 @@ function validateRouting({ requests, tasks }) {
   }
   const missing = requests.filter(id => !covered.has(id));
   if (missing.length) throw new Error('Unassigned requests: ' + missing.join(', '));
+  for (const [index, task] of tasks.entries()) {
+    for (const other of tasks.slice(index + 1)) {
+      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
+        throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
+      }
+    }
+  }
 }
 
 function preview(batch) {

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeF
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isTaskScopePath } from './task-policy.mjs';
+import { sameWriteScope, isTaskScopePath } from './task-policy.mjs';
 
 const checks = {
   diff: null,
@@ -241,7 +241,7 @@ function evaluate(directory, action) {
 
 function conflicts(left, right) {
   return left.worktree === right.worktree || left.resources.some(resource => right.resources.includes(resource))
-    || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => inScope(a, b) || inScope(b, a))));
+    || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => sameWriteScope(a, b))));
 }
 
 const [action, where] = process.argv.slice(2);
