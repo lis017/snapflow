@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -92,7 +92,12 @@ async function openBrowser(profile, url) {
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
   ];
-  const browser = process.env.SNAPFLOW_PREVIEW_BROWSER ?? [...windows, ...mac].find(existsSync) ?? 'chromium';
+  const onPath = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  const linux = onPath.flatMap(directory => ['chromium', 'chromium-browser', 'google-chrome', 'microsoft-edge']
+    .map(executable => join(directory, executable)));
+  const discovered = process.platform === 'win32' ? windows : process.platform === 'darwin' ? mac : linux;
+  const browser = process.env.SNAPFLOW_PREVIEW_BROWSER ?? discovered.find(existsSync);
+  if (!browser) throw new Error('Install Edge, Chrome, or Chromium, or set SNAPFLOW_PREVIEW_BROWSER.');
   const child = spawn(browser, [`--user-data-dir=${profile}`, '--no-first-run', '--new-window', url], {
     detached: true,
     stdio: 'ignore',
