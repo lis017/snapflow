@@ -101,6 +101,10 @@ input, select, textarea {
 .campaign-list { display: grid; gap: .65rem; margin-top: .85rem; }
 .campaign { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: center; gap: 1rem; }
 .campaign-title { flex-wrap: wrap; }
+.campaign-blog-draft { grid-column: 1 / -1; min-width: 0; }
+.blog-draft, .blog-draft-fields { display: grid; gap: .65rem; }
+.blog-draft { border-top: 1px solid var(--edge); padding-top: .85rem; }
+.blog-draft-fields button { justify-self: start; }
 .campaign-title h2, .event-list strong { overflow-wrap: anywhere; }
 .dates { display: flex; flex-wrap: wrap; gap: .6rem 1rem; margin: 0; font-size: .86rem; }
 .dates dt { color: var(--muted); }
