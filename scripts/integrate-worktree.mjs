@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { runStage } from './stage-process.mjs';
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', ...options });
+  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 10000, ...options });
   if (result.error) throw result.error;
   return result;
 }
@@ -23,17 +25,22 @@ function contains(ancestor, descendant) {
   return result.status === 0;
 }
 
-function integrate() {
+class IntegrationUnconfirmed extends Error {}
+
+async function integrate() {
   const [candidate, ...options] = process.argv.slice(2);
   const prerequisites = [];
   let verifyScript;
+  let verifySeconds;
   if (!candidate || candidate.startsWith('-')) throw new Error(
-    'Usage: node scripts/integrate-worktree.mjs CANDIDATE [--requires COMMIT]... [--verify SCRIPT]');
+    'Usage: node scripts/integrate-worktree.mjs CANDIDATE [--requires COMMIT]... [--verify SCRIPT] [--verify-seconds SECONDS]');
   for (let index = 0; index < options.length; index += 2) {
     const [flag, value] = options.slice(index, index + 2);
     if (!value || value.startsWith('-')) throw new Error(`missing value for ${flag}`);
     if (flag === '--requires') prerequisites.push(value);
     else if (flag === '--verify' && !verifyScript) verifyScript = value;
+    else if (flag === '--verify-seconds' && verifySeconds === undefined
+      && /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 3600) verifySeconds = Number(value);
     else throw new Error(`unexpected option ${flag}`);
   }
 
@@ -41,8 +48,10 @@ function integrate() {
   process.chdir(root);
   const branch = git('symbolic-ref', '--short', 'HEAD');
   if (!branch.startsWith('integrate/')) throw new Error('use a dedicated integrate/* branch');
-  if (git('status', '--porcelain') || run('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0) {
-    throw new Error('integration worktree must be clean with no merge in progress');
+  const marker = git('rev-parse', '--path-format=absolute', '--git-path', 'snapflow-integration-pending');
+  if (existsSync(marker)) throw new IntegrationUnconfirmed('Integration is locked; inspect the verifier, HEAD and worktree');
+  if (git('status', '--porcelain') || run('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status !== 1) {
+    throw new IntegrationUnconfirmed('integration worktree must be clean with no merge in progress');
   }
 
   const current = ref('HEAD');
@@ -59,10 +68,24 @@ function integrate() {
   }
 
   try {
+    writeFileSync(marker, current + '\n', { flag: 'wx' });
+  } catch {
+    throw new IntegrationUnconfirmed('Integration is locked; inspect the verifier, HEAD and worktree before clearing the marker');
+  }
+  try {
+    if (ref('HEAD') !== current || git('status', '--porcelain')) {
+      throw new IntegrationUnconfirmed('Integration checkout changed while acquiring its marker');
+    }
     git('merge', '--no-ff', '--no-commit', revision);
     git('diff', '--cached', '--check');
     const expectedTree = git('write-tree');
-    const validation = run(process.execPath, [resolve(root, verifyScript ?? 'scripts/verify.mjs')], { stdio: 'inherit' });
+    const batchRemaining = Number(process.env.SNAPFLOW_INTEGRATE_UNTIL ?? Infinity) - Date.now();
+    const timeout = Math.min((verifySeconds ?? 900) * 1000, batchRemaining);
+    if (timeout <= 0) throw new Error('integration batch deadline reached');
+    const validation = await runStage(process.execPath, [resolve(root, verifyScript ?? 'scripts/verify.mjs')],
+      { forwardOutput: true }, timeout);
+    if (validation.cleanupFailed) throw new IntegrationUnconfirmed('Integration verification timed out; verifier cleanup unconfirmed');
+    if (validation.timedOut) throw new Error('integration verification timed out');
     if (validation.status !== 0) throw new Error('verification failed');
     git('diff', '--exit-code');
     if (git('write-tree') !== expectedTree || git('ls-files', '--others', '--exclude-standard')) {
@@ -70,20 +93,32 @@ function integrate() {
     }
     git('commit', '-m', `Merge candidate ${revision.slice(0, 12)} into ${branch}`);
   } catch (error) {
-    if (run('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0) {
-      git('merge', '--abort');
-    }
-    if (git('rev-parse', 'HEAD') !== current || git('status', '--porcelain')) {
-      throw new Error(`integration stopped; inspect the worktree: ${error.message}`);
+    if (error instanceof IntegrationUnconfirmed) throw error;
+    try {
+      const merge = run('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+      if (merge.status === 0) git('merge', '--abort');
+      else if (merge.status !== 1) throw new Error('Could not check MERGE_HEAD');
+      if (ref('HEAD') !== current || git('status', '--porcelain')
+        || run('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status !== 1) {
+        throw new Error('Rollback could not be verified');
+      }
+      rmSync(marker);
+    } catch {
+      throw new IntegrationUnconfirmed('Integration recovery unconfirmed; inspect HEAD, MERGE_HEAD and the worktree');
     }
     throw error;
+  }
+  try {
+    rmSync(marker);
+  } catch {
+    throw new IntegrationUnconfirmed('Integration committed but its marker could not be cleared');
   }
   console.log(`Verified integration of ${revision}`);
 }
 
 try {
-  integrate();
+  await integrate();
 } catch (error) {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exitCode = error instanceof IntegrationUnconfirmed ? 2 : 1;
 }
