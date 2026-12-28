@@ -2,6 +2,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, typ
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+import { CampaignSearch } from './CampaignSearch';
 
 const SchedulePanel = lazy(() => import('./SchedulePanel'));
 const Statistics = lazy(() => import('./Statistics').then(({ Statistics }) => ({ default: Statistics })));
@@ -398,6 +399,12 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               setEditorReloadCount((count) => count + 1);
             }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
+          <CampaignSearch editingLocked={editor !== null || extracting || deleting || deleteId !== null}
+            onSignedOut={onSignedOut} onOpen={(campaign, button) => {
+              editTrigger.current = button;
+              setNotice('');
+              setEditor(campaign);
+            }} />
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
             setError('');

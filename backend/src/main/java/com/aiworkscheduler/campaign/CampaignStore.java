@@ -19,8 +19,8 @@ import java.util.Optional;
 class CampaignStore {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private static final String COLUMNS = "id, name, status, visit_date, review_due_date, reapply_date, version";
-    private static final RowMapper<Campaign> CAMPAIGN_ROW = (row, index) -> new Campaign(
+    static final String COLUMNS = "id, name, status, visit_date, review_due_date, reapply_date, version";
+    static final RowMapper<Campaign> CAMPAIGN_ROW = (row, index) -> new Campaign(
             row.getLong("id"),
             row.getString("name"),
             Campaign.Status.valueOf(row.getString("status")),

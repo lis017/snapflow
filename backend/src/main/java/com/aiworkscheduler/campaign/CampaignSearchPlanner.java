@@ -1,0 +1,97 @@
+package com.aiworkscheduler.campaign;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Semaphore;
+
+@Component
+class CampaignSearchPlanner {
+    private static final String SYSTEM = """
+            Convert the user's campaign search into at most four independent filters.
+            Return a JSON object with branches: an array of objects with these exact nullable keys:
+            keyword (literal campaign name term), status (APPLIED, SELECTED, VISITED, REVIEW_COMPLETED),
+            dateField (VISIT, REVIEW, REAPPLY), from and through (YYYY-MM-DD, both endpoints inclusive).
+            Split alternatives into branches. Preserve conjunctions within a branch.
+            Include at least one filter per branch. Use null for unspecified keys.
+            Resolve relative days only from the provided reference date. Return no branches if unclear.
+            Return filter data only. Never request data, execute actions or return SQL.
+            """;
+
+    private final RestClient client;
+    private final ObjectMapper json;
+    private final String model;
+    private final Clock clock;
+    private final boolean enabled;
+    private final Semaphore slots = new Semaphore(2);
+
+    CampaignSearchPlanner(ObjectMapper json, Clock clock,
+                          @Value("${app.campaign.search.planner-enabled:false}") boolean enabled,
+                          @Value("${app.extraction.api-key:}") String key,
+                          @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model) {
+        var transport = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+        transport.setReadTimeout(Duration.ofSeconds(5));
+        this.client = RestClient.builder().baseUrl("https://api.openai.com/v1").requestFactory(transport)
+                .defaultHeaders(headers -> headers.setBearerAuth(key)).build();
+        this.json = json;
+        this.model = model;
+        this.clock = clock;
+        this.enabled = enabled && !key.isBlank() && !model.isBlank();
+    }
+
+    List<CampaignSearch.Branch> plan(String query) {
+        if (!enabled || !slots.tryAcquire()) return List.of();
+        try {
+            var response = client.post().uri("/responses").contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("model", model, "store", false, "max_output_tokens", 600,
+                            "text", Map.of("format", Map.of("type", "json_object")),
+                            "input", List.of(Map.of("role", "system", "content", SYSTEM
+                                            + "\nReference date (Asia/Seoul): " + LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")))),
+                                    Map.of("role", "user", "content", query))))
+                    .retrieve().body(JsonNode.class);
+            return parse(response);
+        } catch (RuntimeException | IOException unavailable) {
+            return List.of();
+        } finally {
+            slots.release();
+        }
+    }
+
+    List<CampaignSearch.Branch> parse(JsonNode response) throws IOException {
+        if (response == null || !response.path("status").asText().equals("completed")) return List.of();
+        for (var output : response.path("output")) {
+            if (!output.path("type").asText().equals("message")) continue;
+            for (var part : output.path("content")) {
+                if (!part.path("type").asText().equals("output_text") || !part.path("text").isTextual()) continue;
+                var proposed = json.readTree(part.path("text").textValue());
+                if (proposed == null || !proposed.isObject() || proposed.size() != 1) return List.of();
+                var branches = proposed.path("branches");
+                if (!branches.isArray() || branches.isEmpty() || branches.size() > CampaignSearch.MAX_BRANCHES) return List.of();
+                for (var branch : branches) {
+                    if (!branch.isObject() || branch.size() != 5
+                            || !List.of("keyword", "status", "dateField", "from", "through").stream()
+                                    .allMatch(field -> branch.path(field).isNull() || branch.path(field).isTextual())) return List.of();
+                }
+                var plan = json.convertValue(branches, new TypeReference<List<CampaignSearch.Branch>>() {});
+                if (new HashSet<>(plan).size() != plan.size() || plan.stream().anyMatch(branch -> !branch.valid())) return List.of();
+                return List.copyOf(plan);
+            }
+        }
+        return List.of();
+    }
+}

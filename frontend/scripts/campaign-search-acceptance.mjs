@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+
+const base = new URL(process.env.SMOKE_BASE_URL);
+assert.equal(base.protocol, 'http:');
+assert.equal(base.hostname, '127.0.0.1');
+const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
+const campaign = {
+  id: 1, version: 0, name: '합성 카페', status: 'SELECTED',
+  visitDate: '2026-12-26', reviewDueDate: null, reapplyDate: null,
+};
+const filter = { keyword: '카페', status: null, dateField: null, from: null, through: null };
+let requests = 0;
+let writes = 0;
+
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
+  page.setDefaultTimeout(8_000);
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/me') return route.fulfill({ json: { email: 'fixture@example.test' } });
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-Fixture', token: 'synthetic' } });
+    if (path === '/api/campaigns/page') return route.fulfill({ json: { items: [], nextBefore: null } });
+    if (path === '/api/campaigns/search') {
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.postDataJSON().query, '카페 또는 디저트');
+      requests++;
+      if (requests === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: {
+        matches: [{ campaign, matchedBranches: [1] }], mode: 'keyword', filters: [filter, { ...filter, keyword: '디저트' }],
+        failedBranches: [2], limited: false,
+      } });
+    }
+    if (request.method() !== 'GET') writes++;
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto(base.href);
+  const search = page.getByRole('region', { name: '체험단 일정 검색' });
+  await search.getByLabel('체험단 일정 검색').fill('카페 또는 디저트');
+  const submit = search.getByRole('button', { name: '검색', exact: true });
+  await submit.click();
+  await search.getByRole('alert').getByText('일정을 검색하지 못했습니다.', { exact: false }).waitFor();
+  await submit.click();
+  await search.getByRole('alert').getByText('일부 조건을 조회하지 못했습니다.', { exact: false }).waitFor();
+  await search.getByText('일치 조건 카페', { exact: false }).waitFor();
+  await search.getByRole('button', { name: '합성 카페 · 선정' }).click();
+  await page.getByLabel('체험단 이름', { exact: true }).waitFor();
+  assert.equal(requests, 2);
+  assert.equal(writes, 0);
+  console.log('CAMPAIGN_SEARCH_UI full_failure=1 retried=1 partial_results=1 editor_opened=1 writes=0');
+} finally {
+  await browser.close();
+}
