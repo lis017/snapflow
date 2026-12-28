@@ -418,15 +418,15 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
   if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
-  const currentCI = await requiredCI(request, api, snapshot, base, head, evidence);
-  if (currentCI.status !== 'ci-passed') return currentCI;
-  const { data: final } = await request(path);
-  const lastStatus = refreshStatus(final);
-  if (lastStatus) return { status: lastStatus };
-  if (Boolean(final.draft) !== Boolean(snapshot.draft)) return { status: 'checks-pending' };
+  const latestCI = await requiredCI(request, api, snapshot, base, head, evidence);
+  if (latestCI.status !== 'ci-passed') return latestCI;
+  const { data: confirmed } = await request(path);
+  const confirmedStatus = refreshStatus(confirmed);
+  if (confirmedStatus) return { status: confirmedStatus };
+  if (Boolean(confirmed.draft) !== Boolean(snapshot.draft)) return { status: 'checks-pending' };
   // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
-  if (managedDraft(final)) return { status: 'draft-reviewed' };
-  if (final.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  if (managedDraft(confirmed)) return { status: 'draft-reviewed' };
+  if (confirmed.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
