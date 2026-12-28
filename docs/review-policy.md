@@ -11,6 +11,20 @@
 | 파일럿 계정 | 초대·카카오 연동·기기 기억은 기존 계정에 접근하는 방법이다. 소유자 ID와 일정은 유지되고 세션·기기 폐기는 각 인증 경로에 적용된다. | `pilot-account-link`, `account-revocation`, `remembered-device` |
 | 월 통계 | 등록 수는 서울 시간대 기준 월과 실제 등록 시각으로 집계하고, 상태별 수는 현재 상태를 사용한다. | `statistics-seoul-month`, `statistics-status-snapshot` |
 
+## MVP 도메인 정책과 검수 기준
+
+[MVP 설계](../MVP-설계.md)의 등록·날짜·알림 정책은 아래 규칙 ID로 구현 요청과 두 검수 단계에 전달한다.
+
+| 도메인 주의점 | 적용 위치 | 규칙 ID |
+| --- | --- | --- |
+| AI 초안은 사용자 확정 후 저장하고 추출 실패 시 직접 등록을 허용 | 추출, 등록 화면, 캠페인 등록 API | `draft-confirmation`, `manual-fallback` |
+| 방문·리뷰·재지원 날짜의 역할을 구분하고 기준일 없는 상대 날짜는 공란으로 유지 | 추출, 등록 화면, 일정 저장 | `sourced-date-role`, `relative-anchor`, `schedule-date-only` |
+| 확정 날짜로 예약·갱신하고 완료한 종류만 취소 | 캠페인, 알림 | `confirmed-reminder-date`, `reminder-reschedule-atomicity`, `reminder-completion-cancel` |
+| 현재 상태로 등록하고 사용자가 오입력을 정정 | 캠페인, 등록 화면 | `campaign-status` |
+| 확정 전에 중복 후보를 비교하고, 자동 병합·차단 도입에 앞서 동일 캠페인 판단 기준을 정의 | 캠페인, 등록 화면 | `campaign-duplicates` |
+
+기준일을 알 수 없는 ‘다음 주 금요일’은 추출에서 비워 두고, 등록 API에서는 사용자 확인을 거친 날짜로 저장·예약한다. 날짜 추출의 `relative-anchor`와 저장 경계의 `draft-confirmation`은 각각 해당 파일에서 판정한다.
+
 ## 구현 전 정책 조회
 
 작업 큐는 작업자의 첫 요청에 등록한 범위의 정책을 자동으로 전달한다. 직접 작업할 때는

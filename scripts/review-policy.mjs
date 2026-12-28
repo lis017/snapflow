@@ -7,6 +7,7 @@ const catalog = JSON.parse(readFileSync(new URL('./review-policy.json', import.m
 const product = /^(?:backend|frontend|ops-search|ops-vue)\//;
 const shared = /^(?:backend\/src\/main\/resources\/|frontend\/(?:src\/|public\/)|backend\/src\/test\/java\/com\/aiworkscheduler\/SchedulerApplicationTests\.java$)/;
 const eventProducer = /^backend\/src\/(?:main|test)\/java\/com\/aiworkscheduler\/reminder\/(?:ReminderOutbox|ReminderEvent\w*|KafkaReminderEvents|RabbitReminderEvents)\.java$/;
+const registrationEndpoint = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignController.java';
 const scopes = {
   persistence: /^(?:backend|ops-search)\//,
   campaign: /\/(?:campaign|reminder)\//,
@@ -26,6 +27,9 @@ export function selectReviewRules(paths) {
       return product.test(path) && scopes[group].test(path);
     });
     if (applies) return rules;
+    if (group === 'extraction' && changed.includes(registrationEndpoint)) {
+      return rules.filter(rule => rule.id === 'draft-confirmation' || rule.id === 'manual-fallback');
+    }
     if (group === 'operations' && changed.some(path => eventProducer.test(path))) {
       return rules.filter(rule => rule.id === 'ops-event-contract');
     }

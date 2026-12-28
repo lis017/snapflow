@@ -10,9 +10,10 @@ import { openPolicyBase, selectReviewRules } from '../review-policy.mjs';
 import { reviewDecision } from '../review-severity.mjs';
 
 const campaign = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignStore.java';
+const registration = campaign.replace('CampaignStore.java', 'CampaignController.java');
 const extraction = 'backend/src/main/java/com/aiworkscheduler/extraction/DraftDates.java';
 const reminder = 'backend/src/main/java/com/aiworkscheduler/reminder/ReminderJobs.java';
-const changed = new Set([campaign, extraction, reminder]);
+const changed = new Set([campaign, registration, extraction, reminder]);
 const stale = { id: 'loses-version-check', ruleId: 'campaign-stale-edit', severity: 1, path: campaign,
   line: 12, message: 'The update no longer checks the submitted version.',
   impact: 'An earlier edit can replace a later save.', reproduction: 'Submit two edits using the same loaded version.' };
@@ -44,6 +45,11 @@ test('selects related domain rules and preserves shared-API and no-change covera
   assert.ok(ids([campaign]).includes('server-owner'));
   assert.ok(!ids([campaign]).includes('relative-anchor'));
   assert.ok(ids([extraction]).includes('relative-anchor'));
+  for (const rule of ['draft-confirmation', 'manual-fallback']) {
+    assert.ok(ids([registration]).includes(rule), rule);
+    assert.ok(!ids([campaign]).includes(rule), rule);
+  }
+  assert.ok(!ids([registration]).includes('relative-anchor'));
   assert.ok(ids(['frontend/src/api.ts']).includes('draft-confirmation'));
   assert.ok(ids(['ops-search/src/main/java/example.java']).includes('ops-event-contract'));
   const producer = reminder.replace('ReminderJobs.java', 'ReminderEventRelay.java');
@@ -61,6 +67,9 @@ test('both real prompt entry points receive identical selected policy and use se
       assert.ok(body.policyByPath[campaign].ruleIds.includes('campaign-stale-edit'));
       assert.ok(!body.policyByPath[campaign].ruleIds.includes('relative-anchor'));
       assert.ok(body.policyByPath[extraction].ruleIds.includes('relative-anchor'));
+      assert.ok(body.policyByPath[registration].ruleIds.includes('draft-confirmation'));
+      assert.ok(body.policyByPath[registration].ruleIds.includes('manual-fallback'));
+      assert.ok(!body.policyByPath[registration].ruleIds.includes('relative-anchor'));
       assert.ok(schema.properties.findings.items.required.includes('ruleId'));
       assert.match(prompt, role === 'team' ? /pre-publication team reviewer/ : /independent PR reviewer/);
       return empty;

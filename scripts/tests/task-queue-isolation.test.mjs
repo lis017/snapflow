@@ -10,6 +10,7 @@ import { runQueue } from '../run-task-queue.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const runner = new URL('../run-task-queue.mjs', import.meta.url).href;
+const registration = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignController.java';
 const cases = [
   { file: 'task.json', contents: '{' },
   { file: 'queue-state.json', contents: '{' },
@@ -44,7 +45,7 @@ for (const { file, contents } of cases) {
           id, goal: 'Write a synthetic result', worktree, base, level: 'quick', author: 'fixture',
           requirements: [{ id: 'result', text: 'Write the task id' }],
           criteria: [{ id: 'result', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
-          scope: ['README.md'], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
+          scope: ['README.md', registration], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
           budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
         }));
         execFileSync(process.execPath, [gate, 'pin', task]);
@@ -57,6 +58,9 @@ for (const { file, contents } of cases) {
         assert.equal(brief.domainPolicy.policyBase, base);
         assert.deepEqual(brief.domainPolicy.policyByPath['README.md'].instructionPaths, ['AGENTS.md']);
         assert.equal(brief.domainPolicy.repositoryPolicy['AGENTS.md'], 'Pinned queue instruction');
+        assert.ok(brief.domainPolicy.policyByPath[registration].ruleIds.includes('draft-confirmation'));
+        assert.ok(brief.domainPolicy.policyByPath[registration].ruleIds.includes('manual-fallback'));
+        assert.ok(!brief.domainPolicy.policyByPath['README.md'].ruleIds.includes('draft-confirmation'));
         calls.push(spec.id);
         writeFileSync(join(spec.worktree, 'README.md'), spec.id + '\n');
         return { tokens: 7 };
