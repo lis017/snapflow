@@ -35,7 +35,7 @@ export const isSensitive = path => sensitive.test(path) || accountPackage.test(p
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
-  execFileSync('git', ['push', '--force-with-lease=' + destination + ':' + (previous ?? ''),
+  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'push', '--force-with-lease=' + destination + ':' + (previous ?? ''),
     'https://github.com/' + repo + '.git', head + ':' + destination], {
     cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
     timeout: 120_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],

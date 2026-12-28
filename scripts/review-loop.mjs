@@ -203,7 +203,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
 
 export function openReviewWorktree(workspace, baseRef) {
   const cwd = realpathSync(workspace);
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', windowsHide: true,
     maxBuffer: 16 * 1024 * 1024 });
   const commit = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
   if (relative(cwd, realpathSync(git('rev-parse', '--show-toplevel').trim()))
