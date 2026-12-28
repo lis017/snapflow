@@ -318,9 +318,18 @@ test('prepares a batch and runs independent tasks before their dependent', async
   assert.match(submit('nested', [task('alpha')], repo).stderr, /outside Git repositories/);
   assert.equal(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
 
-  writeFileSync(manifest, JSON.stringify({ id: 'launch', base, tasks: [{ ...task('alpha'), level: 'external' }] }));
-  const launched = spawnSync(process.execPath, [prepare, manifest, root, '--run'], { cwd: repo, encoding: 'utf8' });
-  assert.equal(launched.status, 1, launched.stderr);
+  const external = {
+    ...task('alpha'), level: 'external',
+    criteria: ['normal', 'failure', 'boundary'].map(kind =>
+      ({ id: kind, kind, requirement: 'result', check: 'backend', expected: 'Approval gate holds' })),
+  };
+  writeFileSync(manifest, JSON.stringify({ id: 'launch', base, tasks: [external] }));
+  const launched = spawnSync(process.execPath, [prepare, manifest, root, '--run'], {
+    cwd: repo, encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, CODEX_SESSION_BINARY: join(root, 'no-real-model') },
+  });
+  assert.equal(launched.status, 1, launched.error?.message ?? launched.stderr);
+  assert.match(launched.stdout, /"queue":/, launched.stderr);
   const reportPath = join(root, 'batch-launch', 'queue', 'report.json');
   const launchedReport = JSON.parse(readFileSync(reportPath, 'utf8'));
   assert.deepEqual(launchedReport.counts, { 'approval-needed': 1 });
