@@ -114,7 +114,10 @@ function preview(batch) {
       pending.splice(pending.indexOf(task), 1);
     }
   }
-  return { id: batch.id, base: batch.base, requests: batch.requests ?? null, waves,
+  const serializedScopes = batch.tasks.flatMap((task, index) => batch.tasks.slice(index + 1)
+    .filter(other => task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate))))
+    .map(other => [task.id, other.id]));
+  return { id: batch.id, base: batch.base, requests: batch.requests ?? null, waves, serializedScopes,
     tasks: batch.tasks.map(task => ({
       id: task.id, requestIds: task.requestIds ?? [], scope: task.scope,
       dependsOn: task.dependsOn ?? [], dependencies: task.dependencies ?? [], resources: task.resources ?? [], branch: `queue/${batch.id}/${task.id}`,
