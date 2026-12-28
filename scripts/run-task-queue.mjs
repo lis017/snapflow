@@ -95,11 +95,27 @@ function overlaps(a, b) {
 async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt, leaseEnv }) {
   const promptFile = join(taskDir, `prompt-${phase}-${attempt}.txt`);
   const finalFile = join(taskDir, `final-${phase}-${attempt}.txt`);
+  const judge = spec.roundDecision && phase === 'review';
+  const schemaFile = join(taskDir, 'round-judge.schema.json');
+  if (judge) {
+    save(schemaFile, {
+      type: 'object', additionalProperties: false, required: ['decision', 'reason', 'criteria'],
+      properties: {
+        decision: { type: 'string', enum: ['accept', 'retry', 'stop'] },
+        reason: { type: 'string' },
+        criteria: { type: 'array', items: {
+          type: 'object', additionalProperties: false, required: ['id', 'passed', 'reason'],
+          properties: { id: { type: 'string' }, passed: { type: 'boolean' }, reason: { type: 'string' } },
+        } },
+      },
+    });
+  }
   const instructions = phase === 'review'
     ? 'Act as the independent reviewer in a read-only checkout. Examine the candidate diff against BASE and the verification receipt. Start from the exact requirements below. Return only JSON with criteria: [{id, passed, reason}] and, for deep work, measurement: {metric, environment, runs, values}. Do not guess any measurements or approve on generic test success alone.'
     : 'Implement the pinned requirements. If this is a repair, inspect the named failures and fix only within SCOPE. Run focused tests. Do not change the task spec, test criteria, or Git history. Do not push, deploy, spend, or touch production. Leave the working changes for the supervisor to commit.';
   writeFileSync(promptFile, [instructions, `BASE: ${spec.base}`, JSON.stringify(brief),
     lastFailure ? 'Previous result:\n' + JSON.stringify(lastFailure) : '',
+    judge ? 'You decide the next round. Include decision (accept, retry, or stop) and a nonempty reason in the JSON. Accept only with all machine checks and criteria passing. Retry only for a concrete, fixable failure within the pinned scope. Stop if neither applies. For each criterion, record actual evidence or why it could not pass.' : '',
   ].join('\n'), { flag: 'wx' });
   const shell = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
   const env = Object.fromEntries(Object.entries({ ...process.env, ...leaseEnv }).filter(([key]) =>
@@ -107,6 +123,8 @@ async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, last
   const { stdout } = await executeFile(process.execPath, [childEntry, logger, 'run', '--prompt-file', promptFile,
     '--log-dir', join(taskDir, 'telemetry'), '--timeout-ms', String(remainingSeconds * 1000),
     '--', '-a', 'never', 'exec', '--json', '--color', 'never', ...shell, '--no-subagents',
+    ...(spec.roundDecision ? ['--ignore-user-config', '--web-search', 'disabled'] : []),
+    ...(judge ? ['--output-schema', schemaFile] : []),
     '-s', phase === 'review' ? 'read-only' : 'workspace-write', '-o', finalFile, '-'], {
     cwd: spec.worktree, env, windowsHide: true,
   });
@@ -173,11 +191,17 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
             const last = history.calls.at(-1);
             const head = git(spec.worktree, 'rev-parse', 'HEAD');
             if (last.phase === 'review') {
-              if (head !== pending.head || read(join(dir, 'verification.json')).binding !== pending.binding) {
+              const currentReceipt = read(join(dir, 'verification.json'));
+              if (head !== pending.head || currentReceipt.binding !== pending.binding
+                || (spec.roundDecision && currentReceipt.attempts !== pending.verificationAttempt)) {
                 throw new Error('Candidate or verification changed before review could be recorded');
               }
               save(join(dir, 'review.json'), { ...pending.output, binding: pending.binding,
-                reviewer: 'queue-review-session-' + history.calls.length });
+                reviewer: 'queue-review-session-' + history.calls.length,
+                ...(spec.roundDecision && { verificationAttempt: pending.verificationAttempt }) });
+              if (spec.roundDecision) {
+                last.verdict = { head, decision: pending.output.decision, reason: pending.output.reason };
+              }
             } else if (head === pending.head) {
               const changes = stopIfOutOfScope(spec);
               if (!changes.length) {
@@ -237,7 +261,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           record.tokens = outcome.tokens;
           record.status = 'finished';
           history.pendingResult = { head: worktreeHead,
-            ...(phase === 'review' && { binding: receipt.binding, output: outcome.output }) };
+            ...(phase === 'review' && { binding: receipt.binding, output: outcome.output,
+              ...(spec.roundDecision && { verificationAttempt: receipt.attempts }) }) };
           persist();
         }
       } finally {
@@ -296,11 +321,12 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     const statuses = new Map(tasks.map(task => [task.spec.id, current(task)]));
     const rows = tasks.map(task => {
       const id = task.spec.id;
-      const { status, reason, level } = statuses.get(id);
+      const { status, reason, level, head } = statuses.get(id);
       const waiting = (task.spec.dependsOn ?? []).filter(dependency => statuses.get(dependency)?.status !== 'ready');
       const calls = task.history.calls;
       return { id, status: errors.has(id) ? 'blocked' : status, reason: errors.get(id) ?? reason,
         waiting, level, workerCalls: calls.length, reviewCalls: calls.filter(call => call.phase === 'review').length,
+        ...(task.spec.roundDecision && { head, verdicts: calls.flatMap(call => call.verdict ? [call.verdict] : []) }),
         tokens: calls.length && calls.every(call => Number.isSafeInteger(call.tokens))
           ? calls.reduce((sum, call) => sum + call.tokens, 0) : null };
     });
