@@ -3,6 +3,7 @@ import { ApiError, api, errorMessage, statusLabels, type Campaign, type Campaign
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
 import { CampaignSearch } from './CampaignSearch';
+import { OfferComparison } from './OfferComparison';
 
 const SchedulePanel = lazy(() => import('./SchedulePanel'));
 const Statistics = lazy(() => import('./Statistics').then(({ Statistics }) => ({ default: Statistics })));
@@ -414,6 +415,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             setLoading(true);
             setRetry(retry + 1);
           }}>다시 시도</button></div>}
+          <OfferComparison onSignedOut={onSignedOut} />
           {!loading && !error && campaigns.length === 0 && !editor && !extracting && (
             <p className="panel muted">등록한 체험단이 없습니다.</p>
           )}

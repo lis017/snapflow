@@ -311,6 +311,33 @@ class SchedulerApplicationTests {
     }
 
     @Test
+    void comparesOnlyExplicitOfferFactsWithoutCreatingCampaigns() throws Exception {
+        var owner = signUpAndLogin("offer-compare@example.test");
+        var fixture = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "..", "frontend", "scripts", "fixtures", "offer-comparison.json"));
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.offers[0].costWon.value").value(12000))
+                .andExpect(jsonPath("$.offers[0].costWon.evidence[0].quote").value("본인 부담금: 12,000원"))
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31"))
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 리뷰 1건"))
+                .andExpect(jsonPath("$.offers[1].costWon.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[1].costWon.value").isEmpty())
+                .andExpect(jsonPath("$.offers[1].deadline.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[1].requirement.state").value("MISSING"));
+
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), new MockHttpSession())
+                .contentType(MediaType.APPLICATION_JSON).content(fixture))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @Test
     void campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor() throws Exception {
         MockHttpSession owner = signUpAndLogin("page-owner@example.test");
         MockHttpSession other = signUpAndLogin("page-other@example.test");
