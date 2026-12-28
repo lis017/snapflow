@@ -16,6 +16,7 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let expiry = Number.POSITIVE_INFINITY;
+    let wallExpiry = Number.POSITIVE_INFINITY;
     function refresh() {
       if (request.signal.aborted) return;
       request.abort();
@@ -24,15 +25,20 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
       setRetry(value => value + 1);
     }
     function resume() {
-      if (!document.hidden && performance.now() >= expiry) refresh();
+      if (!document.hidden && (performance.now() >= expiry || Date.now() >= wallExpiry)) {
+        refresh();
+      }
     }
     const requestedAt = performance.now();
+    const wallRequestedAt = Date.now();
     api<Response>('/campaigns/recommendations?theme=' + theme, { signal: request.signal })
       .then((value) => {
         if (request.signal.aborted) return;
         const ttl = Number.isFinite(value.refreshAfterMs) ? value.refreshAfterMs : 60_000;
-        expiry = requestedAt + Math.max(0, Math.min(dayMs, ttl));
-        const remaining = expiry - performance.now();
+        const lifetime = Math.max(0, Math.min(dayMs, ttl));
+        expiry = requestedAt + lifetime;
+        wallExpiry = wallRequestedAt + lifetime;
+        const remaining = Math.min(expiry - performance.now(), wallExpiry - Date.now());
         if (remaining <= 0) {
           // Keep retries paced when the server repeatedly returns expired responses.
           timer = setTimeout(refresh, 250);
