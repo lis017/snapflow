@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeF
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isTaskScopePath } from './task-policy.mjs';
 
 const checks = {
   diff: null,
@@ -104,7 +105,7 @@ function context(directory) {
     && new Set(spec.criteria.map(row => row.id)).size === spec.criteria.length
     && spec.requirements.every(req => spec.criteria.some(row => row.requirement === req.id)), 'Requirement without an exact acceptance criterion');
   must(spec.level !== 'deep' || measurement(spec.baseline), 'Deep work needs a measured baseline before pinning');
-  must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(relativeFile), 'Use explicit repository-relative scope paths');
+  must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(isTaskScopePath), 'Use explicit repository-relative scope paths');
   let level = requestedLevel;
   if (level === 'auto' || level === 'quick') level = spec.scope.every(quickPath) ? 'quick' : 'feature';
   requireExecutableCriteria(spec, level);

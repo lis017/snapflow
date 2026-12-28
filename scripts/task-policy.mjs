@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 
+const windowsAlias = part => /[. ]$|~[0-9]+(?:\.|$)|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
+
+export function isTaskScopePath(path) {
+  return typeof path === 'string' && !/[:\\\x00-\x1f]/u.test(path)
+    && path.split('/').every(part => part && part !== '.' && part !== '..' && !windowsAlias(part));
+}
+
 export function sameWriteScope(left, right) {
   const first = left.toLowerCase();
   const second = right.toLowerCase();

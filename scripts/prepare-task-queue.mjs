@@ -3,14 +3,11 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateWorkerBudget } from './run-task-queue.mjs';
-import { sameWriteScope } from './task-policy.mjs';
+import { isTaskScopePath, sameWriteScope } from './task-policy.mjs';
 
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
-const relativePath = path => typeof path === 'string' && !/[:\\\x00-\x1f]/u.test(path)
-  && path.split('/').every(part => part && part !== '.' && part !== '..');
-
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
 }
@@ -73,7 +70,7 @@ function validateRouting({ requests, tasks }) {
       throw new Error(task.id + ': link the task to declared request IDs');
     }
     task.requestIds.forEach(id => covered.add(id));
-    if (!Array.isArray(task.scope) || !task.scope.length || !task.scope.every(relativePath)
+    if (!Array.isArray(task.scope) || !task.scope.length || !task.scope.every(isTaskScopePath)
       || !Array.isArray(task.resources) || task.resources.some(id => typeof id !== 'string' || !idPattern.test(id))
       || !Array.isArray(task.dependencies) || task.dependencies.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
       throw new Error(task.id + ': declare write scope, shared resources and prerequisite commit SHAs');
