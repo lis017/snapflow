@@ -2,6 +2,7 @@ package com.aiworkscheduler.extraction;
 
 import com.aiworkscheduler.campaign.Campaign;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import jakarta.servlet.http.HttpSession;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,27 +35,36 @@ public class BlogDrafts {
     private final ExtractionCallQuota quota;
     private final ObjectMapper json;
     private final boolean enabled;
+    private final BlogOpenRouterSession openRouter;
 
-    BlogDrafts(OpenAiExtraction provider, ExtractionCallQuota quota, ObjectMapper json,
+    BlogDrafts(OpenAiExtraction provider, ExtractionCallQuota quota, ObjectMapper json, BlogOpenRouterSession openRouter,
                @Value("${app.blog-draft.enabled:false}") boolean enabled) {
         this.provider = provider;
         this.quota = quota;
         this.json = json;
         this.enabled = enabled;
+        this.openRouter = openRouter;
     }
 
     public boolean enabled() {
-        return enabled && provider.isConfigured();
+        return enabled && (openRouter.enabled() || provider.isConfigured());
     }
 
-    public Draft generate(long accountId, Campaign campaign, String example, String notes) {
+    public Draft generate(long accountId, HttpSession session, Campaign campaign, String example, String notes) {
         if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-        if (!quota.hasCapacity(accountId)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
-
         var facts = Map.of("name", campaign.name(), "status", campaign.status().name(),
                 "scheduledVisitDate", Objects.toString(campaign.visitDate(), ""));
         String input = json.valueToTree(Map.of("campaign", facts, "visitNotes", notes, "styleExample", example)).toString();
-        String output = provider.generateStructuredText(INSTRUCTIONS, input, FORMAT, () -> quota.reserve(accountId));
+        if (openRouter.enabled()) {
+            return openRouter.generate(accountId, session, INSTRUCTIONS, input,
+                    Map.of("name", FORMAT.get("name"), "strict", true, "schema", FORMAT.get("schema")),
+                    this::decode);
+        }
+        if (!quota.hasCapacity(accountId)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        return decode(provider.generateStructuredText(INSTRUCTIONS, input, FORMAT, () -> quota.reserve(accountId)));
+    }
+
+    private Draft decode(String output) {
         try {
             JsonNode draft = provider.readResult(output);
             if (draft == null || !draft.isObject() || draft.size() != 2) throw invalidDraft();
