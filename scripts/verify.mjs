@@ -62,6 +62,8 @@ if (scope === 'all') {
 
 if (scope !== 'backend') {
   if (scope === 'all') run('frontend', 'npm', ['ci', '--no-audit', '--no-fund']);
+  run('frontend', 'node', ['scripts/train-device-dates.mjs', '--check']);
+  run('frontend', 'node', ['scripts/evaluate-device-dates.mjs']);
   run('frontend', 'npm', ['run', 'typecheck']);
   run('frontend', 'npm', ['run', 'build']);
 }
