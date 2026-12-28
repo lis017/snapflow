@@ -21,9 +21,13 @@ export function readTaskPolicy(cwd, base, scope) {
   const files = git('ls-tree', '-r', '-z', '--name-only', base).split('\0')
     .filter(path => names.includes(posix.basename(path)));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
-    .filter(directory => directory === '.' || scope.some(path => path === directory
-      || path.startsWith(directory + '/') || directory.startsWith(path + '/')))
+    .filter(directory => directory === '.' || scope.some(path => process.platform === 'win32'
+      ? sameWriteScope(directory, path) : path === directory
+        || path.startsWith(directory + '/') || directory.startsWith(path + '/')))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+  if (process.platform === 'win32' && new Set(directories.map(path => path.toLowerCase())).size !== directories.length) {
+    throw new Error('The pinned Git tree contains ambiguous Windows policy paths');
+  }
   const rules = [];
   for (const directory of directories) {
     for (const name of names) {
