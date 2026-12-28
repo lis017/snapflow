@@ -425,11 +425,11 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
   const latestCI = await requiredCI(request, api, snapshot, base, head, evidence);
   if (latestCI.status !== 'ci-passed') return latestCI;
+  if (!await getReviewRecord()) return { status: 'review-record-required' };
   const { data: confirmed } = await request(path);
   const confirmedStatus = refreshStatus(confirmed);
   if (confirmedStatus) return { status: confirmedStatus };
   if (Boolean(confirmed.draft) !== Boolean(snapshot.draft)) return { status: 'checks-pending' };
-  if (!await getReviewRecord()) return { status: 'review-record-required' };
   // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
   if (managedDraft(confirmed)) return { status: 'draft-reviewed' };
   if (confirmed.mergeable_state !== 'clean') return { status: 'checks-pending' };
