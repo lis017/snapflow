@@ -187,7 +187,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     },
     async publish(candidate, team) {
       await baseCurrent();
-      let active = number ? await inspect(previous) : null;
+      const active = number ? await inspect(previous) : null;
       const reviewedBody = active ? active.body : body;
       if (active && !Object.hasOwn(active, 'body')) throw new Error('GitHub PR body is unavailable');
       if (active && reviewedEvidence && evidenceHash(active) !== reviewedEvidence) {
@@ -199,14 +199,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const binding = worktree.publicationEvidence?.(candidate.head);
       const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
-        if (!number && previous) {
-          if (!/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
-            throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
-          }
-          await openDraft(reviewedBody);
-          active = await inspect(previous);
-          if (active.body !== reviewedBody) throw new StaleEvidence('The reviewed draft changed before updating its branch');
-          pin.pr = number;
+        if (!number && previous && !/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
+          throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
         }
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
         const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
