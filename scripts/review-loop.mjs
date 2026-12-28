@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +72,16 @@ export function readFindings(report, changed) {
     if (row.id !== undefined) seen.add(row.id);
     return { ...(row.id !== undefined && { id: row.id }), severity: row.severity, path: row.path, line, message: row.message, impact: row.impact, reproduction: row.reproduction };
   });
+}
+
+function findingLocation(finding) {
+  return { severity: finding.severity, path: finding.path, line: finding.line };
+}
+
+function reportRound({ head, team, pr }) {
+  const summary = decision => ({ severity: decision.severity, blocked: decision.blocked,
+    findings: decision.findings.map(findingLocation) });
+  console.log('REVIEW_ROUND ' + JSON.stringify({ head, team: summary(team), pr: summary(pr) }));
 }
 
 function sameFinding(left, right) {
@@ -386,7 +396,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         worktree.assertCandidate(candidate);
         return result.status === 0;
       },
-      record: report => console.log('REVIEW_ROUND ' + JSON.stringify(report)),
+      record: reportRound,
     });
     if (result.status === 'verified') {
       const record = await delivery.receipt(result.head);
@@ -444,7 +454,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
-    console.log('REVIEW_RESULT ' + JSON.stringify(result));
+    const { description, issue, ...report } = result;
+    if (description && process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
+      const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
+      writeSync(3, JSON.stringify(local));
+    }
+    console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));
     if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
