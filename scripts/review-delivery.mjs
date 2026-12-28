@@ -31,7 +31,9 @@ export async function recheckEvidence(run) {
 const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
 const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
 const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
-export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path) || deployManifest.test(path);
+const executableConfig = /(?:^|\/)(?:scripts|\.codex)\/|(?:^|\/)(?:vite|vitest|webpack|rollup|playwright|jest|postcss|tailwind|eslint|babel)\.config\.[cm]?[jt]s$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path)
+  || deployManifest.test(path) || executableConfig.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
