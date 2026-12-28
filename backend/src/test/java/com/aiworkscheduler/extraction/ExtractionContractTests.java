@@ -1,6 +1,7 @@
 package com.aiworkscheduler.extraction;
 
 import com.aiworkscheduler.account.AccountPrincipal;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -28,7 +29,10 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.startsWith;
@@ -235,6 +239,91 @@ class ExtractionContractTests {
                         fixture("draft-review-unconfirmed-status.json").getContentAsString(StandardCharsets.UTF_8), true));
     }
 
+
+    @Test
+    void reportsDateExtractionQualityByCriterion() throws Exception {
+        var json = new ObjectMapper();
+        var envelope = (ObjectNode) json.readTree(fixture("responses-completed.json").getContentAsByteArray());
+        var part = (ObjectNode) envelope.at("/output/0/content/0");
+        var proposed = (ObjectNode) json.readTree(part.path("text").asText());
+        var swapped = proposed.deepCopy();
+        swapped.set("visitDate", proposed.get("reviewDueDate"));
+        swapped.set("reviewDueDate", proposed.get("visitDate"));
+        var missingEvidence = proposed.deepCopy();
+        ((ObjectNode) missingEvidence.get("visitDate")).remove("evidence");
+
+        var scenarios = List.of(
+                new DateQualityCase("multiple-roles", proposed, true, List.of(
+                        new DateCheck("date_role", "/visitDate/value", "2026-12-20"),
+                        new DateCheck("date_role", "/reviewDueDate/value", "2026-12-22"),
+                        new DateCheck("source_evidence", "/visitDate/evidence", "2026년 12월 20일"),
+                        new DateCheck("source_evidence", "/reapplyDate/evidence", null))),
+                new DateQualityCase("swapped-roles", swapped, true, List.of(
+                        new DateCheck("date_role", "/visitDate/value", null),
+                        new DateCheck("date_role", "/reviewDueDate/value", null))),
+                new DateQualityCase("unknown-reference", proposed, false, List.of(
+                        new DateCheck("ambiguous_blank", "/reviewDueDate/value", null),
+                        new DateCheck("date_role", "/visitDate/value", "2026-12-20"),
+                        new DateCheck("source_evidence", "/reviewDueDate/evidence", "내일"))),
+                new DateQualityCase("missing-json-key", missingEvidence, true, List.of())
+        );
+
+        for (var scenario : scenarios) {
+            part.put("text", scenario.proposed().toString());
+            provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(envelope.toString(), MediaType.APPLICATION_JSON));
+        }
+
+        var counts = new LinkedHashMap<String, int[]>();
+        var failures = new ArrayList<String>();
+        for (var scenario : scenarios) {
+            var request = multipart(ROUTE).param("text", source);
+            if (scenario.hasReference()) request.param("referenceDate", "2026-12-21");
+            var response = mvc.perform(request).andReturn().getResponse();
+            boolean validInput = validDraftShape(scenario.proposed());
+            boolean expectDraft = !scenario.checks().isEmpty();
+            var returned = response.getStatus() == 200 ? json.readTree(response.getContentAsByteArray()) : null;
+            boolean contractPass = expectDraft ? validDraftShape(returned) : response.getStatus() == 502;
+            score(counts, failures, scenario.id(), "json_contract", validInput, contractPass);
+            for (var check : scenario.checks()) {
+                score(counts, failures, scenario.id() + check.pointer(), check.criterion(),
+                        matches(scenario.proposed(), check), matches(returned, check));
+            }
+        }
+
+        counts.forEach((criterion, count) -> System.out.printf(
+                "DATE_QUALITY %s proposed_pass=%d/%d server_pass=%d/%d%n",
+                criterion, count[0], count[2], count[1], count[2]));
+        assertEquals(List.of(), failures);
+    }
+
+    private static boolean validDraftShape(JsonNode draft) {
+        return draft != null && draft.isObject() && draft.size() == Draft.FIELDS.size()
+                && Draft.FIELDS.stream().map(draft::path).allMatch(field ->
+                        field.isObject() && field.size() == 2
+                                && textOrNull(field.path("value")) && textOrNull(field.path("evidence")));
+    }
+
+    private static boolean textOrNull(JsonNode node) {
+        return node.isTextual() || node.isNull();
+    }
+
+    private static boolean matches(JsonNode draft, DateCheck check) {
+        if (draft == null) return false;
+        var actual = draft.at(check.pointer());
+        return check.expected() == null ? actual.isNull() : check.expected().equals(actual.textValue());
+    }
+
+    private static void score(Map<String, int[]> counts, List<String> failures, String caseId,
+                              String criterion, boolean proposedPass, boolean serverPass) {
+        var count = counts.computeIfAbsent(criterion, ignored -> new int[3]);
+        if (proposedPass) count[0]++;
+        if (serverPass) count[1]++;
+        else failures.add(caseId + " [" + criterion + "]");
+        count[2]++;
+    }
+
+    private record DateQualityCase(String id, ObjectNode proposed, boolean hasReference, List<DateCheck> checks) {}
+    private record DateCheck(String criterion, String pointer, String expected) {}
 
     private static MockMultipartFile sampleImage() throws IOException {
         var bytes = new ByteArrayOutputStream();
