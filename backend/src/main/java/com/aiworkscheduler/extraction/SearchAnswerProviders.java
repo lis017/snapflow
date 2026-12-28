@@ -41,7 +41,7 @@ class SearchAnswerProviders {
         return RestClient.builder().requestFactory(factory).build();
     }
 
-    private SearchAnswerProviders(ObjectMapper json, String geminiKey, String model,
+    SearchAnswerProviders(ObjectMapper json, String geminiKey, String model,
                                   String braveKey, RestClient http) {
         this.json = json;
         this.geminiKey = geminiKey;
@@ -71,7 +71,7 @@ class SearchAnswerProviders {
 
     List<Hit> find(SearchAnswer.Query query) {
         boolean image = query.kind().equals("image");
-        JsonNode reply = http.get().uri(BRAVE + query.kind() + "/search?q={query}&count=4&search_lang=ko&country=kr&safesearch=strict",
+        JsonNode reply = http.get().uri(BRAVE + (image ? "images" : "web") + "/search?q={query}&count=4&search_lang=ko&country=kr&safesearch=strict",
                         query.query()).header("X-Subscription-Token", braveKey)
                 .accept(MediaType.APPLICATION_JSON).exchange((request, response) ->
                         json.readTree(responseBytes(response, 256_000)));
