@@ -72,15 +72,15 @@ class ReminderDelivery {
         var job = claim.job();
         long now = clock.instant().getEpochSecond();
         int attempts = job.attempts() + 1;
-        if (result == ResendMail.Result.ACCEPTED) {
+        if (result.outcome() == ResendMail.Outcome.ACCEPTED) {
             finish(claim, "SENT", attempts, now, now, ACCEPTED);
-        } else if (result == ResendMail.Result.RETRY && attempts <= RETRY_DELAYS.length) {
-            long next = now + RETRY_DELAYS[attempts - 1];
+        } else if (result.outcome() == ResendMail.Outcome.RETRY && attempts <= RETRY_DELAYS.length) {
+            long next = now + Math.max(RETRY_DELAYS[attempts - 1], result.retryAfterSeconds());
             finish(claim, next < claim.expires() ? "PENDING" : "FAILED", attempts, next, now,
                     next < claim.expires() ? PROVIDER_RETRY : RETRY_EXHAUSTED);
         } else {
             finish(claim, "FAILED", attempts, now, now,
-                    result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
+                    result.outcome() == ResendMail.Outcome.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
         }
     }
 
@@ -89,7 +89,7 @@ class ReminderDelivery {
         String outcome = "error";
         try {
             var result = mail.send(job);
-            outcome = result.name().toLowerCase(Locale.ROOT);
+            outcome = result.outcome().name().toLowerCase(Locale.ROOT);
             return result;
         } finally {
             sample.stop(meters.timer("snapflow.reminder.provider", "outcome", outcome));
