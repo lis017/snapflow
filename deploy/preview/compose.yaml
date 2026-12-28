@@ -1,0 +1,52 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: snapflow_preview
+      MYSQL_USER: preview
+      MYSQL_PASSWORD: preview-local
+      MYSQL_ROOT_PASSWORD: preview-root-local
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, 127.0.0.1, --silent]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+    networks: [data]
+    volumes:
+      - mysql:/var/lib/mysql
+
+  app:
+    build:
+      context: .
+    environment:
+      RELEASE_ID: ${SNAPFLOW_PREVIEW_RELEASE:?Set by worktree-preview}
+      DB_URL: jdbc:mysql://db:3306/snapflow_preview
+      DB_USERNAME: preview
+      DB_PASSWORD: preview-local
+      SESSION_COOKIE_SECURE: "false"
+      REMINDER_SCHEDULER_ENABLED: "false"
+      REMINDER_EVENTS_MODE: "off"
+      MANAGEMENT_SERVER_PORT: "9091"
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: prometheus
+      MANAGEMENT_METRICS_TAGS_PREVIEW: ${SNAPFLOW_PREVIEW_ID:?Set by worktree-preview}
+    networks: [web, data]
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::8080"
+      - "127.0.0.1::9091"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mysql:
+
+networks:
+  web:
+  data:
+    internal: true

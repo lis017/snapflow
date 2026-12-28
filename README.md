@@ -40,6 +40,25 @@ npm run dev
 
 브라우저에서 계정을 만든 뒤 체험단을 등록하고 월간 일정을 확인할 수 있다. Vite는 `/api`를 로컬 Spring Boot 서버로 전달한다. 빌드한 정적 파일을 서버와 같은 출처에서 확인하려면 백엔드 실행 시 `--spring.web.resources.static-locations=file:../frontend/dist/`를 전달하고 http://localhost:8080 을 연다. HTTPS 환경에서는 `SESSION_COOKIE_SECURE=true`를 사용한다.
 
+## 워크트리별 미리보기
+
+Docker Desktop(또는 로컬 Docker Engine과 Compose v2), Node.js 24, Edge·Chrome·Chromium이 필요하다. 각 Herdr 창에서 해당 워크트리를 띄우거나, 미리보기 스크립트가 있는 체크아웃에서 같은 저장소의 워크트리 경로를 전달한다. 지정한 워크트리의 현재 파일을 빌드하므로 커밋 전 변경도 확인할 수 있다.
+
+```sh
+node scripts/worktree-preview.mjs up "../candidate-a"
+node scripts/worktree-preview.mjs up "../candidate-b"
+node scripts/worktree-preview.mjs open "../candidate-a"
+node scripts/worktree-preview.mjs open "../candidate-b"
+node scripts/worktree-preview.mjs status "../candidate-a"
+node scripts/worktree-preview.mjs logs "../candidate-a"
+node scripts/worktree-preview.mjs down "../candidate-a"
+```
+
+- 경로를 생략하면 현재 워크트리를 사용한다. `up`은 앱과 Prometheus가 준비되면 URL을 출력한다. `open`은 후보 전용 Chromium 프로필로 창을 열어 쿠키, 로컬 저장소, 서비스 워커를 분리한다. 브라우저 경로를 직접 지정하려면 `SNAPFLOW_PREVIEW_BROWSER`를 설정한다.
+- 후보마다 앱·메트릭은 서로 다른 루프백 포트를 사용하며, MySQL은 후보 내부 네트워크와 전용 볼륨을 사용한다. `logs`는 그 후보의 Spring 로그를 표시한다. `status`에 표시되는 Prometheus URL에서 `preview` 태그로 수집 대상을 식별한다.
+- 각 창에서 합성 계정을 만들고 같은 입력을 저장해 화면과 결과를 비교할 수 있다. 미리보기 컨테이너에는 운영 연동 환경 변수를 넘기지 않으며 알림 발송은 꺼져 있다. 이전 워크트리도 현재 Dockerfile의 정적 앱 제공과 Prometheus 계약을 지원하면 실행할 수 있다.
+- `down`은 지정한 후보의 컨테이너와 네트워크를 내린다. DB 볼륨과 브라우저 프로필은 다음 실행에 재사용된다. 재시작 때 포트가 바뀔 수 있으므로 `open`으로 새 주소를 연다. 같은 후보의 변경을 다시 확인하려면 `up`을 실행한다. 여러 후보를 계속 띄우면 후보 수만큼 앱과 DB에 로컬 자원이 든다. 등록 흐름을 자동으로 재현하는 명령은 [브라우저 스모크 절차](docs/measurements/local-browser-workspace.md)에 있다.
+
 ## 검증과 작업 기록
 
 AI나 개발자가 UI를 확인할 때는 [격리 브라우저 작업 환경](docs/measurements/local-browser-workspace.md)의 `serve`로 로컬 앱을 열고 `smoke`로 합성 계정 가입과 모바일 등록을 재현할 수 있다.
