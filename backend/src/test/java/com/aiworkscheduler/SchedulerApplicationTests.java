@@ -330,6 +330,11 @@ class SchedulerApplicationTests {
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
                 .andExpect(status().isBadRequest());
+        var longRequirement = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건" + "합".repeat(170));
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(longRequirement))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 리뷰 1건" + "합".repeat(170)));
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(fixture + " ".repeat(65_536)))
                 .andExpect(status().isPayloadTooLarge());

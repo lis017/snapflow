@@ -46,6 +46,12 @@ try {
     await fields.getByLabel('공지 내용', { exact: true }).fill(offer.source);
   }
   const submit = page.getByRole('button', { name: '공지 비교', exact: true });
+  const firstSource = page.getByRole('group', { name: '공지 1', exact: true }).getByLabel('공지 내용', { exact: true });
+  await firstSource.fill(fixture.offers[0].source + '합'.repeat(2400) + '\n본인 부담금: 5,000원');
+  await page.getByText('공지 전체가 2,400자를 넘습니다.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '공지 비교', exact: true }).isDisabled(), true);
+  assert.equal(compares, 0);
+  await firstSource.fill(fixture.offers[0].source);
   await submit.click();
   await page.getByRole('alert').getByText('비교 요청이 많습니다.', { exact: false }).waitFor();
   await submit.click();
@@ -56,7 +62,7 @@ try {
   assert.equal(await result.count(), 0);
   assert.equal(compares, 2);
   assert.equal(writes, 0);
-  console.log('OFFER_COMPARISON_UI saturated=1 retried=1 conflicts=1 stale_results=0 writes=0');
+  console.log('OFFER_COMPARISON_UI saturated=1 retried=1 oversize_rejected=1 conflicts=1 stale_results=0 writes=0');
 } finally {
   await browser.close();
 }

@@ -5,6 +5,7 @@ type Fact = { value: string | number | null; state: 'SUPPORTED' | 'MISSING' | 'C
 type Compared = { number: number; name: string; costWon: Fact; deadline: Fact; requirement: Fact };
 type Offer = { name: string; source: string };
 
+const sourceLimit = 2400;
 const empty = () => ({ name: '', source: '' });
 
 function FactValue({ fact, currency = false }: { fact: Fact; currency?: boolean }) {
@@ -16,6 +17,7 @@ function FactValue({ fact, currency = false }: { fact: Fact; currency?: boolean 
 export function OfferComparison({ onSignedOut }: { onSignedOut: () => void }) {
   const [offers, setOffers] = useState<Offer[]>(() => [empty(), empty()]);
   const [busy, setBusy] = useState(false);
+  const tooLong = offers.some(offer => offer.source.length > sourceLimit);
   const [result, setResult] = useState<Compared[] | null>(null);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -31,7 +33,7 @@ export function OfferComparison({ onSignedOut }: { onSignedOut: () => void }) {
 
   async function compare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (offers.some(({ name, source }) => !name.trim() || !source.trim())) return;
+    if (tooLong || offers.some(({ name, source }) => !name.trim() || !source.trim())) return;
     const active = new AbortController();
     request.current?.abort();
     request.current = active;
@@ -63,12 +65,17 @@ export function OfferComparison({ onSignedOut }: { onSignedOut: () => void }) {
         <input id={`offer-name-${index}`} required maxLength={120} value={offer.name}
           onChange={(event) => revise(offers.map((item, pos) => pos === index ? { ...item, name: event.target.value } : item))} />
         <label htmlFor={`offer-source-${index}`}>공지 내용</label>
-        <textarea id={`offer-source-${index}`} required maxLength={2400} value={offer.source}
+        <textarea id={`offer-source-${index}`} required value={offer.source}
+          aria-invalid={offer.source.length > sourceLimit}
+          aria-describedby={offer.source.length > sourceLimit ? `offer-length-${index}` : undefined}
           onChange={(event) => revise(offers.map((item, pos) => pos === index ? { ...item, source: event.target.value } : item))} />
+        {offer.source.length > sourceLimit && <p id={`offer-length-${index}`} role="alert">
+          공지 전체가 2,400자를 넘습니다. 비교할 공지 내용을 확인해 줄여 주세요.
+        </p>}
         {index >= 2 && <button type="button" onClick={() => revise(offers.filter((_, pos) => pos !== index))}>공지 {index + 1} 제거</button>}
       </fieldset>)}
       {offers.length < 4 && <button type="button" onClick={() => revise([...offers, empty()])}>공지 추가</button>}
-      <button type="submit" disabled={busy}>{busy ? '비교 중…' : '공지 비교'}</button>
+      <button type="submit" disabled={busy || tooLong}>{busy ? '비교 중…' : '공지 비교'}</button>
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     {result && <section aria-label="공지 비교 결과">
