@@ -27,7 +27,7 @@ const uncertain = /또는|혹은|이나|및|부터|사이|[~～–—/]|취소|�
 const standaloneDate = new RegExp(listStart + '$', 'u');
 const reservationDay = /방문\s*예약\s*(?:날짜|일)/u;
 const explicitlyScheduled = new RegExp('^\\s*로\\s*' + confirmation + endOfStatement, 'u');
-const correction = /취소|정정|변경\s*(?:전|후|안내|되었|됐)|연기|무효|새\s*(?:일정|날짜)|불가능|진행할\s*수\s*없|중\s*결정|임시\s*지정/;
+const correction = /취소|정정|변경\s*(?:전|후|안내|되었|됐)|연기|무효|새\s*(?:일정|날짜)|불가능|진행할\s*수\s*없|중\s*결정|임시\s*지정|보류|미정/;
 const dateLike = /[0-9]{4}[-./년]|[0-9]{1,2}\s*[월일]|오늘|내일|모레|이번\s*주|다음\s*주|요일/;
 
 function classify(before: string, after: string) {
@@ -52,7 +52,7 @@ function canonicalDate(evidence: string) {
 }
 
 export function deviceDraft(source: string): Draft | null {
-  if (source.length > 6000 || correction.test(source) || /(?:^|\n)\s*(?:또는|혹은|아니면|[~～–—])/.test(source)) return null;
+  if (source.length > 6000 || correction.test(source) || /(?:^|\n)\s*(?:또는|혹은|아니면|[~～–—]|[-−]\s*(?=[0-9]))/.test(source)) return null;
   const blank = { value: null, evidence: null };
   const fields: Record<Role, DraftField> = { visitDate: blank, reviewDueDate: blank, reapplyDate: blank };
   const blocked = new Set<Role>();
