@@ -48,6 +48,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   git('add', '.');
   git('commit', '-qm', 'fixture base');
   const base = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', base);
   writeFileSync(join(repo, 'domain', 'AGENTS.override.md'), 'Uncommitted policy\n');
   assert.deepEqual(readTaskPolicy(repo, base, ['domain/result.mjs']).rules, [
     { path: 'AGENTS.md', content: 'Common policy' },

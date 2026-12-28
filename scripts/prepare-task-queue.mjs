@@ -134,16 +134,11 @@ function readBatch(manifest, repo) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  const tracked = spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/remotes/origin/main'], {
-    cwd: repo, windowsHide: true, stdio: 'ignore',
-  });
-  if (tracked.error) throw tracked.error;
-  const trustedRef = tracked.status === 0 ? 'refs/remotes/origin/main' : 'refs/heads/main';
-  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, trustedRef], {
+  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, 'refs/remotes/origin/main'], {
     cwd: repo, windowsHide: true, stdio: 'ignore',
   });
   if (trusted.error) throw trusted.error;
-  if (trusted.status !== 0) throw new Error('Use a batch base in the trusted main branch history');
+  if (trusted.status !== 0) throw new Error('Use a batch base in the fetched origin/main history');
   for (const task of batch.tasks) {
     const prerequisites = task.dependencies ?? [];
     if (!Array.isArray(prerequisites) || prerequisites.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
