@@ -330,11 +330,13 @@ class SchedulerApplicationTests {
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
                 .andExpect(status().isBadRequest());
-        var blankRequirement = fixture.replace("사진 리뷰 1건", "\u00a0");
-        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
-                .contentType(MediaType.APPLICATION_JSON).content(blankRequirement))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"));
+        for (String blank : java.util.List.of("\u00a0", "\u200B", "\uFEFF", "\u034F", "\u3164")) {
+            var blankRequirement = fixture.replace("사진 리뷰 1건", blank);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(blankRequirement))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"));
+        }
 
         var timedConflict = fixture.replace("2026-12-31",
                 "2026-12-31 09:00\\n신청 마감일: 2026-12-31 18:00");

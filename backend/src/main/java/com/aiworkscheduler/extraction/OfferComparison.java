@@ -37,7 +37,7 @@ class OfferComparison {
     private static final Pattern WON = Pattern.compile("((?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}|[0-9]{1,9})) *원");
     private static final Pattern DATE_AND_TIME = Pattern.compile(
             "([0-9]{4})[-./]([0-9]{1,2})[-./]([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2}))?");
-    private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\s\\x{0085}]+");
+    private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\p{Cf}\\p{Cc}\\s]+");
     private static final int MAX_BODY_BYTES = 64 * 1024;
     private final Semaphore slots = new Semaphore(4);
     private final Validator validator;
@@ -68,7 +68,7 @@ class OfferComparison {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if (request == null || !validator.validate(request).isEmpty() || request.offers().stream()
-                .anyMatch(offer -> clean(offer.name()).isEmpty() || clean(offer.source()).isEmpty())) {
+                .anyMatch(offer -> !substantive(offer.name()) || !substantive(offer.source()))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if (!slots.tryAcquire()) return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
@@ -93,6 +93,12 @@ class OfferComparison {
 
     private static String clean(String value) {
         return SPACES.matcher(value).replaceAll(" ").strip();
+    }
+
+    private static boolean substantive(String value) {
+        return value.codePoints().anyMatch(point ->
+                point != 0x115F && point != 0x1160 && point != 0x3164 && point != 0xFFA0
+                        && (Character.isLetterOrDigit(point) || Character.getType(point) == Character.OTHER_SYMBOL));
     }
 
     private static Integer won(String value) {
@@ -121,7 +127,7 @@ class OfferComparison {
         var matches = pattern.matcher(source);
         while (matches.find()) {
             String text = clean(matches.group(1));
-            if (text.isEmpty()) continue;
+            if (!substantive(text)) continue;
             T value = normalize.apply(text);
             var evidence = new Evidence(matches.group(), matches.start(), matches.end());
             if (value == null) {
