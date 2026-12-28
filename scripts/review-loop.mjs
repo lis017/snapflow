@@ -95,11 +95,13 @@ function notifyLocalOwner(issue, description) {
   popup.unref();
 }
 
-function reportRound({ head, team, pr, stage }) {
-  privateReview('round', { head, stage, findings: pr.findings });
-  const summary = decision => ({ severity: decision.severity, blocked: decision.blocked,
+function reportRound({ stage, head, team, pr, reason, detectedBy, nextHead, findings }) {
+  if (pr) privateReview('round', { head, stage, findings: pr.findings });
+  const summary = decision => decision && ({ severity: decision.severity, blocked: decision.blocked,
     findings: decision.findings.map(findingLocation) });
-  console.log('REVIEW_ROUND ' + JSON.stringify({ head, stage, team: summary(team), pr: summary(pr) }));
+  console.log('REVIEW_ROUND ' + JSON.stringify({
+    stage, head, team: summary(team), pr: summary(pr), reason, detectedBy, nextHead, findings,
+  }));
 }
 
 function sameFinding(left, right) {
@@ -122,9 +124,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
         if (policyReview) {
           pull = await readProposal?.();
           policy = await policyReview(candidate, objection, teamResult, pull);
-          if (policy && !policy.findings.some(row => row.severity <= 1)) {
-            record({ head: candidate.head, team: teamResult, pr: policy, stage: 'policy' });
-          }
+          record({ stage: 'development', head: candidate.head, team: teamResult, pr: policy });
         }
         if (!policy?.findings.some(row => row.severity <= 1)) {
           ({ candidate, pull } = await publish(candidate, teamResult));
@@ -139,7 +139,10 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
         : policy ? { team: teamResult, pr: policy } : await review(candidate, objection, teamResult, pull);
-    record({ head: candidate.head, team, pr, stage: policy || failedCheck || outsideTeamRepair ? 'policy' : 'pr' });
+    const stage = policy ? 'development' : failedCheck || teamResult?.blocked ? 'preflight' : 'pull-request';
+    if (!policy) record({ stage, head: candidate.head, team, pr,
+      ...(failedCheck && { reason: 'prepublication-verification-failed' }),
+      ...(teamResult?.blocked && { reason: 'team-policy-blocked' }) });
     let blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
       ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
       .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
@@ -187,6 +190,8 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     budget.repairs++;
     const next = repair(candidate, blockers, budget.repairs);
     if (!next) return outcome('repair-failed');
+    record({ stage: 'repair', detectedBy: stage, head: candidate.head, nextHead: next.head,
+      findings: blockers.map(findingLocation) });
     candidate = next;
     objection = undefined;
     if (seen.has(candidate.tree)) return outcome('no-progress');
