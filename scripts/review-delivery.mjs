@@ -225,7 +225,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
         const status = await requiredCI(request, api, pull, base, head, reviewedEvidence);
         last = status.status;
-        if (!waitingCI(last)) return last;
+        if (!waitingCI(last)) {
+          await baseCurrent();
+          const latest = await inspect(head);
+          if (evidenceHash(latest) !== reviewedEvidence) throw new StaleEvidence('Protected PR evidence changed during CI');
+          return last;
+        }
         if (attempt + 1 < attempts) await wait(15_000);
       }
       return last;
