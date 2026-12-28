@@ -32,6 +32,9 @@ try {
         asOf: serverDayChanged ? '2027-01-01' : '2026-12-31',
         through: serverDayChanged ? '2027-01-07' : '2027-01-06',
         refreshAfterMs: serverDayChanged ? 86_400_000 : 60_000,
+        status: requested.length === 2 ? 'partial' : 'complete',
+        title: '이번 주 먼저 챙길 일정',
+        description: '가까운 일정부터 확인하세요.',
         items: requested.at(-1) === 'VISIT' ? [] : [{
           campaignId: 5, name: '합성 리뷰 일정', theme: 'REVIEW', date: '2026-12-31', daysRemaining: 0,
         }],
@@ -48,6 +51,8 @@ try {
   await page.getByText('합성 월간 일정', { exact: true }).waitFor();
   await region.getByRole('button', { name: '추천 다시 받기' }).click();
   await region.getByText('합성 리뷰 일정').waitFor();
+  await region.getByRole('alert').getByText('일부 추천을 불러오지 못했습니다. 확인한 일정을 표시합니다.').waitFor();
+  await region.getByRole('heading', { name: '이번 주 먼저 챙길 일정' }).waitFor();
   await region.getByText('리뷰 마감 · 2026-12-31 (오늘)', { exact: true }).waitFor();
   await region.getByLabel('추천 종류').selectOption('VISIT');
   await region.getByRole('status').getByText('해당 기간에 추천할 일정이 없습니다.', { exact: true }).waitFor();
@@ -74,7 +79,7 @@ try {
   await page.clock.fastForward(60_000);
   await region.getByText('2027-01-01 ~ 2027-01-07 · 날짜가 가까운 일정순', { exact: true }).waitFor();
   assert.deepEqual(requested, ['ALL', 'ALL', 'VISIT', 'VISIT', 'VISIT']);
-  console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 clock_jump=1 midnight_refresh=1 writes=0');
+  console.log('SCHEDULE_RECOMMENDATIONS_UI fallback=1 retry=1 theme=1 partial=1 generated_copy=1 clock_jump=1 midnight_refresh=1 writes=0');
 } finally {
   await browser.close();
 }
