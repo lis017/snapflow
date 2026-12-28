@@ -201,6 +201,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
           created = undefined;
           const [recovered] = await matchingPulls().catch(() => []);
           if (!Number.isSafeInteger(recovered?.number) || recovered.number < 1) throw error;
+          if (!Object.hasOwn(recovered, 'body') || recovered.body !== reviewedBody) {
+            throw new CandidateMoved('Recovered PR does not match the reviewed proposal');
+          }
           number = recovered.number;
         }
         if (created && (created.head?.sha !== previous || created.base?.sha !== base)) {
