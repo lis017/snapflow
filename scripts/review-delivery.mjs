@@ -321,7 +321,9 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
         && item.base.sha === base && item.head?.sha === head)));
     if (!more) break;
   }
-  applicable.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
+  applicable.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)
+    || (right.run_number ?? 0) - (left.run_number ?? 0)
+    || (right.id ?? 0) - (left.id ?? 0));
   const verifyRun = applicable.find(run => run.path === '.github/workflows/verify.yml');
   const completedInTime = run => !completedBy || (run.status === 'completed'
     && Date.parse(run.updated_at) < Date.parse(completedBy));
@@ -346,7 +348,7 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
       // The newest identified result takes precedence. An unlinked result cannot prove which body ran.
       return { status: 'ci-evidence-missing' };
     }
-    if (fingerprint.name !== expectedReview) continue;
+    if (fingerprint.name !== expectedReview) return { status: 'ci-evidence-missing' };
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
     return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
   }
