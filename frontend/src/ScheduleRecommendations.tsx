@@ -26,14 +26,20 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
     function resume() {
       if (!document.hidden && performance.now() >= expiry) refresh();
     }
+    const requestedAt = performance.now();
     api<Response>('/campaigns/recommendations?theme=' + theme, { signal: request.signal })
       .then((value) => {
         if (request.signal.aborted) return;
-        setResult(value);
         const ttl = Number.isFinite(value.refreshAfterMs) ? value.refreshAfterMs : 60_000;
-        const delay = Math.max(250, Math.min(dayMs, ttl));
-        expiry = performance.now() + delay;
-        timer = setTimeout(refresh, delay);
+        expiry = requestedAt + Math.max(0, Math.min(dayMs, ttl));
+        const remaining = expiry - performance.now();
+        if (remaining <= 0) {
+          // Keep retries paced when the server repeatedly returns expired responses.
+          timer = setTimeout(refresh, 250);
+          return;
+        }
+        setResult(value);
+        timer = setTimeout(refresh, remaining);
       })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
