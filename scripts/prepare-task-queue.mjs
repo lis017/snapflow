@@ -136,15 +136,17 @@ function readBatch(manifest, repo) {
     if (ancestor.error) throw ancestor.error;
     if (ancestor.status !== 0) throw new Error('Use a batch base from origin/main or the trusted checkout HEAD');
   }
-  if (batch.requests !== undefined) {
-    for (const task of batch.tasks) {
-      for (const sha of task.dependencies) {
-        const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', sha, batch.base], {
-          cwd: repo, windowsHide: true, stdio: 'ignore',
-        });
-        if (ancestor.error) throw ancestor.error;
-        if (ancestor.status !== 0) throw new Error(`${task.id}: prerequisite commit ${sha} is missing from the batch base`);
-      }
+  for (const task of batch.tasks) {
+    const prerequisites = task.dependencies ?? [];
+    if (!Array.isArray(prerequisites) || prerequisites.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
+      throw new Error(task.id + ': use full prerequisite commit SHAs');
+    }
+    for (const sha of prerequisites) {
+      const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', sha, batch.base], {
+        cwd: repo, windowsHide: true, stdio: 'ignore',
+      });
+      if (ancestor.error) throw ancestor.error;
+      if (ancestor.status !== 0) throw new Error(`${task.id}: prerequisite commit ${sha} is missing from the batch base`);
     }
   }
   return batch;
