@@ -1,3 +1,5 @@
+import { BlogDraftEditor } from './BlogDraftEditor';
+import type { BlogDraftAvailability } from './BlogDraftEditor';
 import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
@@ -11,6 +13,7 @@ const AccountSettings = lazy(() => import('./AccountSettings').then(({ AccountSe
 const ExtractionForm = lazy(() => import('./ExtractionForm').then(({ ExtractionForm }) => ({ default: ExtractionForm })));
 
 type Editor = 'new' | Campaign | null;
+type ReviewedDraft = Draft & { source: 'cloud' | 'device' };
 type CampaignPage = { items: Campaign[]; nextBefore: number | null };
 
 async function loadCampaignPage(before: number | null, signal: AbortSignal) {
@@ -65,7 +68,7 @@ function draftReview(draft: Draft, payload: CampaignInput) {
 
 function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, onCancel, onSignedOut }: {
   campaign: Campaign | null;
-  draft: Draft | null;
+  draft: ReviewedDraft | null;
   checkingMatches: boolean;
   onSuccess: (campaign: Campaign) => void;
   onReload: (campaign: Campaign) => void;
@@ -111,7 +114,7 @@ function CampaignForm({ campaign, draft, checkingMatches, onSuccess, onReload, o
       else {
         registrationKey.current ??= crypto.randomUUID();
         headers.set('Idempotency-Key', registrationKey.current);
-        if (draft) headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
+        if (draft?.source === 'cloud') headers.set('X-SnapFlow-Draft-Review', draftReview(draft, payload));
       }
       const saved = await api<Campaign>(campaign ? '/campaigns/' + campaign.id : '/campaigns', {
         method: campaign ? 'PUT' : 'POST',
@@ -203,11 +206,17 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [loadingNext, setLoadingNext] = useState(false);
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
+  const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
+  const blogDraftEnabled = blogAvailability?.enabled;
+  const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
+    : location.hash === '#blog-openrouter-error' ? 'failed' : null);
+  const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
+  const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
   const [extracting, setExtracting] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
   const [matchRetry, setMatchRetry] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -223,6 +232,22 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const draftName = editor === 'new' ? draft?.name.value : null;
   const matchName = draftName ? compareName(draftName) : null;
   const hasOlderPages = nextBefore !== null;
+  const hasCampaigns = campaigns.length > 0;
+
+  useEffect(() => {
+    if (location.hash === '#blog-openrouter-connected' || location.hash === '#blog-openrouter-error') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasCampaigns) return;
+    const request = new AbortController();
+    api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal: request.signal })
+      .then((availability) => { if (!request.signal.aborted) setBlogAvailability(availability); })
+      .catch(() => { if (!request.signal.aborted) setBlogAvailability(null); });
+    return () => request.abort();
+  }, [hasCampaigns, retry]);
   const checkingMatches = Boolean(matchName && hasOlderPages && historicalMatches === null);
   const matchLookupFailed = Boolean(matchName && hasOlderPages && historicalMatches === 'failed');
   const possibleMatches = matchName
@@ -356,6 +381,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
       </header>
       <main className="shell workspace">
         {logoutError && <p role="alert" className="error">{logoutError}</p>}
+        {blogOAuthResult === 'connected' && blogAvailability?.connected &&
+          <p role="status">OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.</p>}
+        {blogOAuthResult === 'failed' &&
+          <p role="alert" className="error">OpenRouter에 연결하지 못했어요. 체험단 카드에서 다시 연결해 주세요.</p>}
         <nav className="view-switch" aria-label="보기 선택">
           <button aria-pressed={tab === 'campaigns'} onClick={() => setTab('campaigns')}>내 체험단</button>
           <button aria-pressed={tab === 'schedule'} onClick={() => setTab('schedule')}>월간 일정</button>
@@ -366,15 +395,15 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
           <div className="section-heading">
             <h1>내 체험단</h1>
             {editor === null && !extracting && <div className="campaign-actions">
+              <button className="primary" disabled={loading || loadingNext || Boolean(error)}
+                onClick={() => { setNotice(''); setExtracting(true); }}>스크린샷으로 등록</button>
               <button disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
-              <button className="primary" disabled={loading || loadingNext || Boolean(error)}
-                onClick={() => { setNotice(''); setExtracting(true); }}>AI로 등록</button>
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next) => {
-            setDraft(next);
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, source) => {
+            setDraft({ ...next, source });
             setHistoricalMatches(null);
             setExtracting(false);
             setEditor('new');
@@ -434,6 +463,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                 <ReminderInquiry key={[campaign.status, campaign.visitDate, campaign.reviewDueDate, campaign.reapplyDate].join("|")}
                   campaignId={campaign.id} active={tab === 'campaigns'} onSignedOut={onSignedOut} />
                 <div className="campaign-actions">
+                  {blogDraftEnabled && deleteId !== campaign.id && <button type="button"
+                    disabled={editor !== null || extracting || deleting}
+                    aria-expanded={blogCampaignId === campaign.id}
+                    aria-controls={blogCampaignId === campaign.id ? 'campaign-blog-draft' : undefined}
+                    onClick={() => setBlogCampaignId(blogCampaignId === campaign.id ? null : campaign.id)}>
+                    {blogCampaignId === campaign.id ? '블로그 초안 닫기' : '블로그 초안 만들기'}
+                  </button>}
                   {deleteId === campaign.id ? <>
                     <button className="danger" disabled={deleting} aria-label={campaign.name + ' 삭제 확인'}
                       onClick={() => { void remove(campaign.id); }}>삭제 확인</button>
@@ -448,9 +484,15 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                         setEditor(campaign);
                       }}>수정</button>
                     <button disabled={editor !== null || extracting || loadingNext || deleting} aria-label={campaign.name + ' 삭제'}
-                      onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
+                      onClick={() => { setNotice(''); setDeleteError(''); if (blogCampaignId === campaign.id) setBlogCampaignId(null); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
+                {blogAvailability?.enabled && blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
+                  <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
+                    onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
+                    openRouter={blogAvailability.openRouter} connected={blogAvailability.connected}
+                    onDisconnected={() => setBlogAvailability((current) => current && { ...current, connected: false })} />
+                </div>}
               </li>
             ))}
           </ul>}

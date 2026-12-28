@@ -507,6 +507,21 @@ class SchedulerApplicationTests {
                 .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
     }
 
+    @Test
+    void blogDraftDefaultsToDisabledForASavedCampaign() throws Exception {
+        var session = signUpAndLogin("blog-default@example.test");
+        var created = mvc.perform(write(post("/api/campaigns"), session).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"synthetic campaign\",\"status\":\"SELECTED\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).path("id").asLong();
+        mvc.perform(get("/api/campaigns/blog-draft/availability").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+        mvc.perform(write(post("/api/campaigns/" + id + "/blog-draft"), session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"styleExample\":\"synthetic style\",\"visitNotes\":\"synthetic observation\"}"))
+                .andExpect(status().isServiceUnavailable());
+    }
+
     private MockHttpSession signUpAndLogin(String email) throws Exception {
         var session = new MockHttpSession();
         mvc.perform(write(post("/api/auth/register"), session)
