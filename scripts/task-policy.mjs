@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
 
 const foldsCase = process.platform === 'win32' || process.platform === 'darwin';
@@ -14,6 +14,15 @@ export function sameWriteScope(left, right) {
   const first = matchPath(left);
   const second = matchPath(right);
   return first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
+}
+
+export function assertTrustedTaskBase(cwd, base, trustedBase) {
+  if (trustedBase !== undefined && !/^[0-9a-f]{40}$/.test(trustedBase)) throw new Error('Use a full --trusted-base SHA');
+  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', base, trustedBase ?? 'refs/remotes/origin/main'], {
+    cwd, windowsHide: true, stdio: 'ignore',
+  });
+  if (trusted.error) throw trusted.error;
+  if (trusted.status !== 0) throw new Error('Use the fetched origin/main history or an operator-verified --trusted-base');
 }
 
 export function readTaskPolicy(cwd, base, scope) {

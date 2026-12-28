@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateWorkerBudget } from './run-task-queue.mjs';
-import { isTaskScopePath, sameWriteScope } from './task-policy.mjs';
+import { assertTrustedTaskBase, isTaskScopePath, sameWriteScope } from './task-policy.mjs';
 
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
@@ -134,11 +134,7 @@ function readBatch(manifest, repo, trustedBase) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, trustedBase ?? 'refs/remotes/origin/main'], {
-    cwd: repo, windowsHide: true, stdio: 'ignore',
-  });
-  if (trusted.error) throw trusted.error;
-  if (trusted.status !== 0) throw new Error('Use the fetched origin/main history or an operator-verified --trusted-base');
+  assertTrustedTaskBase(repo, batch.base, trustedBase);
   for (const task of batch.tasks) {
     const prerequisites = task.dependencies ?? [];
     if (!Array.isArray(prerequisites) || prerequisites.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {

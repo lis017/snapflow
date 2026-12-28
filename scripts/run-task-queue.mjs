@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireQueueLease } from './task-queue-lease.mjs';
-import { readTaskPolicy } from './task-policy.mjs';
+import { assertTrustedTaskBase, readTaskPolicy, sameWriteScope } from './task-policy.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
@@ -90,7 +90,7 @@ function stopIfOutOfScope(spec) {
 
 function overlaps(a, b) {
   return a.worktree === b.worktree || a.resources.some(resource => b.resources.includes(resource))
-    || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => inScope(path, other) || inScope(other, path))));
+    || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => sameWriteScope(path, other))));
 }
 
 async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt, leaseEnv }) {
@@ -129,7 +129,7 @@ export function validateWorkerBudget({ workerSeconds, tokens, repairs } = {}) {
   }
 }
 
-export async function runQueue(queueDir, execute = codexWorker, { concurrency = 3, runSeconds = 8 * 3600, integrationDir } = {}) {
+export async function runQueue(queueDir, execute = codexWorker, { concurrency = 3, runSeconds = 8 * 3600, integrationDir, trustedBase } = {}) {
   const queue = resolve(queueDir);
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 15) throw new Error('Concurrency must be 1–15');
   const lease = acquireQueueLease(queue);
@@ -240,6 +240,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           const reviewedPaths = receipt ? execFileSync('git', ['diff', '--name-only', '--no-renames', '-z',
             spec.base, worktreeHead, '--'], { cwd: spec.worktree, encoding: 'utf8', windowsHide: true })
             .split('\0').filter(Boolean) : spec.scope;
+          if (execute === codexWorker) assertTrustedTaskBase(spec.worktree, spec.base, trustedBase);
           const repositoryPolicy = readTaskPolicy(spec.worktree, spec.base, reviewedPaths);
           const outcome = await execute({ taskDir: dir, phase, spec,
             brief: { ...brief, repositoryPolicy, ...(receipt && { verification: receipt }) }, remainingSeconds: seconds,
@@ -340,11 +341,14 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [queue, concurrency = '3', seconds = '28800', integrationDir, ...extra] = process.argv.slice(2);
-  if (!queue || extra.length || !/^\d+$/.test(seconds) || Number(seconds) < 1 || Number(seconds) > 28800) {
-    throw new Error('Usage: node scripts/run-task-queue.mjs QUEUE_DIR [CONCURRENCY] [RUN_SECONDS] [INTEGRATION_WORKTREE]');
+  const args = process.argv.slice(2);
+  const hasTrustedBase = args[0] === '--trusted-base';
+  const trustedBase = hasTrustedBase ? args.splice(0, 2)[1] : undefined;
+  const [queue, concurrency = '3', seconds = '28800', integrationDir, ...extra] = args;
+  if ((hasTrustedBase && !trustedBase) || !queue || extra.length || !/^\d+$/.test(seconds) || Number(seconds) < 1 || Number(seconds) > 28800) {
+    throw new Error('Usage: node scripts/run-task-queue.mjs [--trusted-base SHA] QUEUE_DIR [CONCURRENCY] [RUN_SECONDS] [INTEGRATION_WORKTREE]');
   }
-  const result = await runQueue(queue, codexWorker, { concurrency: Number(concurrency), runSeconds: Number(seconds), integrationDir });
+  const result = await runQueue(queue, codexWorker, { concurrency: Number(concurrency), runSeconds: Number(seconds), integrationDir, trustedBase });
   console.log(JSON.stringify(result, null, 2));
   if (result.tasks.some(task => task.status !== 'ready') || result.integration?.some(entry => entry.status !== 'passed')) process.exitCode = 1;
 }
