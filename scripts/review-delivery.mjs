@@ -152,9 +152,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       if (packet.blocked) throw new Error('PR evidence incomplete: ' + packet.missing.join(', '));
       const approvedEvidence = evidenceHash({ body: reviewedBody });
       const binding = worktree.publicationEvidence?.(candidate.head);
-      if (candidate.head !== previous || (binding && binding !== approvedEvidence)) {
+      const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence
+        && (!number || candidate.head !== previous || Boolean(binding));
+      if (candidate.head !== previous || needsBinding) {
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
-        const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
         const published = locallyCommitted && !needsBinding ? candidate : worktree.materialize(candidate, approvedEvidence);
         if (worktree.publicationEvidence && worktree.publicationEvidence(published.head) !== approvedEvidence) {
           throw new Error('Published candidate does not contain the verified PR evidence');
