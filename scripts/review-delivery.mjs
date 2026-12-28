@@ -31,7 +31,9 @@ export async function recheckEvidence(run) {
 const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
 const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
 const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
-export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path) || deployManifest.test(path);
+const executableConfig = /(?:^|\/)(?:scripts|\.codex)\/|(?:^|\/)(?:vite|vitest|webpack|rollup|playwright|jest|postcss|tailwind|eslint|babel)\.config\.[cm]?[jt]s$/i;
+export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path)
+  || deployManifest.test(path) || executableConfig.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
@@ -76,9 +78,11 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
   };
+  const acceptsDraft = pull => !pull.draft || managedDraft(pull)
+    || (spec.deferMerge !== true && spec.pr === pull.number);
   const inspect = async expected => {
     const { data: pull } = await request(api + '/pulls/' + number);
-    if (pull.state !== 'open' || (pull.draft && !managedDraft(pull))) throw new CandidateMoved('PR is closed or draft');
+    if (pull.state !== 'open' || !acceptsDraft(pull)) throw new CandidateMoved('PR is closed or draft');
     if (pull.user?.id !== owner.id) throw new Error('Automatic delivery requires a pull request opened by the repository owner');
     if (pull.base.repo.full_name !== repo || pull.base.ref !== target
       || pull.head.repo?.full_name !== repo || (branch && pull.head.ref !== branch)) throw new Error('PR is not eligible for this delivery');
@@ -136,7 +140,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       await baseCurrent();
       const pull = await inspect(previous);
       const assertEvidence = current => {
-        if (current.state !== 'open' || (current.draft && !managedDraft(current)) || current.head.sha !== candidate
+        if (current.state !== 'open' || !acceptsDraft(current) || current.head.sha !== candidate
           || current.base.ref !== target || current.base.sha !== base
           || current.base.repo.full_name !== repo || current.head.ref !== branch || current.head.repo?.full_name !== repo) {
           throw new CandidateMoved('PR branch or target SHA changed before the owner alert');
@@ -391,37 +395,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
-  if (managedDraft(snapshot)) {
-    if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    let promotionError;
-    try {
-      const { data: promoted } = await request('/graphql', {
-        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-        variables: { id: snapshot.node_id },
-      });
-      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-        throw new Error('GitHub did not confirm the reviewed draft was marked ready');
-      }
-    } catch (error) {
-      promotionError = error;
-    }
-    const { data: ready } = await request(path);
-    if (ready.draft && promotionError) throw promotionError;
-    const changed = refreshStatus(ready);
-    if (changed) {
-      if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {
-        const { data: restored } = await request('/graphql', {
-          query: 'mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-          variables: { id: snapshot.node_id },
-        });
-        if (restored?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true) {
-          throw new Error('GitHub did not restore the draft after the PR changed');
-        }
-      }
-      return { status: changed };
-    }
-    if (ready.draft || ready.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  } else if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
+  // GitHub cannot make a draft ready conditionally on the reviewed SHA and body.
+  if (managedDraft(snapshot)) return { status: 'draft-reviewed' };
+  if (snapshot.mergeable_state !== 'clean') return { status: 'checks-pending' };
   // GitHub's PR merge endpoint can pin the head SHA, but cannot pin the target branch.
   // Leave the verified PR ready for the maintainer instead of writing to a mutable target.
   return { status: 'ready-to-merge' };
@@ -445,7 +421,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
     const result = await resumeMerge(receipt);
     console.log(JSON.stringify(result));
-    if (!['ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
+    if (!['draft-reviewed', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

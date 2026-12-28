@@ -403,8 +403,7 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let merged = false;
   let landedTree = 'same-verified-tree';
   let draft = false;
-  let promotions = 0;
-  let changedOnPromotion = false;
+  let draftBodyChangesDuringCI = false;
   let liveBody = 'reviewed acceptance';
   let reviewerId = 99;
   let removeReviewDuringCI = false;
@@ -424,29 +423,13 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       state: 'COMMENTED', submitted_at: submittedAt,
       body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
-    if (path === '/graphql') {
-      if (body.query.includes('convertPullRequestToDraft')) {
-        assert.equal(draft, false);
-        draft = true;
-        return { data: { data: { convertPullRequestToDraft: { pullRequest: { isDraft: true } } } } };
-      }
-      assert.equal(draft, true);
-      assert.match(body.query, /markPullRequestReadyForReview/);
-      assert.equal(body.variables.id, 'draft-id');
-      draft = false;
-      promotions++;
-      if (changedOnPromotion) {
-        liveBody += ' edited during promotion';
-        throw new Error('GitHub Ready response lost');
-      }
-      return { data: { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } } };
-    }
     assert.equal(body, undefined, 'Readiness must never merge or rewrite GitHub branches');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
       previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
     if (path.endsWith('/jobs')) {
       assert.match(path, /\/attempts\/2\/jobs$/);
       if (removeReviewDuringCI) reviewerId = 123;
+      if (draftBodyChangesDuringCI) liveBody += ' edited during CI';
       return { data: { jobs: [{ name: 'review', status: 'completed', conclusion: 'success',
       steps: unknownFingerprint && path.includes('/16/') ? [] : [{ conclusion: 'success',
         name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body') }] }] } };
@@ -539,12 +522,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   protectedFile = false;
   ready = false;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'checks-pending');
-  assert.equal(promotions, 0);
+  assert.equal(draft, true);
   ready = true;
-  assert.equal((await checkMergeReadiness(receipt, request)).status, 'ready-to-merge');
-  assert.equal(promotions, 1);
-  draft = true;
-  changedOnPromotion = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'draft-reviewed');
+  assert.equal(draft, true);
+  draftBodyChangesDuringCI = true;
   assert.equal((await checkMergeReadiness(receipt, request)).status, 'stale-review');
   assert.equal(draft, true);
 });

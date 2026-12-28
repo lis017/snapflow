@@ -93,7 +93,7 @@ jobs:
           if (!response.ok) throw new Error('Current PR could not be confirmed (' + response.status + ')');
           const current = await response.json();
           const digest = createHash('sha256').update(current.body ?? '').digest('hex');
-          if (current.state !== 'open' || current.head.sha !== event.pull_request.head.sha
+          if (current.state !== 'open' || current.draft !== event.pull_request.draft || current.head.sha !== event.pull_request.head.sha
             || current.base.sha !== event.pull_request.base.sha || current.base.ref !== event.pull_request.base.ref
             || digest !== process.env.EVIDENCE) {
             throw new Error('Current PR evidence differs from the review run');
