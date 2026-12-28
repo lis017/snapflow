@@ -333,15 +333,17 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     if (data.base.repo.full_name !== repo || data.base.ref !== 'main'
       || data.head.sha !== head || data.head.repo?.full_name !== repo) throw new Error('Review receipt is stale');
   }
-  const hasReviewRecord = async () => {
+  const hasReviewRecord = async (before) => {
     const [reviewer, posted] = await Promise.all([request('/user'), request(path + '/reviews/' + review)]);
     return posted.data.user?.id === reviewer.data.id && posted.data.commit_id === head
-      && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence);
+      && posted.data.state === 'COMMENTED' && posted.data.body === reviewRecord(head, base, evidence)
+      && (before === undefined || Date.parse(posted.data.submitted_at) < before);
   };
   const observeMerge = async pull => {
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
-    if (!await hasReviewRecord() || !Number.isFinite(Date.parse(pull.merged_at))
+    const mergedAt = Date.parse(pull.merged_at);
+    if (!Number.isFinite(mergedAt) || !await hasReviewRecord(mergedAt)
       || (await requiredCI(request, api, pull, base, head, evidence, pull.merged_at)).status !== 'ci-passed') {
       return { status: 'manual-merge-unverified', sha: pull.merge_commit_sha };
     }
