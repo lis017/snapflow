@@ -122,9 +122,10 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   async function openDraft(reviewedBody) {
     await baseCurrent();
     if (await branchHead() !== previous) throw new CandidateMoved('Delivery branch changed before opening its PR');
+    if (body !== reviewedBody) throw new StaleEvidence('The draft body changed after the reviewed proposal was prepared');
     let created;
     try {
-      ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body, draft: true }));
+      ({ data: created } = await request(api + '/pulls', { head: branch, base: target, title, body: reviewedBody, draft: true }));
       if (!Number.isSafeInteger(created?.number) || created.number < 1) {
         throw new Error('GitHub did not return the created PR');
       }
