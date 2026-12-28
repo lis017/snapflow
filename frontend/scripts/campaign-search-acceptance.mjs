@@ -24,9 +24,12 @@ try {
       assert.equal(request.postDataJSON().query, replay.query);
       requests++;
       if (requests === 1) return route.fulfill({ status: replay.searchFailureStatus });
+      const fallback = requests === 3;
       return route.fulfill({ json: {
-        matches: [{ campaign: replay.campaign, matchedBranches: [1] }], mode: requests === 2 ? replay.plannedMode : replay.fallbackMode, filters: replay.branches,
-        failedBranches: requests === 2 ? replay.failedBranches : [], limited: false,
+        matches: [fallback ? { campaign: replay.fallbackCampaign, matchedBranches: [2] }
+          : { campaign: replay.campaign, matchedBranches: [1] }],
+        mode: fallback ? replay.fallbackMode : replay.plannedMode, filters: fallback ? replay.fallbackFilters : replay.branches,
+        failedBranches: fallback ? [] : replay.failedBranches, limited: false,
       } });
     }
     if (path === '/api/campaigns/' + replay.campaign.id && request.method() === 'PUT') {
@@ -45,12 +48,15 @@ try {
   await search.getByRole('alert').getByText('일정을 검색하지 못했습니다.', { exact: false }).waitFor();
   await submit.click();
   await search.getByRole('alert').getByText('일부 조건을 조회하지 못했습니다.', { exact: false }).waitFor();
-  await search.getByText('일치 조건 카페', { exact: false }).waitFor();
+  await search.getByText('일치 조건 카페 · 선정', { exact: false }).waitFor();
   await submit.click();
   await search.getByRole('status').getByText('이름으로 검색', { exact: false }).waitFor();
+  await search.getByRole('button', { name: '합성 디저트 · 신청' }).waitFor();
+  assert.equal(await search.getByRole('button', { name: '합성 카페 · 선정' }).count(), 0);
+  await submit.click();
   await search.getByRole('button', { name: '합성 카페 · 선정' }).click();
   await page.getByLabel('체험단 이름', { exact: true }).waitFor();
-  assert.equal(requests, 3);
+  assert.equal(requests, 4);
   assert.equal(writes, 0);
   await page.getByLabel('체험단 이름', { exact: true }).fill('수정한 합성 일정');
   await page.getByRole('button', { name: '저장', exact: true }).click();

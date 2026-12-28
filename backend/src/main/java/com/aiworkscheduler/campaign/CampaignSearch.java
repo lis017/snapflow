@@ -40,7 +40,7 @@ class CampaignSearch {
     static final int MAX_BRANCHES = 4;
     static final int MAX_KEYWORD = 150;
     private static final int LIMIT = 25;
-    private static final Pattern ALTERNATIVES = Pattern.compile("\\s*(?:또는|\\|)\\s*");
+    private static final Pattern ALTERNATIVES = Pattern.compile("\\s*(?:(?<![\\p{L}\\p{N}_])또는(?![\\p{L}\\p{N}_])|\\|)\\s*");
 
     enum DateField {
         VISIT("visit_date"), REVIEW("review_due_date"), REAPPLY("reapply_date");
@@ -90,8 +90,24 @@ class CampaignSearch {
     }
 
     static boolean coversAlternatives(List<Branch> expected, List<Branch> proposed) {
-        return expected.size() == 1 || proposed.size() == expected.size() && expected.stream().allMatch(term ->
-                proposed.stream().anyMatch(branch -> term.keyword().equalsIgnoreCase(branch.keyword())));
+        return coversAlternatives(expected, proposed, null);
+    }
+
+    static boolean coversAlternatives(List<Branch> expected, List<Branch> proposed, LocalDate reference) {
+        if (expected.isEmpty() || expected.size() != proposed.size() || expected.size() > MAX_BRANCHES) return false;
+        return matchAlternatives(expected, proposed, reference, 0, 0);
+    }
+
+    private static boolean matchAlternatives(List<Branch> expected, List<Branch> proposed,
+                                             LocalDate reference, int term, int used) {
+        if (term == expected.size()) return true;
+        for (int i = 0; i < proposed.size(); i++) {
+            int bit = 1 << i;
+            if ((used & bit) != 0) continue;
+            if (CampaignSearchPlanner.matchesTerm(proposed.get(i), expected.get(term).keyword(), reference)
+                    && matchAlternatives(expected, proposed, reference, term + 1, used | bit)) return true;
+        }
+        return false;
     }
 
     private static List<String> explicitTerms(String query) {

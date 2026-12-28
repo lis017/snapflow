@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
 
 @Component
 class CampaignSearchPlanner {
@@ -81,7 +82,9 @@ class CampaignSearchPlanner {
                                     Map.of("role", "user", "content", query))))
                     .retrieve().body(JsonNode.class);
             var plan = parse(response);
-            if (plan.stream().anyMatch(branch -> !grounded(branch, query, reference))) return List.of();
+            if (plan.isEmpty() || !CampaignSearch.coversAlternatives(CampaignSearch.basicPlan(query), plan, reference)) {
+                return List.of();
+            }
             return plan;
         } catch (RuntimeException | IOException unavailable) {
             return List.of();
@@ -120,31 +123,84 @@ class CampaignSearchPlanner {
         }
         return List.of();
     }
+    private static final Pattern STATUS = Pattern.compile(
+            "(?<![\\p{L}\\p{N}_])(방문\\s+완료|리뷰\\s+완료|신청|선정|applied|selected|visited|review_completed)(?![\\p{L}\\p{N}_])");
+    private static final Pattern DATE_FIELD = Pattern.compile(
+            "(?<![\\p{L}\\p{N}_])(리뷰\\s+마감|방문|재지원)(?![\\p{L}\\p{N}_])");
+    private static final Pattern DATE = Pattern.compile(
+            "(?<![\\p{L}\\p{N}_])(내일모레|오늘|내일|모레|[0-9]{4}-[0-9]{2}-[0-9]{2})(?![\\p{L}\\p{N}_])");
+
     static boolean grounded(CampaignSearch.Branch branch, String source, LocalDate reference) {
-        String query = source.toLowerCase(Locale.ROOT);
-        if (query.contains("제외") || query.contains("아닌") || query.contains("빼고")) return false;
-        if (branch.keyword() != null && !query.contains(branch.keyword().toLowerCase(Locale.ROOT))) return false;
-        if (branch.status() != null) {
-            String label = switch (branch.status()) {
-                case APPLIED -> "신청";
-                case SELECTED -> "선정";
-                case VISITED -> "방문 완료";
-                case REVIEW_COMPLETED -> "리뷰 완료";
+        return reference != null && matchesTerm(branch, source, reference);
+    }
+
+    // The controller repeats structural coverage only. plan() also checks relative dates against its clock.
+    static boolean matchesTerm(CampaignSearch.Branch branch, String source, LocalDate reference) {
+        if (!branch.valid()) return false;
+        String remaining = source.toLowerCase(Locale.ROOT);
+        if (remaining.contains("제외") || remaining.contains("아닌") || remaining.contains("빼고")) return false;
+
+        var status = STATUS.matcher(remaining);
+        if (status.find()) {
+            Campaign.Status required = switch (status.group().replaceAll("\\s+", " ")) {
+                case "신청", "applied" -> Campaign.Status.APPLIED;
+                case "선정", "selected" -> Campaign.Status.SELECTED;
+                case "방문 완료", "visited" -> Campaign.Status.VISITED;
+                case "리뷰 완료", "review_completed" -> Campaign.Status.REVIEW_COMPLETED;
+                default -> throw new IllegalStateException();
             };
-            if (!query.contains(label) && !query.contains(branch.status().name().toLowerCase(Locale.ROOT))) return false;
+            if (branch.status() != required || status.find()) return false;
+            remaining = status.replaceFirst(" ");
+        } else if (branch.status() != null) {
+            return false;
         }
-        if (branch.dateField() == null) return true;
-        String label = switch (branch.dateField()) {
-            case VISIT -> "방문";
-            case REVIEW -> "리뷰 마감";
-            case REAPPLY -> "재지원";
+
+        var dates = DATE.matcher(remaining);
+        if (dates.find()) {
+            if (branch.dateField() == null) return false;
+            int start = dates.start();
+            int end = dates.end();
+            String first = dates.group();
+            if (!matchesDate(first, branch.from(), reference)) return false;
+            if (dates.find()) {
+                String separator = remaining.substring(end, dates.start()).strip();
+                if (!separator.matches("[~～–—-]")) return false;
+                if (!matchesDate(dates.group(), branch.through(), reference)) return false;
+                end = dates.end();
+                if (dates.find()) return false;
+            } else if (!branch.from().equals(branch.through())) {
+                return false;
+            }
+            remaining = remaining.substring(0, start) + " " + remaining.substring(end);
+            var field = DATE_FIELD.matcher(remaining);
+            if (!field.find()) return false;
+            CampaignSearch.DateField required = switch (field.group().replaceAll("\\s+", " ")) {
+                case "방문" -> CampaignSearch.DateField.VISIT;
+                case "리뷰 마감" -> CampaignSearch.DateField.REVIEW;
+                case "재지원" -> CampaignSearch.DateField.REAPPLY;
+                default -> throw new IllegalStateException();
+            };
+            if (branch.dateField() != required || field.find()) return false;
+            remaining = field.replaceFirst(" ");
+        } else if (branch.dateField() != null) {
+            return false;
+        }
+
+        if (branch.keyword() != null && !source.toLowerCase(Locale.ROOT).contains(branch.keyword().toLowerCase(Locale.ROOT))) return false;
+        String keyword = remaining.strip().replaceAll("\\s+", " ");
+        return keyword.isEmpty() ? branch.keyword() == null
+                : branch.keyword() != null && keyword.equals(branch.keyword().toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
+    }
+
+    private static boolean matchesDate(String token, LocalDate actual, LocalDate reference) {
+        int days = switch (token) {
+            case "오늘" -> 0;
+            case "내일" -> 1;
+            case "내일모레", "모레" -> 2;
+            default -> -1;
         };
-        if (!query.contains(label)) return false;
-        if (query.contains(branch.from().toString()) && query.contains(branch.through().toString())) return true;
-        return branch.from().equals(branch.through()) && (
-                query.contains("오늘") && branch.from().equals(reference)
-                || query.contains("내일") && branch.from().equals(reference.plusDays(1))
-                || query.contains("모레") && branch.from().equals(reference.plusDays(2)));
+        if (days < 0) return token.equals(actual.toString());
+        return reference == null || actual.equals(reference.plusDays(days));
     }
 
     private static boolean allowed(JsonNode value, Set<String> values) {

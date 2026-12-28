@@ -52,6 +52,9 @@ class CampaignSearchTests {
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"REVIEW\"", "\"0\""))).isEmpty());
         assertTrue(planner.parse(providerEnvelope(json, plan.replace("\"SELECTED\"", "\"0\""))).isEmpty());
         assertEquals(2, CampaignSearch.basicPlan("Cafe|CAFE|Dessert").size());
+        assertEquals(1, CampaignSearch.basicPlan("로또는 행운").size());
+        var extraSpace = new CampaignSearch.Branch("서울  카페", null, null, null, null);
+        assertFalse(CampaignSearchPlanner.grounded(extraSpace, "서울 카페", java.time.LocalDate.of(2026, 12, 1)));
         var expected = CampaignSearch.basicPlan("카페 또는 디저트");
         assertFalse(CampaignSearch.coversAlternatives(expected, expected.subList(0, 1)));
         var reference = java.time.LocalDate.of(2026, 12, 1);
@@ -83,6 +86,10 @@ class CampaignSearchTests {
         var search = spy(new CampaignSearch(mock(DataSource.class), planner));
         doReturn(List.of(new CampaignSearch.Match(found, List.of(1)))).when(search).find(7, planned, 0);
         doThrow(new IllegalStateException("fixture")).when(search).find(7, planned, 1);
+        var fallback = json.convertValue(replay.path("fallbackFilters"), new com.fasterxml.jackson.core.type.TypeReference<List<CampaignSearch.Branch>>() {});
+        var recovered = json.treeToValue(replay.path("fallbackCampaign"), Campaign.class);
+        doReturn(List.of()).when(search).find(7, fallback, 0);
+        doReturn(List.of(new CampaignSearch.Match(recovered, List.of(2)))).when(search).find(7, fallback, 1);
         try {
             var plannedResult = search.search(account, new CampaignSearch.Query(request)).getBody();
             assertNotNull(plannedResult);
@@ -90,7 +97,11 @@ class CampaignSearchTests {
             assertEquals(planned, plannedResult.filters());
             assertEquals(replay.path("failedBranches").get(0).asInt(), plannedResult.failedBranches().getFirst());
             assertEquals(found, plannedResult.matches().getFirst().campaign());
-            assertEquals(replay.path("fallbackMode").asText(), search.search(account, new CampaignSearch.Query(request)).getBody().mode());
+            var recoveredResult = search.search(account, new CampaignSearch.Query(request)).getBody();
+            assertNotNull(recoveredResult);
+            assertEquals(replay.path("fallbackMode").asText(), recoveredResult.mode());
+            assertEquals(fallback, recoveredResult.filters());
+            assertEquals(recovered, recoveredResult.matches().getFirst().campaign());
             provider.verify();
         } finally {
             search.shutdown();
