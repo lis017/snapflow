@@ -8,8 +8,15 @@ export function sameWriteScope(left, right) {
 }
 
 export function readTaskPolicy(cwd, base, scope) {
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
-  const files = git('ls-tree', '-rz', '--full-tree', base).split('\0').flatMap(entry => {
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  const names = ['AGENTS.override.md', 'AGENTS.md'];
+  const paths = new Set([...scope, ...names]);
+  for (const path of scope) {
+    for (let directory = posix.dirname(path); directory !== '.'; directory = posix.dirname(directory)) {
+      for (const name of names) paths.add(posix.join(directory, name));
+    }
+  }
+  const files = git('--literal-pathspecs', 'ls-tree', '-rz', '--full-tree', base, '--', ...paths).split('\0').flatMap(entry => {
     const [kind, path] = entry.split('\t');
     return kind.startsWith('100') && /(?:^|\/)AGENTS(?:\.override)?\.md$/.test(path) ? [path] : [];
   });
@@ -18,7 +25,7 @@ export function readTaskPolicy(cwd, base, scope) {
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   const rules = [];
   for (const directory of directories) {
-    for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
+    for (const name of names) {
       const path = posix.join(directory, name);
       if (!files.includes(path)) continue;
       const content = git('show', `${base}:${path}`).trim();

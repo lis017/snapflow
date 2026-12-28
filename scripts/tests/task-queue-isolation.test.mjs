@@ -108,8 +108,9 @@ test('routed batch previews independent groups, rejects overlaps and passes base
     } };
   });
   assert.deepEqual(result.counts, { ready: 3 }, JSON.stringify(result.tasks));
-  assert.ok(calls.findIndex(row => row.join(':') === 'domain:review')
-    < calls.findIndex(row => row.join(':') === 'second:implement'));
+  const reviewer = calls.findIndex(row => row.join(':') === 'domain:review');
+  const dependent = calls.findIndex(row => row.join(':') === 'second:implement');
+  assert.ok(reviewer >= 0 && dependent > reviewer);
   assert.equal(git('rev-parse', 'HEAD'), base);
 });
 
