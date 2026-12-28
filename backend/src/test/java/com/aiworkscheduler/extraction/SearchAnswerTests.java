@@ -2,6 +2,8 @@ package com.aiworkscheduler.extraction;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -113,13 +115,15 @@ class SearchAnswerTests {
         }
     }
 
-    @Test
-    void invalidPlanNeverSendsOriginalQuestionToSearchProvider() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "5", "\"fixture@example.test\"", "\"010.1234.5678\"",
+            "\"010/1234·5678\"", "\"010‐1234‐5678\""})
+    void invalidPlanNeverSendsOriginalQuestionToSearchProvider(String queryJson) throws Exception {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);
         when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
-                [{"kind":"web","query":null},{"kind":"image","query":5},{"kind":"web","query":"fixture@example.test"},{"kind":"web","query":"010.1234.5678"},{"kind":"web","query":"010/1234·5678"}]
-                """));
+                [{"kind":"web","query":%s}]
+                """.formatted(queryJson)));
         var endpoint = new SearchAnswer(providers, 1);
         try {
             MockMvcBuilders.standaloneSetup(endpoint).build()

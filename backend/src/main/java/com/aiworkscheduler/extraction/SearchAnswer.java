@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @RestController
 class SearchAnswer {
     private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
-            "@|(?:\\p{Nd}[\\p{Zs}().+/·\\-]*+){8,}\\p{Nd}");
+            "@|(?:\\p{Nd}[\\p{Zs}\\p{Pd}\\p{Cf}().+/·−]*+){8,}\\p{Nd}");
 
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
