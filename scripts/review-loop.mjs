@@ -78,10 +78,15 @@ function findingLocation(finding) {
   return { severity: finding.severity, path: finding.path, line: finding.line };
 }
 
-function reportRound({ head, team, pr }) {
+function privateReview(type, evidence) {
+  if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') writeSync(3, JSON.stringify({ type, evidence }) + '\n');
+}
+
+function reportRound({ head, team, pr, stage }) {
+  privateReview('round', { head, stage, findings: pr.findings });
   const summary = decision => ({ severity: decision.severity, blocked: decision.blocked,
     findings: decision.findings.map(findingLocation) });
-  console.log('REVIEW_ROUND ' + JSON.stringify({ head, team: summary(team), pr: summary(pr) }));
+  console.log('REVIEW_ROUND ' + JSON.stringify({ head, stage, team: summary(team), pr: summary(pr) }));
 }
 
 function sameFinding(left, right) {
@@ -104,6 +109,9 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
         if (policyReview) {
           pull = await readProposal?.();
           policy = await policyReview(candidate, objection, teamResult, pull);
+          if (policy && !policy.findings.some(row => row.severity <= 1)) {
+            record({ head: candidate.head, team: teamResult, pr: policy, stage: 'policy' });
+          }
         }
         if (!policy?.findings.some(row => row.severity <= 1)) {
           ({ candidate, pull } = await publish(candidate, teamResult));
@@ -118,7 +126,7 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
       ? { team: teamResult, pr: await diagnose?.(candidate, objection, teamResult, failedCheck, pull) ?? { findings: [] } }
       : teamResult?.blocked ? { team: teamResult, pr: { findings: [] } }
         : policy ? { team: teamResult, pr: policy } : await review(candidate, objection, teamResult, pull);
-    record({ head: candidate.head, team, pr });
+    record({ head: candidate.head, team, pr, stage: policy || failedCheck || outsideTeamRepair ? 'policy' : 'pr' });
     let blockers = [...team.findings.map(row => ({ ...row, bot: 'team' })),
       ...pr.findings.map(row => ({ ...row, bot: 'pr' }))]
       .filter(row => row.severity <= 1).sort((left, right) => left.severity - right.severity);
@@ -457,7 +465,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const { description, issue, ...report } = result;
     if (description && process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
       const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
-      writeSync(3, JSON.stringify(local));
+      privateReview('owner', local);
     }
     console.log('REVIEW_RESULT ' + JSON.stringify({ ...report, ...(issue && { issue: findingLocation(issue) }) }));
     if (!['verified', 'ready-to-merge', 'manual-merge-observed'].includes(result.status)) process.exitCode = 1;
