@@ -71,7 +71,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
     return refs.find(entry => entry.ref === 'refs/heads/' + branch)?.object.sha;
   };
   const matchingPulls = async () => {
-    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch, base: target });
+    const query = new URLSearchParams({ state: 'open', head: repo.split('/')[0] + ':' + branch });
     const { data: pulls } = await request(api + '/pulls?' + query);
     if (pulls.length > 1) throw new Error('Multiple PRs match the delivery branch');
     return pulls;
