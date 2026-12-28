@@ -171,6 +171,9 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
         if (number && evidenceHash(await inspect(previous)) !== evidenceHash(active)) {
           throw new StaleEvidence('PR evidence changed just before pushing a repair');
         }
+        if (!number && (await matchingPulls()).length) {
+          throw new CandidateMoved('A PR opened on the delivery branch before publication');
+        }
         try {
           push(worktree.cwd, repo, branch, published.head, previous);
         } catch (error) {
