@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireQueueLease } from './task-queue-lease.mjs';
+import { openPolicyBase, policyForPaths } from './review-policy.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
@@ -160,6 +161,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       validateWorkerBudget(spec.budget);
       const { workerSeconds, tokens, repairs } = spec.budget;
       const brief = decision('spec', dir);
+      const policyBase = openPolicyBase(spec.worktree, spec.base);
+      const plannedPolicy = policyForPaths(spec.scope.map(policyBase.scopePath), { policyBase, expand: policyBase.expand });
       let status = current(task);
       const pendingPaths = stopIfOutOfScope(spec);
       if (pendingPaths.length && !history.calls.some(call => call.phase === 'implement')) {
@@ -231,8 +234,12 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
           const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
           decision('spec', dir);
+          const domainPolicy = receipt
+            ? policyForPaths(execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', spec.base, worktreeHead, '--'],
+              { cwd: spec.worktree, encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean), { policyBase })
+            : plannedPolicy;
           const outcome = await execute({ taskDir: dir, phase, spec,
-            brief: receipt ? { ...brief, verification: receipt } : brief, remainingSeconds: seconds,
+            brief: { ...brief, domainPolicy, ...(receipt && { verification: receipt }) }, remainingSeconds: seconds,
             lastFailure: status, attempt: history.calls.length, leaseEnv: lease.env });
           record.tokens = outcome.tokens;
           record.status = 'finished';

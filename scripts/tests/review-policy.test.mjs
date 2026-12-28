@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { openReviewWorktree, reviewWithPolicy, runReviewLoop } from '../review-loop.mjs';
-import { selectReviewRules } from '../review-policy.mjs';
+import { openPolicyBase, selectReviewRules } from '../review-policy.mjs';
 import { reviewDecision } from '../review-severity.mjs';
 
 const campaign = 'backend/src/main/java/com/aiworkscheduler/campaign/CampaignStore.java';
@@ -56,7 +57,10 @@ test('both real prompt entry points receive identical selected policy and use se
   for (const role of ['team', 'pr']) {
     const report = review(role, empty, { model: ({ prompt, schema }) => {
       const body = JSON.parse(prompt.split('\n').at(-1));
-      seen.push(body.reviewRules);
+      seen.push(body.policyByPath);
+      assert.ok(body.policyByPath[campaign].ruleIds.includes('campaign-stale-edit'));
+      assert.ok(!body.policyByPath[campaign].ruleIds.includes('relative-anchor'));
+      assert.ok(body.policyByPath[extraction].ruleIds.includes('relative-anchor'));
       assert.ok(schema.properties.findings.items.required.includes('ruleId'));
       assert.match(prompt, role === 'team' ? /pre-publication team reviewer/ : /independent PR reviewer/);
       return empty;
@@ -162,13 +166,23 @@ test('Git rename and file-to-directory changes preserve removed source locations
     git(repo, 'config', 'user.name', 'Review Fixture');
     git(repo, 'config', 'commit.gpgsign', 'false');
     write(repo, extraction);
+    writeFileSync(join(repo, 'AGENTS.md'), 'Approved root policy\n');
+    writeFileSync(join(repo, 'AGENTS.override.md'), '\n \t\n');
+    const baseInstructions = extraction.replace(/[^/]+$/, 'AGENTS.md');
+    const override = extraction.replace(/[^/]+$/, 'AGENTS.override.md');
+    writeFileSync(join(repo, baseInstructions), 'Lower priority policy\n');
+    writeFileSync(join(repo, override), 'Approved extraction policy\n');
     const replaced = 'review-source.txt';
     writeFileSync(join(repo, replaced), 'source line\n'.repeat(8));
     git(repo, 'add', '-A');
+    const linkBlob = git(repo, 'hash-object', '-w', 'review-source.txt');
+    git(repo, 'update-index', '--add', '--cacheinfo', '120000,' + linkBlob + ',backend/AGENTS.md');
     git(repo, 'commit', '-m', 'base');
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
+    writeFileSync(join(workspace, 'AGENTS.md'), 'Candidate must not replace base policy\n');
+    git(workspace, 'rm', override, 'backend/AGENTS.md');
     git(workspace, 'rm', extraction, replaced);
     write(workspace, replaced + '/child.txt');
     git(workspace, 'add', '-A');
@@ -179,8 +193,32 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.ok(ids.includes('reminder-worker-claim'));
     const rulePaths = worktree.rulePathsFor(worktree.initial.head);
     assert.deepEqual(rulePaths(reminder), [reminder, extraction]);
-    assert.equal(review('team', response({ ...stale, path: reminder, ruleId: 'relative-anchor' }), { rulePaths })
-      .findings[0].ruleId, 'relative-anchor');
+    const policyBase = openPolicyBase(workspace, base);
+    for (const role of ['team', 'pr']) {
+      const finding = { ...stale, path: reminder, ruleId: 'relative-anchor' };
+      const report = review(role, response(finding), { changed: new Set([reminder]), rulePaths, policyBase,
+        model: ({ prompt }) => {
+          const body = JSON.parse(prompt.split('\n').at(-1));
+          assert.equal(body.policyBase, base);
+          assert.deepEqual(body.policyByPath[reminder].previousPaths, [extraction]);
+          assert.deepEqual(body.policyByPath[reminder].instructionPaths, ['AGENTS.md', override]);
+          assert.deepEqual(body.repositoryPolicy, {
+            'AGENTS.md': 'Approved root policy', [override]: 'Approved extraction policy',
+          });
+          assert.ok(body.reviewRules.some(rule => rule.id === 'relative-anchor'));
+          return response(finding);
+        } });
+      assert.equal(report.findings[0].ruleId, 'relative-anchor');
+    }
+    const cli = fileURLToPath(new URL('../review-policy.mjs', import.meta.url));
+    const folder = extraction.replace(/[^/]+$/, '');
+    const preflight = JSON.parse(execFileSync(process.execPath, [cli, 'context', base, folder, 'new/feature.ts'],
+      { cwd: workspace, encoding: 'utf8' }));
+    assert.ok(preflight.policyByPath[folder].ruleIds.includes('relative-anchor'));
+    assert.ok(!preflight.policyByPath['new/feature.ts'].ruleIds.includes('relative-anchor'));
+    assert.equal(preflight.repositoryPolicy[override], 'Approved extraction policy');
+    assert.throws(() => execFileSync(process.execPath, [cli, 'context', base, '../path'],
+      { cwd: workspace, stdio: 'pipe' }), error => error.status === 2);
     assert.deepEqual(worktree.editable, [reminder]);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 2 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);

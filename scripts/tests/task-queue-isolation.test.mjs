@@ -31,7 +31,8 @@ for (const { file, contents } of cases) {
       git(repo, 'config', 'user.email', 'fixture@example.invalid');
       git(repo, 'config', 'commit.gpgsign', 'false');
       writeFileSync(join(repo, 'README.md'), 'Initial note\n');
-      git(repo, 'add', 'README.md');
+      writeFileSync(join(repo, 'AGENTS.md'), 'Pinned queue instruction\n');
+      git(repo, 'add', 'README.md', 'AGENTS.md');
       git(repo, 'commit', '-qm', 'fixture base');
       const base = git(repo, 'rev-parse', 'HEAD');
       for (const id of ['damaged', 'dependent', 'independent']) {
@@ -52,7 +53,10 @@ for (const { file, contents } of cases) {
       const original = existsSync(path) ? readFileSync(path, 'utf8') : null;
       writeFileSync(path, contents);
       const calls = [];
-      const worker = async ({ spec }) => {
+      const worker = async ({ spec, brief }) => {
+        assert.equal(brief.domainPolicy.policyBase, base);
+        assert.deepEqual(brief.domainPolicy.policyByPath['README.md'].instructionPaths, ['AGENTS.md']);
+        assert.equal(brief.domainPolicy.repositoryPolicy['AGENTS.md'], 'Pinned queue instruction');
         calls.push(spec.id);
         writeFileSync(join(spec.worktree, 'README.md'), spec.id + '\n');
         return { tokens: 7 };

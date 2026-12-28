@@ -566,6 +566,9 @@ test('build and dependency metadata require owner approval', async () => {
     assert.equal(isSensitive(path), true, path);
   }
   assert.equal(isSensitive('frontend/src/pages/Calendar.tsx'), false);
+  assert.equal(isSensitive('AGENTS.override.md'), true);
+  assert.equal(isSensitive('backend/src/AGENTS.md'), true);
+  assert.equal(isSensitive('frontend/src/AGENTS.override.md'), true);
 });
 
 test('authentication source remains protected in mixed-purpose directories', async () => {

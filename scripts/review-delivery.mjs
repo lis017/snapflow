@@ -33,7 +33,7 @@ const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)
 const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
 const executableConfig = /(?:^|\/)(?:scripts|\.codex)\/|(?:^|\/)(?:vite|vitest|webpack|rollup|playwright|jest|postcss|tailwind|eslint|babel)\.config\.[cm]?[jt]s$/i;
 export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path)
-  || deployManifest.test(path) || executableConfig.test(path);
+  || deployManifest.test(path) || executableConfig.test(path) || /(?:^|\/)AGENTS(?:\.override)?\.md$/i.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
   const destination = 'refs/heads/' + branch;
