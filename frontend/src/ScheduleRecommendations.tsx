@@ -29,6 +29,16 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
         refresh();
       }
     }
+    function checkExpiry() {
+      if (request.signal.aborted) return;
+      const remaining = Math.min(expiry - performance.now(), wallExpiry - Date.now());
+      if (remaining <= 0) {
+        refresh();
+      } else {
+        // Bound the wait after wake when the timer clock pauses during sleep.
+        timer = setTimeout(checkExpiry, Math.min(remaining, 1_000));
+      }
+    }
     const requestedAt = performance.now();
     const wallRequestedAt = Date.now();
     api<Response>('/campaigns/recommendations?theme=' + theme, { signal: request.signal })
@@ -45,7 +55,7 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
           return;
         }
         setResult(value);
-        timer = setTimeout(refresh, remaining);
+        timer = setTimeout(checkExpiry, Math.min(remaining, 1_000));
       })
       .catch((cause: unknown) => {
         if (request.signal.aborted) return;
@@ -53,10 +63,16 @@ export function ScheduleRecommendations({ onSignedOut }: { onSignedOut: () => vo
         else setFailed(true);
       });
     document.addEventListener('visibilitychange', resume);
+    document.addEventListener('resume', resume);
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
     return () => {
       request.abort();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', resume);
+      document.removeEventListener('resume', resume);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pageshow', resume);
     };
   }, [theme, retry, onSignedOut]);
 
