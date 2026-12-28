@@ -413,11 +413,13 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   let unknownFingerprint = false;
   let cancelledVerify = false;
   let failedSameBody = false;
+  let submittedAt = '2026-01-01T00:00:00Z';
   let paginated = false;
   const request = async (path, body) => {
     if (path === '/user') return { data: { id: 99 } };
     if (path.endsWith('/reviews/12')) return { data: { user: { id: reviewerId }, commit_id: head,
-      state: 'COMMENTED', body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
+      state: 'COMMENTED', submitted_at: submittedAt,
+      body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
     assert.equal(body, undefined, 'Readiness must never write to GitHub');
     if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
@@ -501,6 +503,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   evidenceMatches = true;
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-observed', sha: landed, reviewedTreeMatches: true });
+  submittedAt = '2026-01-03T00:00:00Z';
+  assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
+    { status: 'manual-merge-unverified', sha: landed });
+  submittedAt = '2026-01-01T00:00:00Z';
   landedTree = 'different-tree';
   assert.deepEqual(await checkMergeReadiness({ ...receipt, confirmOnly: true }, request),
     { status: 'manual-merge-mismatch', sha: landed, reviewedTreeMatches: false });
