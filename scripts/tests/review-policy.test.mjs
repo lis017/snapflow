@@ -168,8 +168,11 @@ test('Git rename and file-to-directory changes preserve removed source locations
     write(repo, extraction);
     const sameDomain = campaign.replace(/[^/]+$/, 'LargeFile.java');
     const renamedSameDomain = campaign.replace(/[^/]+$/, 'RenamedFile.java');
+    const binary = extraction.replace(/[^/]+$/, 'Asset.bin');
+    const movedBinary = campaign.replace(/[^/]+$/, 'Asset.bin');
     write(repo, sameDomain);
     writeFileSync(join(repo, sameDomain), 'class LargeFile { /* synthetic */ }\n'.repeat(8000));
+    writeFileSync(join(repo, binary), Buffer.alloc(200_000));
     writeFileSync(join(repo, 'AGENTS.md'), 'Approved root policy\n');
     writeFileSync(join(repo, 'AGENTS.override.md'), '\n \t\n');
     const baseInstructions = extraction.replace(/[^/]+$/, 'AGENTS.md');
@@ -187,6 +190,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
     git(workspace, 'mv', sameDomain, renamedSameDomain);
+    git(workspace, 'mv', binary, movedBinary);
     writeFileSync(join(workspace, 'emptied.txt'), '');
     writeFileSync(join(workspace, 'new-empty.txt'), '');
     mkdirSync(join(workspace, 'frontend', 'src'), { recursive: true });
@@ -205,6 +209,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.deepEqual(rulePaths(reminder), [reminder, extraction]);
     const policyBase = openPolicyBase(workspace, base);
     assert.deepEqual(worktree.movedPolicyEvidence(worktree.initial.head, policyBase), [
+      { path: movedBinary, previousPath: binary, kind: 'binary', bytes: 200_000 },
       { path: reminder, previousPath: extraction, baseCode: 'class ReviewFixture {\n}\n' },
     ]);
     assert.ok(Buffer.byteLength(worktree.diff(worktree.initial.head, 0)) < 16_000);

@@ -256,7 +256,13 @@ export function openReviewWorktree(workspace, baseRef) {
       if (!previousPath) return [];
       const { policyByPath } = policyForPaths([previousPath, path], { policyBase });
       if (JSON.stringify(policyByPath[path]) === JSON.stringify(policyByPath[previousPath])) return [];
-      return [{ path, previousPath, baseCode: git('show', base + ':' + previousPath) }];
+      const source = base + ':' + previousPath;
+      const bytes = Number(git('cat-file', '-s', source).trim());
+      const stat = git('--literal-pathspecs', 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff',
+        '--no-textconv', base, head, '--', previousPath);
+      if (stat.startsWith('-\t-\t')) return [{ path, previousPath, kind: 'binary', bytes }];
+      if (bytes > maxInputBytes) throw new Error('이동한 텍스트 원본이 검수 입력 한도를 초과했습니다.');
+      return [{ path, previousPath, baseCode: git('cat-file', 'blob', source) }];
     });
   };
   const editable = splitPaths(git('diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', base, original, '--'))
