@@ -134,16 +134,16 @@ function readBatch(manifest, repo) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
-  if (batch.base !== git(repo, 'rev-parse', 'HEAD')) {
-    const trusted = ['HEAD', 'refs/remotes/origin/main'].some(ref => {
-      const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, ref], {
-        cwd: repo, windowsHide: true, stdio: 'ignore',
-      });
-      if (ancestor.error) throw ancestor.error;
-      return ancestor.status === 0;
-    });
-    if (!trusted) throw new Error('Use a batch base in the history of origin/main or the trusted checkout HEAD');
-  }
+  const tracked = spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/remotes/origin/main'], {
+    cwd: repo, windowsHide: true, stdio: 'ignore',
+  });
+  if (tracked.error) throw tracked.error;
+  const trustedRef = tracked.status === 0 ? 'refs/remotes/origin/main' : 'refs/heads/main';
+  const trusted = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, trustedRef], {
+    cwd: repo, windowsHide: true, stdio: 'ignore',
+  });
+  if (trusted.error) throw trusted.error;
+  if (trusted.status !== 0) throw new Error('Use a batch base in the trusted main branch history');
   for (const task of batch.tasks) {
     const prerequisites = task.dependencies ?? [];
     if (!Array.isArray(prerequisites) || prerequisites.some(sha => typeof sha !== 'string' || !shaPattern.test(sha))) {
