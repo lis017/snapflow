@@ -135,11 +135,14 @@ function readBatch(manifest, repo) {
   validateBatch(batch);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
   if (batch.base !== git(repo, 'rev-parse', 'HEAD')) {
-    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, 'refs/remotes/origin/main'], {
-      cwd: repo, windowsHide: true, stdio: 'ignore',
+    const trusted = ['HEAD', 'refs/remotes/origin/main'].some(ref => {
+      const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', batch.base, ref], {
+        cwd: repo, windowsHide: true, stdio: 'ignore',
+      });
+      if (ancestor.error) throw ancestor.error;
+      return ancestor.status === 0;
     });
-    if (ancestor.error) throw ancestor.error;
-    if (ancestor.status !== 0) throw new Error('Use a batch base from origin/main or the trusted checkout HEAD');
+    if (!trusted) throw new Error('Use a batch base in the history of origin/main or the trusted checkout HEAD');
   }
   for (const task of batch.tasks) {
     const prerequisites = task.dependencies ?? [];
