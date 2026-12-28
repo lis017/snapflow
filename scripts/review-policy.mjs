@@ -72,6 +72,15 @@ export function openPolicyBase(cwd, ref) {
   };
 }
 
+export function renamedPolicyPaths(cwd, base, head) {
+  const rows = execFileSync('git', ['diff', '--name-status', '-z', '--find-renames', '--diff-filter=R',
+    base, head, '--'], { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 })
+    .split('\0').filter(Boolean);
+  const sources = new Map();
+  for (let index = 0; index < rows.length; index += 3) sources.set(rows[index + 2], rows[index + 1]);
+  return path => sources.has(path) ? [path, sources.get(path)] : [path];
+}
+
 export function policyForPaths(paths, { base, policyBase, rulePaths = path => [path], expand = path => [path] } = {}) {
   const definitions = new Map();
   const documents = new Map();

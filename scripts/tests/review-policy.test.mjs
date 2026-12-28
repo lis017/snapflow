@@ -181,6 +181,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     const base = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'worktree', 'add', '--detach', workspace, base);
     write(workspace, reminder);
+    writeFileSync(join(workspace, 'new-empty.txt'), '');
     writeFileSync(join(workspace, 'AGENTS.md'), 'Candidate must not replace base policy\n');
     git(workspace, 'rm', override, 'backend/AGENTS.md');
     git(workspace, 'rm', extraction, replaced);
@@ -224,6 +225,7 @@ test('Git rename and file-to-directory changes preserve removed source locations
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: extraction, line: 3 }), false);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 8 }), true);
     assert.equal(worktree.hasLocation(worktree.initial.head, { path: replaced, line: 9 }), false);
+    assert.equal(worktree.hasLocation(worktree.initial.head, { path: 'new-empty.txt', line: 1 }), false);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

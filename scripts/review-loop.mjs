@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
-import { openPolicyBase, policyForPaths, policyInstructions, validatePolicyFindings } from './review-policy.mjs';
+import { openPolicyBase, policyForPaths, policyInstructions, renamedPolicyPaths, validatePolicyFindings } from './review-policy.mjs';
 import { notifyReviewAlert } from './review-alert.mjs';
 import { isSensitive, openDelivery, recheckEvidence, resumeMerge, StaleEvidence, CandidateMoved } from './review-delivery.mjs';
 
@@ -242,12 +242,7 @@ export function openReviewWorktree(workspace, baseRef) {
   const base = git('merge-base', commit(baseRef), original).trim();
   const changed = head => new Set(splitPaths(git('diff', '--name-only', '--no-renames', '-z', base, head, '--')));
   const diff = (head, context = 3) => git('diff', '--no-ext-diff', '--no-textconv', '--unified=' + context, base, head, '--');
-  const rulePathsFor = head => {
-    const rows = splitPaths(git('diff', '--name-status', '-z', '--find-renames', '--diff-filter=R', base, head, '--'));
-    const sources = new Map();
-    for (let i = 0; i < rows.length; i += 3) sources.set(rows[i + 2], rows[i + 1]);
-    return path => sources.has(path) ? [path, sources.get(path)] : [path];
-  };
+  const rulePathsFor = head => renamedPolicyPaths(cwd, base, head);
   const editable = splitPaths(git('diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', base, original, '--'))
     .filter(path => /^(backend\/src\/main\/java\/.*\.java|(?:frontend|ops-vue)\/src\/.*\.(?:ts|tsx|vue|css))$/.test(path)
     && !isSensitive(path) && !/(?:^|\/)(?:__tests__|__mocks__)(?:\/|$)|\.(?:test|spec)\./.test(path));
@@ -268,7 +263,9 @@ export function openReviewWorktree(workspace, baseRef) {
     if (!changed(head).has(issue.path)) return false;
     const source = [head, base].find(ref => /^[0-7]+ blob /.test(
       git('--literal-pathspecs', 'ls-tree', '-z', ref, '--', issue.path)));
-    return !!source && issue.line <= git('show', source + ':' + issue.path).replace(/\r?\n$/, '').split(/\r?\n/).length;
+    if (!source) return false;
+    const content = git('show', source + ':' + issue.path);
+    return content.length > 0 && issue.line <= content.replace(/\r?\n$/, '').split(/\r?\n/).length;
   };
   function materialize(expected, evidence) {
     assertCandidate(expected);
