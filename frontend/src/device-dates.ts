@@ -24,6 +24,7 @@ const patterns = roles.map((role) => {
     after: new RegExp('^\\s*(?:은|는|이|가)?\\s*' + cue + '\\s*(?:입니다|' + confirmation + ')' + endOfStatement, 'u'),
   };
 });
+const partialDate = /(?<![0-9])(?:[0-9]{1,2}[ \t]*월[ \t]*[0-9]{1,2}[ \t]*일|[0-9]{1,2}[./-][0-9]{1,2})(?![0-9])/g;
 const absoluteDate = /(?<![0-9-])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}년[ \t]*[0-9]{1,2}월[ \t]*[0-9]{1,2}일)(?![0-9-])/g;
 const uncertain = /또는|혹은|이나|및|부터|사이|[~～–—/]|취소|변경\s*전|변경\s*가능|미정|예시|후보|택[일1]|아닌|아니|제외|연기|무효|이었다|었으나|않|없|못\s*정|확정\s*전|보류|인가요|\?/;
 const standaloneDate = new RegExp(listStart + '$', 'u');
@@ -70,24 +71,22 @@ export function deviceDraft(source: string): Draft | null {
     }
     if (!hasDate || uncertain.test(clause) || mentioned.length !== 1) return null;
     const [{ role, before: left, after: right }] = mentioned;
-    const matches = [...clause.matchAll(absoluteDate)];
-    if (matches.length > 1) return null;
-    if (!matches.length) {
-      blocked.add(role);
-      continue;
-    }
+    const absolute = [...clause.matchAll(absoluteDate)];
+    const matches = absolute.length ? absolute : [...clause.matchAll(partialDate)];
+    if (matches.length !== 1) return null;
     const [{ 0: evidence, index }] = matches;
     const before = clause.slice(0, index);
     const after = clause.slice(index + evidence.length);
-    const value = canonicalDate(evidence);
     const supported = reservationDay.test(clause)
       ? left.test(before) && explicitlyScheduled.test(after)
       : (left.test(before) && dateEnding.test(after)) || (standaloneDate.test(before) && right.test(after));
-    if (!value || dateLike.test(before) || dateLike.test(after) || !supported) return null;
-    if (classify(before, after) !== role) {
+    if (dateLike.test(before) || dateLike.test(after) || !supported) return null;
+    if (!absolute.length || classify(before, after) !== role) {
       blocked.add(role);
       continue;
     }
+    const value = canonicalDate(evidence);
+    if (!value) return null;
     if (fields[role].value !== null && fields[role].value !== value) blocked.add(role);
     fields[role] = { value, evidence };
   }
