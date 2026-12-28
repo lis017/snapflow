@@ -87,11 +87,36 @@ class SearchAnswerTests {
     }
 
     @Test
+    void partialResultMatchesTheMobileReplayContract() throws Exception {
+        var providers = mock(SearchAnswerProviders.class);
+        when(providers.configured()).thenReturn(true);
+        when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
+                [{"kind":"web","query":"관리법"},{"kind":"image","query":"꽃"}]
+                """));
+        when(providers.find(new SearchAnswer.Query("web", "관리법"))).thenThrow(new IllegalStateException());
+        when(providers.find(new SearchAnswer.Query("image", "꽃"))).thenReturn(List.of(
+                new SearchAnswerProviders.Hit("image", "합성 근거", "https://example.test/source", "", "https://example.test/photo")));
+        when(providers.answer(anyString(), anyList())).thenReturn(json.readTree("""
+                [{"text":"합성 관리법","sourceIds":[1]}]
+                """));
+        String fixture = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "..", "frontend", "scripts", "fixtures", "search-answer-partial.json"));
+        var endpoint = new SearchAnswer(providers, 1);
+        try {
+            MockMvcBuilders.standaloneSetup(endpoint).build()
+                    .perform(multipart("/api/campaigns/search-answer").param("question", "검색 질문").param("consent", "true"))
+                    .andExpect(status().isOk()).andExpect(content().json(fixture, true));
+        } finally {
+            endpoint.shutdown();
+        }
+    }
+
+    @Test
     void invalidPlanNeverSendsOriginalQuestionToSearchProvider() throws Exception {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);
         when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
-                [{"kind":"web","query":null},{"kind":"image","query":5}]
+                [{"kind":"web","query":null},{"kind":"image","query":5},{"kind":"web","query":"fixture@example.test"}]
                 """));
         var endpoint = new SearchAnswer(providers, 1);
         try {

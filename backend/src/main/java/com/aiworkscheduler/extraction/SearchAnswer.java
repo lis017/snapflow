@@ -23,9 +23,13 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
 
 @RestController
 class SearchAnswer {
+    private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
+            "@|(?:[+]?[0-9][ -]?){8,}[0-9]");
+
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
     private final Semaphore slots = new Semaphore(2);
@@ -125,7 +129,8 @@ class SearchAnswer {
             if (!queryNode.isTextual()) continue;
             String query = queryNode.textValue().strip();
             if ((!kind.equals("web") && !kind.equals("image")) || query.isBlank() || query.length() > 140
-                    || query.codePoints().anyMatch(Character::isISOControl)) continue;
+                    || query.codePoints().anyMatch(Character::isISOControl)
+                    || OBVIOUS_IDENTIFIER.matcher(query).find()) continue;
             unique.add(new Query(kind, query));
         }
         return photo && unique.stream().noneMatch(query -> query.kind().equals("image")) ? List.of() : List.copyOf(unique);

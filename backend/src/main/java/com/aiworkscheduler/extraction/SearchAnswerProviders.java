@@ -75,8 +75,10 @@ class SearchAnswerProviders {
                         query.query()).header("X-Subscription-Token", braveKey)
                 .accept(MediaType.APPLICATION_JSON).exchange((request, response) ->
                         json.readTree(responseBytes(response, 256_000)));
+        var results = reply == null ? null : image ? reply.path("results") : reply.path("web").path("results");
+        if (results == null || !results.isArray()) throw new IllegalStateException("Invalid search response");
         var hits = new ArrayList<Hit>();
-        for (JsonNode row : image ? reply.path("results") : reply.path("web").path("results")) {
+        for (JsonNode row : results) {
             if (hits.size() == 4) break;
             String url = safeUrl(row.path("url").asText());
             String title = bounded(row.path("title").asText(), 180);

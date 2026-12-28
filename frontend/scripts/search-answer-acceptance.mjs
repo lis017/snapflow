@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
+const partial = JSON.parse(readFileSync(new URL('./fixtures/search-answer-partial.json', import.meta.url), 'utf8'));
 const base = new URL(process.env.SMOKE_BASE_URL);
 assert.equal(base.hostname, '127.0.0.1');
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
@@ -22,8 +24,7 @@ try {
       assert.match(body, /name="image"; filename="fixture.png"/);
       questions++;
       if (questions === 1) return route.fulfill({ status: 429 });
-      return route.fulfill({ json: { status: 'partial', sections: [{text:'합성 관리법',sourceIds:[1]}],
-        sources: [{id:1,kind:'image',title:'합성 근거',url:'https://example.test/source',imageUrl:'https://example.test/photo',snippet:''}] } });
+      return route.fulfill({ json: partial });
     }
     assert.equal(request.method(), 'GET');
     return route.fulfill({ status: 404 });
