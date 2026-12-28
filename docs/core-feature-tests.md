@@ -10,6 +10,7 @@ PR에는 앱 또는 HTTP 진입점, 정상 결과, 해당하는 실패·경계·
 | 일정 등록·수정 / 등록 폼과 일정 API | 입력 값이 해당 계정에 저장됨, 오래된 편집 거부, 등록 재시도 중복 방지, 감사 저장 실패 시 변경 롤백 | `SchedulerApplicationTests`와 모바일 등록·세션 브라우저 검수 |
 | 계정·권한 / 로그인, 로그아웃, 카카오 연결 | 정상 연결 후 기존 일정 접근, 다른 로그인 상태로 연결 거부, CSRF 확인, 로그아웃·비밀번호 변경·계정 삭제 후 세션 차단 | `SchedulerApplicationTests`, `PilotAccountTests`, `KakaoPilotLoginTests`, 로그인 설정 실패 후 재시도 브라우저 검수 |
 | AI 추출 / 텍스트·사진 분석 요청 | 초안 응답, 기준 없는 상대 날짜 공란, 모델 거절 시 직접 등록, 사용량 초과 시 제공자 미호출 | `ExtractionContractTests`와 기존 등록 브라우저 fixture |
+| 기기 날짜 초안 / AI로 등록 → 기기에서 분석 | 화면 준비 후 오프라인 입력부터 초안까지 요청 0건, 모호·취소·충돌 날짜 기권, 사용자가 확인한 값 1건 저장·재조회, 직접 등록으로 전환 | `device-dates-acceptance.mjs`, `evaluate-device-dates.mjs`와 기존 사진·텍스트 분석 재생 |
 | 이메일 알림 / 일정 저장과 예약 발송 | 날짜별 하루 전 알림, 429 재시도 후 동일 발송 키, 만료된 실행 권한 복구, 수신 거부·재동의 시 중복 방지 | `ReminderLifecycleTests`와 기존 MySQL·브로커 검수 |
 | 통계 / 월별 통계 API | 서울 월 경계, 날짜 미확정 제외, 과부하 요청 거절 후 다음 요청 정상, DB 오류 후 처리 슬롯 반환 | `SchedulerApplicationTests`, `CampaignStatisticsAdmissionTests` |
 | 목록·검색·일정 추천 / 목록과 검색 화면, 월간 일정 | 계정 격리와 페이지 경계, 검색 전체·일부 실패 및 재시도, 명시적 저장, 추천 실패 중에도 일정 유지, 서울 날짜 전환 후 갱신 | 서버 검색·추천 테스트와 Chromium 검색·추천 fixture |
