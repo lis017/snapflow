@@ -183,7 +183,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       assertEvidence(pull);
       const binding = worktree.publicationEvidence?.(pull.head.sha);
       if (!blockingReport && binding && binding !== reviewedEvidence) return null;
-      return { head: pull.head.sha, draft: Boolean(pull.draft), assertEvidence };
+      return { head: pull.head.sha, draft: Boolean(pull.draft), evidence: reviewedEvidence, assertEvidence };
     },
     async publish(candidate, team) {
       await baseCurrent();

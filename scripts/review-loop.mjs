@@ -475,7 +475,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           throw new Error('The current protected CI has not passed');
         }
       }, candidateDefinesCI);
-    return { ...result, notified };
+    return { ...result, notified, noticeEvidence: alert.evidence };
   } catch (error) {
     if (error instanceof StaleEvidence && unpublishedRoot) worktree.restoreRepairRoot(unpublishedRoot, budget.remote.head);
     throw error;
@@ -499,13 +499,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
       result = { status: 'candidate-moved', head, repairs: budget.repairs, reason: error.message };
     }
-    const { description, issue, ...report } = result;
+    const { description, issue, noticeEvidence, ...report } = result;
     if (description && ['needs-human', 'needs-human-local'].includes(result.status)) {
       if (process.env.SNAPFLOW_PRIVATE_REVIEW_PIPE === '1') {
         const local = Object.fromEntries(Object.entries(description).map(([key, value]) => [key, value.slice(0, 400)]));
         privateReview('owner', local);
       } else {
-        const noticeKey = JSON.stringify([alert.repo, alert.pr ?? null, result.head, issue.id, issue.path, issue.line]);
+        const noticeKey = JSON.stringify([alert.repo, alert.pr ?? null, result.head, noticeEvidence ?? null, issue.id, issue.path, issue.line]);
         await notifyLocalOnce(noticeKey, () => notifyLocalOwner(issue, description));
       }
     }
