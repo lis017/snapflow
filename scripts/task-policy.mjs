@@ -1,8 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { posix } from 'node:path';
+import { statSync } from 'node:fs';
+import { join, posix } from 'node:path';
 
-const foldsCase = process.platform === 'win32' || process.platform === 'darwin';
-const matchPath = path => foldsCase ? path.normalize('NFC').toLowerCase() : path;
+export function usesCaseInsensitivePaths(cwd) {
+  const git = statSync(join(cwd, '.git'), { throwIfNoEntry: false });
+  const alias = statSync(join(cwd, '.GIT'), { throwIfNoEntry: false });
+  return Boolean(git && alias && git.dev === alias.dev && git.ino === alias.ino);
+}
+
+const matchPath = (path, foldsCase) => foldsCase ? path.normalize('NFC').toLowerCase() : path;
 const windowsAlias = part => /[. ]$|~[0-9]+(?:\.|$)|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 
 export function isTaskScopePath(path) {
@@ -10,9 +16,9 @@ export function isTaskScopePath(path) {
     && path.split('/').every(part => part && part !== '.' && part !== '..' && !windowsAlias(part));
 }
 
-export function sameWriteScope(left, right) {
-  const first = matchPath(left);
-  const second = matchPath(right);
+export function sameWriteScope(left, right, foldsCase) {
+  const first = matchPath(left, foldsCase);
+  const second = matchPath(right, foldsCase);
   return first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
 }
 
@@ -26,6 +32,7 @@ export function assertTrustedTaskBase(cwd, base, trustedBase) {
 }
 
 export function readTaskPolicy(cwd, base, scope) {
+  const foldsCase = usesCaseInsensitivePaths(cwd);
   const options = { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
   const git = (...args) => execFileSync('git', args, options);
   const names = ['AGENTS.override.md', 'AGENTS.md'];
@@ -33,10 +40,10 @@ export function readTaskPolicy(cwd, base, scope) {
     .filter(path => names.includes(posix.basename(path)));
   const directories = [...new Set(files.map(path => posix.dirname(path)))]
     .filter(directory => directory === '.' || scope.some(path => foldsCase
-      ? sameWriteScope(directory, path) : path === directory
+      ? sameWriteScope(directory, path, foldsCase) : path === directory
         || path.startsWith(directory + '/') || directory.startsWith(path + '/')))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
-  if (foldsCase && new Set(directories.map(matchPath)).size !== directories.length) {
+  if (foldsCase && new Set(directories.map(path => matchPath(path, foldsCase))).size !== directories.length) {
     throw new Error('The pinned Git tree contains ambiguous paths on a case-insensitive filesystem');
   }
   const rules = [];

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireQueueLease } from './task-queue-lease.mjs';
-import { assertTrustedTaskBase, readTaskPolicy, sameWriteScope } from './task-policy.mjs';
+import { assertTrustedTaskBase, readTaskPolicy, sameWriteScope, usesCaseInsensitivePaths } from './task-policy.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
@@ -90,7 +90,7 @@ function stopIfOutOfScope(spec) {
 
 function overlaps(a, b) {
   return a.worktree === b.worktree || a.resources.some(resource => b.resources.includes(resource))
-    || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => sameWriteScope(path, other))));
+    || (a.repo === b.repo && a.scope.some(path => b.scope.some(other => sameWriteScope(path, other, usesCaseInsensitivePaths(a.worktree)))));
 }
 
 async function codexWorker({ taskDir, phase, spec, brief, remainingSeconds, lastFailure, attempt, leaseEnv }) {

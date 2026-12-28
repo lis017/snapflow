@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { runQueue } from '../run-task-queue.mjs';
-import { readTaskPolicy } from '../task-policy.mjs';
+import { readTaskPolicy, usesCaseInsensitivePaths } from '../task-policy.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const prepare = fileURLToPath(new URL('../prepare-task-queue.mjs', import.meta.url));
@@ -56,7 +56,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   ]);
   const upperCaseScope = readTaskPolicy(repo, base, ['DOMAIN/result.mjs']);
   assert.deepEqual(upperCaseScope, readTaskPolicy(repo, base,
-    ['win32', 'darwin'].includes(process.platform) ? ['domain/result.mjs'] : ['missing/result.mjs']));
+    usesCaseInsensitivePaths(repo) ? ['domain/result.mjs'] : ['missing/result.mjs']));
   const spec = (id, path, resources = [], dependsOn = []) => ({
     id, goal: 'Update a synthetic file', requestIds: [id], level: 'auto', author: 'fixture',
     requirements: [{ id: 'result', text: 'Write a fixture value' }],
@@ -81,7 +81,7 @@ test('routed batch previews independent groups, rejects overlaps and passes base
   for (const [update, reason] of [
     [draft => draft.requests.push('missing'), /Unassigned requests/],
     [draft => { delete draft.requests; }, /Declare unique request IDs/],
-    [draft => { draft.tasks[1].scope = [['win32', 'darwin'].includes(process.platform) ? 'DOMAIN' : 'domain']; }, /Overlapping write scopes/],
+    [draft => { draft.tasks[1].scope = [usesCaseInsensitivePaths(repo) ? 'DOMAIN' : 'domain']; }, /Overlapping write scopes/],
     [draft => { draft.tasks[0].dependsOn = ['second']; }, /Dependency cycle/],
     [draft => { draft.tasks[0].dependencies = ['f'.repeat(40)]; }, /missing from the batch base/],
   ]) {

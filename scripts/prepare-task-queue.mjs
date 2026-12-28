@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateWorkerBudget } from './run-task-queue.mjs';
-import { assertTrustedTaskBase, isTaskScopePath, sameWriteScope } from './task-policy.mjs';
+import { assertTrustedTaskBase, isTaskScopePath, sameWriteScope, usesCaseInsensitivePaths } from './task-policy.mjs';
 
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
@@ -12,7 +12,7 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
 }
 
-function validateBatch(batch) {
+function validateBatch(batch, foldsCase) {
   if (typeof batch?.id !== 'string' || !idPattern.test(batch.id)
     || typeof batch.base !== 'string' || !shaPattern.test(batch.base)
     || !Array.isArray(batch.tasks) || !batch.tasks.length) {
@@ -55,7 +55,7 @@ function validateBatch(batch) {
     }
   }
 
-  if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch);
+  if (batch.requests !== undefined || batch.tasks.some(task => Object.hasOwn(task, 'requestIds'))) validateRouting(batch, foldsCase);
   const remaining = new Set(dependencies.keys());
   while (remaining.size) {
     const runnable = [...remaining].filter(id => dependencies.get(id).every(prerequisite => !remaining.has(prerequisite)));
@@ -64,7 +64,7 @@ function validateBatch(batch) {
   }
 }
 
-function validateRouting({ requests, tasks }) {
+function validateRouting({ requests, tasks }, foldsCase) {
   if (!Array.isArray(requests) || !requests.length || new Set(requests).size !== requests.length
     || requests.some(id => typeof id !== 'string' || !idPattern.test(id))) {
     throw new Error('Declare unique request IDs for a routed batch');
@@ -86,14 +86,14 @@ function validateRouting({ requests, tasks }) {
   if (missing.length) throw new Error('Unassigned requests: ' + missing.join(', '));
   for (const [index, task] of tasks.entries()) {
     for (const other of tasks.slice(index + 1)) {
-      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate)))) {
+      if (task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate, foldsCase)))) {
         throw new Error(`Overlapping write scopes: ${task.id} and ${other.id}. Assign one owner or start a later batch from the integrated prerequisite.`);
       }
     }
   }
 }
 
-function preview(batch) {
+function preview(batch, foldsCase) {
   const pending = [...batch.tasks];
   const done = new Set();
   const waves = [];
@@ -104,7 +104,7 @@ function preview(batch) {
       if (!(task.dependsOn ?? []).every(id => done.has(id))
         || (task.resources ?? []).some(resource => resources.has(resource))
         || wave.some(other => (task.scope ?? []).some(path =>
-          (other.scope ?? []).some(candidate => sameWriteScope(path, candidate))))) continue;
+          (other.scope ?? []).some(candidate => sameWriteScope(path, candidate, foldsCase))))) continue;
       wave.push(task);
       for (const resource of task.resources ?? []) resources.add(resource);
     }
@@ -115,7 +115,7 @@ function preview(batch) {
     }
   }
   const serializedScopes = batch.tasks.flatMap((task, index) => batch.tasks.slice(index + 1)
-    .filter(other => task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate))))
+    .filter(other => task.scope.some(path => other.scope.some(candidate => sameWriteScope(path, candidate, foldsCase))))
     .map(other => [task.id, other.id]));
   return { id: batch.id, base: batch.base, requests: batch.requests ?? null, waves, serializedScopes,
     tasks: batch.tasks.map(task => ({
@@ -133,9 +133,9 @@ function pin(directory) {
   }
 }
 
-function readBatch(manifest, repo, trustedBase) {
+function readBatch(manifest, repo, trustedBase, foldsCase) {
   const batch = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/u, ''));
-  validateBatch(batch);
+  validateBatch(batch, foldsCase);
   if (git(repo, 'cat-file', '-t', batch.base) !== 'commit') throw new Error('Batch base must identify a commit');
   assertTrustedTaskBase(repo, batch.base, trustedBase);
   for (const task of batch.tasks) {
@@ -224,8 +224,9 @@ if ((hasTrustedBase && !shaPattern.test(trustedBase ?? '')) || !manifest || (pla
 } else {
   try {
     const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
-    const batch = readBatch(manifest, repo, trustedBase);
-    console.log(JSON.stringify(planOnly ? preview(batch) : prepareBatch(batch, repo, output), null, 2));
+    const foldsCase = usesCaseInsensitivePaths(repo);
+    const batch = readBatch(manifest, repo, trustedBase, foldsCase);
+    console.log(JSON.stringify(planOnly ? preview(batch, foldsCase) : prepareBatch(batch, repo, output), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
