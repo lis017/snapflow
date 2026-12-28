@@ -386,14 +386,20 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (finalStatus) return { status: finalStatus };
   if (managedDraft(snapshot)) {
     if (typeof snapshot.node_id !== 'string') throw new Error('Managed draft node ID is unavailable');
-    const { data: promoted } = await request('/graphql', {
-      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
-      variables: { id: snapshot.node_id },
-    });
-    if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-      throw new Error('GitHub did not mark the reviewed draft ready');
+    let promotionError;
+    try {
+      const { data: promoted } = await request('/graphql', {
+        query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+        variables: { id: snapshot.node_id },
+      });
+      if (promoted?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
+        throw new Error('GitHub did not confirm the reviewed draft was marked ready');
+      }
+    } catch (error) {
+      promotionError = error;
     }
     const { data: ready } = await request(path);
+    if (ready.draft && promotionError) throw promotionError;
     const changed = refreshStatus(ready);
     if (changed) {
       if (ready.state === 'open' && !ready.draft && ready.node_id === snapshot.node_id) {

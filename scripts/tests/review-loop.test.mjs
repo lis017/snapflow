@@ -435,7 +435,10 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       assert.equal(body.variables.id, 'draft-id');
       draft = false;
       promotions++;
-      if (changedOnPromotion) liveBody += ' edited during promotion';
+      if (changedOnPromotion) {
+        liveBody += ' edited during promotion';
+        throw new Error('GitHub Ready response lost');
+      }
       return { data: { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } } };
     }
     assert.equal(body, undefined, 'Readiness must never merge or rewrite GitHub branches');
