@@ -141,13 +141,15 @@ test('a first-bot domain violation is fixed before publication and bot two sees 
   });
   assert.deepEqual(order, ['policy:before', 'repair:before', 'policy:after', 'publish:after', 'pr:after']);
   assert.deepEqual(rounds.map(({ stage, head }) => [stage, head]), [
-    ['development', 'before'], ['repair', 'before'], ['development', 'after'], ['pull-request', 'after'],
+    ['development', 'before'], ['repair', 'before'], ['development', 'after'],
+    ['publication', 'after'], ['pull-request', 'after'],
   ]);
   assert.deepEqual(rounds[0].pr.findings, [policyFinding]);
   assert.equal(rounds[1].detectedBy, 'development');
   assert.equal(rounds[1].nextHead, result.head);
   assert.deepEqual(rounds[2].pr.findings, []);
-  assert.deepEqual(rounds[3].pr.findings, []);
+  assert.equal(rounds[3].localHead, after.head);
+  assert.deepEqual(rounds[4].pr.findings, []);
   assert.equal(result.status, 'verified');
 });
 test('both owner-decision reviewers receive the body for an already-published policy blocker', async () => {
@@ -1023,6 +1025,40 @@ test('a changed branch cannot leave a new PR open at an unreviewed head', async 
   assert.deepEqual(writes.at(-1), { path: '/repos/owner/repo/pulls/24', input: { state: 'closed' }, method: 'PATCH' });
   assert.equal(delivery.number, undefined);
 });
+test('a PR created despite a lost response is reused only at the reviewed head', async () => {
+  const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo', branch = 'feat/test';
+  const body = [
+    '## 2. 핵심 판단과 근거 (Decision & Trade-offs)', '- 최신 근거의 PR을 재사용한다.',
+    '## 4. 변경 사항과 전후 비교 (What & Before/After)', '- 합성 재현에서 전후를 비교했다.',
+    '## 5. 검증과 사용자 재확인', '- 수용 검증: 통과', '- 재현: node --test',
+  ].join('\n');
+  for (const actualHead of [head, 'c'.repeat(40)]) {
+    let created = false;
+    const pull = { number: 24, state: 'open', body,
+      head: { sha: actualHead, ref: branch, repo: { full_name: repo } },
+      base: { sha: base, ref: 'main', repo: { full_name: repo } } };
+    const request = ownerRequests(async (path, input) => {
+      if (path.endsWith('/git/ref/heads/main')) return { data: { object: { sha: base } } };
+      if (path.includes('/git/matching-refs')) return { data: [{ ref: 'refs/heads/' + branch, object: { sha: head } }] };
+      if (path.includes('/pulls?')) return { data: created ? [pull] : [] };
+      if (path.endsWith('/pulls') && input) {
+        assert.equal(created, false);
+        created = true;
+        throw new Error('GitHub response lost');
+      }
+      assert.equal(path, '/repos/owner/repo/pulls/24');
+      assert.equal(input, undefined);
+      return { data: pull };
+    });
+    const delivery = await openDelivery({ repo, recipient: 'owner', branch, title: 'Test', body },
+      { base, initial: { head } }, base, { request });
+    const result = delivery.publish({ head }, { head, findings: [], blocked: false });
+    if (actualHead === head) assert.equal((await result).pull.number, 24);
+    else await assert.rejects(result, CandidateMoved);
+  }
+});
+
 test('a posted review cannot yield a verified receipt after main advances or its state cannot be confirmed', async () => {
   const { openDelivery, CandidateMoved } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'owner/repo';
@@ -1030,6 +1066,8 @@ test('a posted review cannot yield a verified receipt after main advances or its
   let remoteBase = base;
   let superseded = false;
   let unavailableAfterPosting = false;
+  let lostResponse = false;
+  let savedReview;
   const request = async (path, input, method) => {
     if (path.includes('/git/ref/heads/main')) {
       if (unavailableAfterPosting && remoteBase !== base) throw new Error('GitHub request failed (503)');
@@ -1041,7 +1079,13 @@ test('a posted review cannot yield a verified receipt after main advances or its
       superseded = true;
       return { data: { id: 12 } };
     }
-    if (input) { remoteBase = 'c'.repeat(40); return { data: { id: 12 } }; }
+    if (path.includes('/reviews?')) return { data: [savedReview] };
+    if (input) {
+      remoteBase = 'c'.repeat(40);
+      savedReview = { id: 12, user: { id: 19 }, state: 'COMMENTED', commit_id: head, body: input.body };
+      if (lostResponse) throw new Error('GitHub response lost');
+      return { data: { id: 12 } };
+    }
     return { data: { number: 24, state: 'open', body: 'Acceptance evidence',
       base: { ref: 'main', sha: base, repo: { full_name: repo } }, head: { ref: 'feat/test', sha: head, repo: { full_name: repo } } } };
   };
@@ -1052,6 +1096,12 @@ test('a posted review cannot yield a verified receipt after main advances or its
   superseded = false;
   unavailableAfterPosting = true;
   await assert.rejects(flow.receipt(head), /503/);
+  assert.equal(superseded, true);
+  remoteBase = base;
+  superseded = false;
+  unavailableAfterPosting = false;
+  lostResponse = true;
+  await assert.rejects(flow.receipt(head), CandidateMoved);
   assert.equal(superseded, true);
 });
 
