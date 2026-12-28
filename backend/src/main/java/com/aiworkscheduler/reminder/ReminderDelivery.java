@@ -70,17 +70,23 @@ class ReminderDelivery {
 
     private void complete(Claim claim, ResendMail.Result result) {
         var job = claim.job();
-        long now = clock.instant().getEpochSecond();
+        var completedAt = clock.instant();
+        long now = completedAt.getEpochSecond();
         int attempts = job.attempts() + 1;
-        if (result == ResendMail.Result.ACCEPTED) {
+        if (result.outcome() == ResendMail.Outcome.ACCEPTED) {
             finish(claim, "SENT", attempts, now, now, ACCEPTED);
-        } else if (result == ResendMail.Result.RETRY && attempts <= RETRY_DELAYS.length) {
+        } else if (result.outcome() == ResendMail.Outcome.RETRY && attempts <= RETRY_DELAYS.length) {
             long next = now + RETRY_DELAYS[attempts - 1];
+            if (result.retryAfterSeconds() > 0) {
+                // Persist whole seconds without retrying before the provider's minimum delay.
+                long providerNext = now + result.retryAfterSeconds() + (completedAt.getNano() == 0 ? 0 : 1);
+                next = Math.max(next, providerNext);
+            }
             finish(claim, next < claim.expires() ? "PENDING" : "FAILED", attempts, next, now,
                     next < claim.expires() ? PROVIDER_RETRY : RETRY_EXHAUSTED);
         } else {
             finish(claim, "FAILED", attempts, now, now,
-                    result == ResendMail.Result.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
+                    result.outcome() == ResendMail.Outcome.RETRY ? RETRY_EXHAUSTED : PROVIDER_REJECTED);
         }
     }
 
@@ -89,7 +95,7 @@ class ReminderDelivery {
         String outcome = "error";
         try {
             var result = mail.send(job);
-            outcome = result.name().toLowerCase(Locale.ROOT);
+            outcome = result.outcome().name().toLowerCase(Locale.ROOT);
             return result;
         } finally {
             sample.stop(meters.timer("snapflow.reminder.provider", "outcome", outcome));

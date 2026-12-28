@@ -9,7 +9,7 @@ import { reviewPacket } from './team-review.mjs';
 
 const reviewRecord = (head, base, evidence) => ['SnapFlow two-bot review', head, base, evidence].join('\n');
 const draftMarker = '<!-- snapflow-managed-draft -->';
-export const managedDraft = pull => Boolean(pull.draft && pull.body?.includes(draftMarker));
+export const managedDraft = pull => Boolean(pull.draft && pull.body?.toLowerCase().includes(draftMarker));
 const evidenceHash = pull => createHash('sha256').update(pull.body ?? '').digest('hex');
 const waitingCI = status => ['checks-pending', 'ci-evidence-missing'].includes(status);
 const sha = /^[a-f0-9]{40}$/;

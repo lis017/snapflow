@@ -2,12 +2,14 @@ package com.aiworkscheduler.reminder;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -62,7 +64,11 @@ class ResendMail {
             if (status == 409) {
                 return conflict(response);
             }
-            return status == 408 || status == 429 || response.getStatusCode().is5xxServerError()
+            if (status == 429) {
+                var headers = response.getResponseHeaders();
+                return rateLimited(headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER));
+            }
+            return status == 408 || response.getStatusCode().is5xxServerError()
                     ? Result.RETRY : Result.REJECTED;
         } catch (RestClientException exception) {
             return Result.RETRY;
@@ -79,5 +85,19 @@ class ResendMail {
         }
     }
 
-    enum Result { ACCEPTED, RETRY, REJECTED }
+    private Result rateLimited(String header) {
+        if (header == null || !header.strip().matches("[0-9]+")) return Result.RETRY;
+        // Delay beyond the delivery window has the same effect as waiting the full window.
+        long seconds = new BigInteger(header.strip())
+                .min(BigInteger.valueOf(ReminderPolicy.DELIVERY_WINDOW)).longValueExact();
+        return new Result(Outcome.RETRY, seconds);
+    }
+
+    enum Outcome { ACCEPTED, RETRY, REJECTED }
+
+    record Result(Outcome outcome, long retryAfterSeconds) {
+        static final Result ACCEPTED = new Result(Outcome.ACCEPTED, 0);
+        static final Result RETRY = new Result(Outcome.RETRY, 0);
+        static final Result REJECTED = new Result(Outcome.REJECTED, 0);
+    }
 }

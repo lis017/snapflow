@@ -5,7 +5,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -95,6 +103,51 @@ class ReminderLifecycleTests extends ReminderIntegrationSupport {
         assertEquals(owner.email(), second.recipient());
         assertEquals(LocalDate.parse("2026-12-16"), second.eventDate());
         assertEquals("합성 체험단", second.campaignName());
+    }
+
+
+    @ParameterizedTest(name = "Retry-After {0} -> retry second {1}")
+    @CsvSource({"120,120,0", "120,121,900", "1,60,0", "malformed,60,0", "999999999999999999999,-1,0"})
+    void providerRateLimitRespectsRetryAfterAndKeepsDeliveryKey(String retryAfter, long retryAt, long responseMillis) throws Exception {
+        var owner = account();
+        preference(owner, true);
+        create(owner, campaign("visitDate", "2026-12-28", "SELECTED"));
+        var due = Instant.parse("2026-12-27T00:00:00Z");
+        at(due.toString());
+        long id = jobs.due(due.getEpochSecond()).getFirst();
+        String key = jobs.lock(id).orElseThrow().key();
+
+        var builder = RestClient.builder();
+        var provider = MockRestServiceServer.bindTo(builder).build();
+        var adapter = new ResendMail(builder, "synthetic-key", "alerts@example.test", owner.email());
+        when(mail.send(any())).thenAnswer(call -> adapter.send(call.getArgument(0)));
+
+        provider.expect(requestTo("https://api.resend.com/emails"))
+                .andExpect(header("Idempotency-Key", key))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
+                        .header("Retry-After", retryAfter));
+        if (retryAt >= 0) {
+            provider.expect(requestTo("https://api.resend.com/emails"))
+                    .andExpect(header("Idempotency-Key", key))
+                    .andRespond(withSuccess("{\"id\":\"fixture-message\"}", MediaType.APPLICATION_JSON));
+        }
+
+        at(due.plusMillis(responseMillis).toString());
+        scheduler.sendDue();
+        if (retryAt < 0) {
+            assertEquals("FAILED", jobs.lock(id).orElseThrow().state());
+        } else {
+            long probe = responseMillis == 0 && retryAt > 60 ? 60 : retryAt - 1;
+            at(due.plusSeconds(probe).toString());
+            scheduler.sendDue();
+            verify(mail, times(1).description("no request before retry eligibility")).send(any());
+            at(due.plusSeconds(retryAt).toString());
+            scheduler.sendDue();
+            assertEquals("SENT", jobs.lock(id).orElseThrow().state());
+        }
+        scheduler.sendDue();
+        verify(mail, times(retryAt < 0 ? 1 : 2)).send(any());
+        provider.verify();
     }
 
     @RepeatedTest(3)
