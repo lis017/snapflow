@@ -547,7 +547,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                   <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
                     onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
                     openRouter={blogAvailability.openRouter} connected={blogAvailability.connected}
-                    onDisconnected={() => setBlogAvailability((current) => current && { ...current, connected: false })} />
+                    onConnectionChange={(connected) => setBlogAvailability((current) => current && { ...current, connected })} />
                 </div>}
               </li>
             ))}

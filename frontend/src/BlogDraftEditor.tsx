@@ -17,14 +17,14 @@ function generationError(error: unknown, openRouter: boolean) {
 }
 
 export function BlogDraftEditor({ campaignId, example, onExampleChange, onSignedOut,
-  openRouter, connected, onDisconnected }: {
+  openRouter, connected, onConnectionChange }: {
   campaignId: number;
   example: string;
   onExampleChange: (value: string) => void;
   onSignedOut: () => void;
   openRouter: boolean;
   connected: boolean;
-  onDisconnected: () => void;
+  onConnectionChange: (connected: boolean) => void;
 }) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -32,36 +32,55 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
   const [notice, setNotice] = useState('');
   const [generating, setGenerating] = useState(false);
   const [changingConnection, setChangingConnection] = useState(false);
+  const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null);
   const awaitingConnection = openRouter && !connected;
   const generationDisabled = generating || changingConnection || awaitingConnection;
   const request = useRef<AbortController | null>(null);
+  const connectionRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    request.current?.abort();
+    connectionRequest.current?.abort();
+  }, []);
 
-  async function changeConnection() {
-    if (changingConnection || generating) return;
+  async function changeConnection(action: 'prepare' | 'check' | 'disconnect') {
+    if (connectionRequest.current || generating) return;
+    const controller = new AbortController();
+    connectionRequest.current = controller;
     setChangingConnection(true);
     setError('');
     setNotice('');
+    if (action === 'prepare') setAuthorizationUrl(null);
     try {
-      if (connected) {
+      const { signal } = controller;
+      if (action === 'disconnect') {
         await api('/campaigns/blog-draft/openrouter', { method: 'DELETE' });
-        onDisconnected();
-        setNotice('OpenRouter 연결을 해제했어요.');
+        onConnectionChange(false);
+        if (!signal.aborted) setNotice('OpenRouter 연결을 해제했어요.');
+      } else if (action === 'check') {
+        const availability = await api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal });
+        if (signal.aborted) return;
+        onConnectionChange(availability.connected);
+        if (availability.connected) setAuthorizationUrl(null);
+        setNotice(availability.connected ? 'OpenRouter에 연결했어요.'
+          : '아직 연결되지 않았어요. 승인 탭에서 연결을 마치고 다시 확인해 주세요.');
       } else {
-        const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST' });
+        const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST', signal });
+        if (signal.aborted) return;
         const authorization = new URL(url);
         if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
           throw new Error('Unexpected OpenRouter authorization URL');
         }
-        location.assign(authorization.href);
-        return;
+        setAuthorizationUrl(authorization.href);
       }
     } catch (cause) {
+      if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      connectionRequest.current = null;
+      if (!controller.signal.aborted) setChangingConnection(false);
     }
-    setChangingConnection(false);
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -85,7 +104,7 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (openRouter && cause instanceof ApiError && cause.status === 412) {
-        onDisconnected();
+        onConnectionChange(false);
         setError('OpenRouter 연결이 만료됐어요. 다시 연결해 주세요.');
       } else setError(generationError(cause, openRouter));
     } finally {
@@ -109,20 +128,27 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
       {openRouter && <div className="blog-draft-fields">
         <p className="muted">{connected ? 'OpenRouter에 연결됐어요.' :
           'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
-        <button type="button" disabled={generating || changingConnection} onClick={() => void changeConnection()}>
-          {connected ? 'OpenRouter 연결 해제' : 'OpenRouter 연결'}
+        <button type="button" disabled={generating || changingConnection}
+          onClick={() => void changeConnection(connected ? 'disconnect' : 'prepare')}>
+          {connected ? 'OpenRouter 연결 해제' : authorizationUrl ? '새 승인 링크 받기' : 'OpenRouter 연결'}
         </button>
+        {!connected && authorizationUrl && <>
+          <a href={authorizationUrl} target="_blank" rel="noreferrer">새 탭에서 OpenRouter 승인</a>
+          <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
+            연결 확인
+          </button>
+        </>}
         <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter에서 키 관리</a>
       </div>}
       <form className="blog-draft-fields" onSubmit={generate}>
         <p className="muted">본인이 작성한 글만 예시로 넣어 주세요. 예시, 이번 메모와 일정의 이름·상태·방문 예정일은 초안 생성을 위해 {openRouter ? 'OpenRouter로' : 'OpenAI로'} 전송돼요. 예시는 이 화면에서 다시 쓸 수 있어요.</p>
         <label>내 글 문체 예시
           <textarea value={example} onChange={(event) => onExampleChange(event.target.value)}
-            rows={4} required maxLength={3000} disabled={generationDisabled} />
+            rows={4} required maxLength={3000} disabled={generating} />
         </label>
         <label>이번 체험 메모
           <textarea value={notes} onChange={(event) => setNotes(event.target.value)}
-            rows={3} required maxLength={1500} disabled={generationDisabled} />
+            rows={3} required maxLength={1500} disabled={generating} />
         </label>
         <button className="primary" type="submit" disabled={generationDisabled || !example.trim() || !notes.trim()}>
           {generating ? '초안 만드는 중…' : error ? '초안 다시 시도' : draft ? '새 초안 만들기' : '초안 생성'}

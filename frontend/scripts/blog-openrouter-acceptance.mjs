@@ -48,16 +48,66 @@ try {
   const openDraft = () => page.getByRole('button', { name: '블로그 초안 만들기', exact: true }).click();
   const submit = page.getByRole('button', { name: '초안 생성', exact: true });
 
+  const prepare = page.getByRole('button', { name: 'OpenRouter 연결', exact: true });
+  const approvalLink = page.getByRole('link', { name: '새 탭에서 OpenRouter 승인' });
+  const checkConnection = page.getByRole('button', { name: '연결 확인', exact: true });
+  const example = page.getByLabel('내 글 문체 예시');
+  const notes = page.getByLabel('이번 체험 메모');
+  const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
+
   await openDraft();
-  assert.equal(await submit.isDisabled(), true);
-  await page.getByRole('button', { name: 'OpenRouter 연결', exact: true }).click();
-  await page.getByText('OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.').waitFor();
-  assert.equal(authorizationRequests, 1);
+  let releaseStart;
+  let markStartReady;
+  let markStartFinished;
+  const startReady = new Promise((resolve) => { markStartReady = resolve; });
+  const startFinished = new Promise((resolve) => { markStartFinished = resolve; });
+  const startGate = new Promise((resolve) => { releaseStart = resolve; });
+  await page.route(startEndpoint, async (route) => {
+    const response = await route.fetch();
+    markStartReady();
+    await startGate;
+    try {
+      await route.fulfill({ response });
+    } catch (error) {
+      // The editor aborts the request when it closes.
+      if (!/aborted|closed|invalid interception/i.test(String(error))) throw error;
+    } finally {
+      markStartFinished();
+    }
+  }, { times: 1 });
+  await prepare.click();
+  await startReady;
+  await page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
+  releaseStart();
+  await startFinished;
+  await openDraft();
+  assert.equal(await approvalLink.count(), 0);
+  assert.equal(authorizationRequests, 0);
   assert.equal(page.url(), base + '/');
-  await openDraft();
+
+  assert.equal(await submit.isDisabled(), true);
   await page.getByText(/초안 생성을 위해 OpenRouter로 전송돼요/).waitFor();
-  await page.getByLabel('내 글 문체 예시').fill('합성 문체 예시');
-  await page.getByLabel('이번 체험 메모').fill('합성 방문 메모');
+  await example.fill('합성 문체 예시');
+  await notes.fill('합성 방문 메모');
+  await prepare.click();
+  await approvalLink.waitFor();
+  await checkConnection.click();
+  await page.getByText(/아직 연결되지 않았어요/).waitFor();
+
+  async function approveInNewTab(expectedRequestCount) {
+    const [approval] = await Promise.all([context.waitForEvent('page'), approvalLink.click()]);
+    await approval.getByText('OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.').waitFor();
+    assert.equal(await approval.evaluate(() => window.opener), null);
+    await approval.close();
+    await checkConnection.click();
+    await page.getByText('OpenRouter에 연결했어요.', { exact: true }).waitFor();
+    assert.equal(authorizationRequests, expectedRequestCount);
+    assert.equal(page.url(), base + '/');
+    assert.equal(await example.inputValue(), '합성 문체 예시');
+    assert.equal(await notes.inputValue(), '합성 방문 메모');
+  }
+
+  await approveInNewTab(1);
   await submit.click();
   const title = page.getByLabel('초안 제목');
   await title.waitFor();
@@ -66,6 +116,10 @@ try {
   await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
   await page.getByText('OpenRouter 연결을 해제했어요.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '새 초안 만들기', exact: true }).isDisabled(), true);
+  assert.equal(await title.inputValue(), '편집한 합성 제목');
+
+  await prepare.click();
+  await approveInNewTab(2);
   assert.equal(await title.inputValue(), '편집한 합성 제목');
 
   const state = await page.evaluate(() => ({
