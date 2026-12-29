@@ -131,13 +131,23 @@ public class BlogOpenRouterSession {
 
     BlogDrafts.Draft generate(long accountId, HttpSession session, String instructions, String input,
                               Map<String, Object> format, Function<String, BlogDrafts.Draft> decode) {
-        var connection = connection(accountId, session);
+        return generate(accountId, session, key -> provider.generate(key, instructions, input, format), decode);
+    }
+
+    Draft generatePhoto(long accountId, HttpSession session, String instructions, String reference,
+                        String image, Map<String, Object> format, Function<String, Draft> decode) {
+        return generate(accountId, session, key -> provider.generatePhoto(key, instructions, reference, image, format), decode);
+    }
+
+    private <T> T generate(long accountId, HttpSession session, Function<String, String> request,
+                           Function<String, T> decode) {
+        var connection = enabled() ? connection(accountId, session) : null;
         if (connection == null) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         try {
-            var draft = decode.apply(provider.generate(connection.key, instructions, input, format));
-            if (draft.title().contains(connection.key) || draft.body().contains(connection.key)) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
-            }
+            String output = request.apply(connection.key);
+            if (output.contains(connection.key)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+            var draft = decode.apply(output);
+            if (draft.toString().contains(connection.key)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
             if (connection(accountId, session) != connection) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
             return draft;
         } catch (ResponseStatusException exception) {

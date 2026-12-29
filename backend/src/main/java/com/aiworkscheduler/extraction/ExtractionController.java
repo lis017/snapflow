@@ -1,6 +1,8 @@
 package com.aiworkscheduler.extraction;
 
 import com.aiworkscheduler.account.AccountPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -21,23 +23,32 @@ class ExtractionController {
 
     private final OpenAiExtraction extraction;
     private final ExtractionCallQuota quota;
+    private final BlogOpenRouterSession openRouter;
+    private final boolean openRouterPhotoEnabled;
 
-    ExtractionController(OpenAiExtraction extraction, ExtractionCallQuota quota) {
+    ExtractionController(OpenAiExtraction extraction, ExtractionCallQuota quota, BlogOpenRouterSession openRouter,
+                         @Value("${app.extraction.openrouter-photo.enabled:false}") boolean openRouterPhotoEnabled) {
         this.extraction = extraction;
         this.quota = quota;
+        this.openRouter = openRouter;
+        this.openRouterPhotoEnabled = openRouterPhotoEnabled;
     }
 
     @GetMapping("/api/campaigns/extract/availability")
-    ResponseEntity<Availability> availability(@AuthenticationPrincipal AccountPrincipal account) {
+    ResponseEntity<Availability> availability(@AuthenticationPrincipal AccountPrincipal account, HttpServletRequest request) {
         String state = "disabled";
         if (extraction.isConfigured()) {
             state = quota.hasCapacity(account.id()) ? "ready" : "quota_exhausted";
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Availability(state));
+        boolean photoAccount = openRouterPhotoEnabled && openRouter.enabled();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Availability(state, photoAccount,
+                photoAccount && openRouter.connected(account.id(), request.getSession(false))));
     }
 
     @PostMapping(path = "/api/campaigns/extract", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     Draft extract(@AuthenticationPrincipal AccountPrincipal account,
+                  HttpServletRequest request,
+                  @RequestParam(required = false) String provider,
                   @RequestParam(required = false) String text,
                   @RequestParam(required = false) MultipartFile image,
                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate referenceDate) {
@@ -47,8 +58,13 @@ class ExtractionController {
                 || (referenceDate != null && (referenceDate.getYear() < 1000 || referenceDate.getYear() > 9999))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
+        if (provider != null) {
+            if (!"openrouter".equals(provider) || !hasImage) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            if (!openRouterPhotoEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            return extraction.extractPhotoWithAccount(openRouter, account.id(), request.getSession(false), image, referenceDate);
+        }
         return extraction.extract(hasText ? text : null, image, referenceDate, () -> quota.reserve(account.id()));
     }
 
-    record Availability(String state) {}
+    record Availability(String state, boolean openRouter, boolean openRouterConnected) {}
 }

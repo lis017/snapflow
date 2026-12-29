@@ -54,6 +54,7 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
         if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
           throw new Error('Unexpected OpenRouter authorization URL');
         }
+        sessionStorage.removeItem('snapflow-photo-openrouter');
         location.assign(authorization.href);
         return;
       }

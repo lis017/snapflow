@@ -68,13 +68,62 @@ try {
   assert.equal(await page.getByRole('button', { name: '새 초안 만들기', exact: true }).isDisabled(), true);
   assert.equal(await title.inputValue(), '편집한 합성 제목');
 
+  let releaseConnection;
+  let connectionStarted;
+  const delayedConnection = new Promise(resolve => { releaseConnection = resolve; });
+  const startedConnection = new Promise(resolve => { connectionStarted = resolve; });
+  const connectPath = base + '/api/campaigns/blog-draft/openrouter';
+  await page.route(connectPath, async (route) => {
+    connectionStarted();
+    await delayedConnection;
+    await route.fulfill({ json: { url: 'https://openrouter.ai/auth' } }).catch(() => {});
+  }, { times: 1 });
+  await page.getByRole('button', { name: '스크린샷으로 등록', exact: true }).click();
+  await page.getByRole('button', { name: '내 OpenRouter 무료 계정 연결', exact: true }).click();
+  await startedConnection;
+  const abortedConnection = page.waitForEvent('requestfailed', request => request.url() === connectPath);
+  await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+  await abortedConnection;
+  releaseConnection();
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  assert.equal(authorizationRequests, 1);
+
+  await page.getByRole('button', { name: '스크린샷으로 등록', exact: true }).click();
+  await page.getByRole('button', { name: '내 OpenRouter 무료 계정 연결', exact: true }).click();
+  await page.getByLabel('내 OpenRouter 무료 한도로 사진 분석').waitFor();
+  assert.equal(await page.getByLabel('내 OpenRouter 무료 한도로 사진 분석').isChecked(), true);
+  assert.equal(authorizationRequests, 2);
+  const photo = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 100;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  const upload = () => page.getByLabel('사진 선택하고 분석').setInputFiles({
+    name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(photo),
+  });
+  await upload();
+  await page.getByText('OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.').waitFor();
+  await upload();
+  const name = page.getByLabel('체험단 이름', { exact: true });
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Synthetic campaign');
+  const campaigns = await (await context.request.get(base + '/api/campaigns')).json();
+  assert.equal(JSON.stringify(campaigns).includes('Synthetic campaign'), false);
+  await page.getByLabel('상태', { exact: true }).selectOption('APPLIED');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByText('저장했습니다.', { exact: true }).waitFor();
+  const saved = await (await context.request.get(base + '/api/campaigns')).json();
+  assert.equal(JSON.stringify(saved).includes('Synthetic campaign'), true);
+
   const state = await page.evaluate(() => ({
     width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
     containsCredential: [document.documentElement.outerHTML, ...Object.values(localStorage),
       ...Object.values(sessionStorage)].some((value) => value.includes('fixture-account-credential-only')),
   }));
   assert.deepEqual(state, { width: 390, scrollWidth: 390, containsCredential: false });
-  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false');
+  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false photo_limit_recovery=true photo_saved_after_review=true');
 } finally {
   await context.close();
   await browser.close();

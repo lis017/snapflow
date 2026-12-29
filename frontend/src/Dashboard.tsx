@@ -221,14 +221,17 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const nextRequest = useRef<AbortController | null>(null);
   const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
   const blogDraftEnabled = blogAvailability?.enabled;
-  const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
+  const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
+  const [photoConnection] = useState(() => oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'
+    ? oauthResult : null);
+  const blogOAuthResult = photoConnection ? null : oauthResult;
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
-  const [extracting, setExtracting] = useState(false);
+  const [extracting, setExtracting] = useState(Boolean(photoConnection));
   const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
   const [matchRetry, setMatchRetry] = useState(0);
@@ -249,6 +252,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
 
   useEffect(() => {
     if (location.hash === '#blog-openrouter-connected' || location.hash === '#blog-openrouter-error') {
+      sessionStorage.removeItem('snapflow-photo-openrouter');
       history.replaceState(history.state, '', location.pathname + location.search);
     }
   }, []);
@@ -416,7 +420,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, source) => {
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm photoConnection={photoConnection} onDraft={(next, source) => {
             setDraft({ ...next, source });
             setHistoricalMatches(null);
             setExtracting(false);

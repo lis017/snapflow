@@ -66,7 +66,7 @@ class ExtractionContractTests {
         when(account.id()).thenReturn(41L);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(account, "fixture"));
         mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model", "", true, meters), quota))
+                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model", "", true, meters), quota, org.mockito.Mockito.mock(BlogOpenRouterSession.class), false))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
     }
@@ -94,11 +94,18 @@ class ExtractionContractTests {
     @Test
     void disabledAvailabilityDoesNotReadTheQuota() throws Exception {
         var disabled = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(RestClient.builder(), new ObjectMapper(), "", "fixture-model"), quota))
+                new OpenAiExtraction(RestClient.builder(), new ObjectMapper(), "", "fixture-model"), quota, org.mockito.Mockito.mock(BlogOpenRouterSession.class), false))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         disabled.perform(get(ROUTE + "/availability"))
                 .andExpect(status().isOk())
                 .andExpect(MockMvcResultMatchers.jsonPath("$.state").value("disabled"));
+        verifyNoInteractions(quota);
+    }
+
+    @Test
+    void disabledPhotoAccountRouteDoesNotCallEitherProvider() throws Exception {
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("provider", "openrouter"))
+                .andExpect(status().isServiceUnavailable());
         verifyNoInteractions(quota);
     }
 

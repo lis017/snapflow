@@ -113,11 +113,12 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
   });
 }
 
-export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
+export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photoConnection }: {
   onDraft: (draft: Draft, source: 'cloud' | 'device') => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
+  photoConnection?: 'connected' | 'failed' | null;
 }) {
   const [mode, setMode] = useState<'photo' | 'text' | 'image' | 'device'>('photo');
   const [imageReady, setImageReady] = useState(false);
@@ -127,19 +128,31 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [availability, setAvailability] = useState<Availability>('checking');
   const [attempt, setAttempt] = useState(0);
+  const [router, setRouter] = useState({ enabled: false, connected: false });
+  const [useRouter, setUseRouter] = useState(photoConnection === 'connected');
+  const [connecting, setConnecting] = useState(false);
+  const [connectionError, setConnectionError] = useState(photoConnection === 'failed' ? 'OpenRouter 연결을 완료하지 못했습니다.' : '');
+  const photoMode = mode === 'photo' || mode === 'image';
+  const accountPhoto = photoMode && useRouter;
+  const ready = accountPhoto ? router.connected : availability === 'ready';
 
   const pending = useRef<AbortController | null>(null);
+  const connectionRequest = useRef<AbortController | null>(null);
   const cloudMode = mode !== 'device';
 
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => () => {
+    pending.current?.abort();
+    connectionRequest.current?.abort();
+  }, []);
 
   useEffect(() => {
     if (!cloudMode) return;
     const request = new AbortController();
-    api<{ state?: string }>('/campaigns/extract/availability', { signal: request.signal })
+    api<{ state?: string; openRouter?: boolean; openRouterConnected?: boolean }>('/campaigns/extract/availability', { signal: request.signal })
       .then((response) => {
         if (request.signal.aborted) return;
         const state = response?.state;
+        setRouter({ enabled: response?.openRouter === true, connected: response?.openRouterConnected === true });
         setAvailability(state === 'ready' || state === 'disabled' || state === 'quota_exhausted' ? state : 'failed');
       })
       .catch((cause: unknown) => {
@@ -152,8 +165,52 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
 
   function leave(action: () => void) {
     pending.current?.abort();
+    connectionRequest.current?.abort();
     action();
   }
+
+  async function connectPhotoAccount() {
+    if (connectionRequest.current) return;
+    const request = new AbortController();
+    connectionRequest.current = request;
+    setConnectionError('');
+    setConnecting(true);
+    try {
+      const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', {
+        method: 'POST', signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      const authorization = new URL(url);
+      if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
+        throw new Error('Invalid authorization URL');
+      }
+      sessionStorage.setItem('snapflow-photo-openrouter', 'pending');
+      location.assign(authorization.href);
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setConnectionError('OpenRouter 연결을 시작하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      connectionRequest.current = null;
+      if (!request.signal.aborted) setConnecting(false);
+    }
+  }
+
+  const accountControls = photoMode && router.enabled && (
+    <div className="extraction-fields">
+      {router.connected ? <label>
+        <input type="checkbox" checked={useRouter} disabled={busy} onChange={event => {
+          setUseRouter(event.target.checked);
+          setRetryImage(null);
+          setError('');
+        }} />
+        내 OpenRouter 무료 한도로 사진 분석
+      </label> : <button type="button" disabled={connecting || busy} onClick={() => void connectPhotoAccount()}>
+        {connecting ? 'OpenRouter 연결 중…' : '내 OpenRouter 무료 계정 연결'}
+      </button>}
+      {connectionError && <p role="alert" className="error">{connectionError}</p>}
+    </div>
+  );
 
   async function extract(data: FormData, photo?: File | HTMLCanvasElement) {
     if (pending.current) return;
@@ -197,6 +254,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
       if (request.signal.aborted) return;
+      if (accountPhoto) data.set('provider', 'openrouter');
       const prepared = csrf ? await csrf : undefined;
       if (request.signal.aborted) return;
       if (prepared && 'error' in prepared) throw prepared.error;
@@ -207,7 +265,13 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else if (cause instanceof ApiError && cause.status === 429) setError(unavailableMessages.quota_exhausted);
+      else if (accountPhoto && cause instanceof ApiError && cause.status === 412) {
+        setRouter(current => ({ ...current, connected: false }));
+        setConnectionError('OpenRouter 연결이 만료되었습니다. 다시 연결해 주세요.');
+      } else if (cause instanceof ApiError && cause.status === 429) {
+        setError(accountPhoto ? 'OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.'
+          : unavailableMessages.quota_exhausted);
+      }
       else {
         if (mode === 'photo' && cause instanceof ApiError && cause.status === 502) {
           const image = data.get('image');
@@ -248,13 +312,13 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
 
   const tabs = (
     <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
-      <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
+      <button type="button" aria-pressed={mode === 'photo'} disabled={busy || connecting}
         onClick={() => selectMode('photo')}>사진</button>
-      <button type="button" aria-pressed={mode === 'image'} disabled={busy}
+      <button type="button" aria-pressed={mode === 'image'} disabled={busy || connecting}
         onClick={() => selectMode('image')}>사진 가리기</button>
-      <button type="button" aria-pressed={mode === 'text'} disabled={busy}
+      <button type="button" aria-pressed={mode === 'text'} disabled={busy || connecting}
         onClick={() => selectMode('text')}>텍스트</button>
-      <button type="button" aria-pressed={mode === 'device'} disabled={busy}
+      <button type="button" aria-pressed={mode === 'device'} disabled={busy || connecting}
         onClick={() => selectMode('device')}>기기에서 분석</button>
     </div>
   );
@@ -293,13 +357,17 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     );
   }
 
-  if (availability !== 'ready') {
+  if (!ready) {
     return (
       <section className="panel" aria-labelledby="extraction-title">
         <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
         {tabs}
+        {accountControls}
         {availability === 'checking' ? <p role="status">AI 분석 가능 여부 확인 중…</p>
-          : <p role="alert" className="error">{unavailableMessages[availability]}</p>}
+          : availability !== 'ready' && <p role="alert" className="error">{unavailableMessages[availability]}</p>}
+        {accountPhoto && availability === 'ready' && <button type="button" onClick={() => setUseRouter(false)}>
+          기본 사진 분석 선택
+        </button>}
         <div className="actions">
           {availability === 'failed' && <button type="button" onClick={() => {
             setAvailability('checking');
@@ -316,12 +384,13 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     <section className="panel" aria-labelledby="extraction-title">
       <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
       {tabs}
+      {accountControls}
       <form onSubmit={submit}>
         <div className="extraction-fields">
           {mode === 'photo' ? <>
-            <p id="photo-send-note" className="muted">선택한 사진은 바로 OpenAI로 전송됩니다. 개인정보를 가리려면 ‘사진 가리기’를 선택하세요.</p>
+            <p id="photo-send-note" className="muted">선택한 사진은 바로 {accountPhoto ? 'OpenRouter' : 'OpenAI'}로 전송됩니다. 개인정보를 가리려면 ‘사진 가리기’를 선택하세요.</p>
             <label>사진 선택하고 분석
-              <input type="file" accept="image/png,image/jpeg" disabled={busy} aria-describedby="photo-send-note"
+              <input type="file" accept="image/png,image/jpeg" disabled={busy || connecting} aria-describedby="photo-send-note"
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
@@ -340,7 +409,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
             <label>메시지 작성일 (선택)
               <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
             </label>
-            <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+            <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 {accountPhoto ? 'OpenRouter' : 'OpenAI'}로 전송됩니다.</p>
           </>}
           {error && <p role="alert" className="error">{error}</p>}
         </div>
@@ -350,7 +419,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
             data.set('image', retryImage);
             void extract(data);
           }}>사진 분석 다시 시도</button>}
-          {mode !== 'photo' && <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
+          {mode !== 'photo' && <button className="primary" disabled={busy || connecting || (mode === 'image' && !imageReady)}>
             {busy ? '분석 중…' : '분석하고 검토하기'}
           </button>}
           <button type="button" onClick={() => leave(onManual)}>직접 등록</button>
