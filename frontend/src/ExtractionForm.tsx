@@ -169,6 +169,30 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
     action();
   }
 
+  async function disconnectPhotoAccount() {
+    if (connectionRequest.current) return;
+    const request = new AbortController();
+    connectionRequest.current = request;
+    setConnectionError('');
+    setConnecting(true);
+    try {
+      await api('/campaigns/blog-draft/openrouter', { method: 'DELETE', signal: request.signal });
+      if (request.signal.aborted) return;
+      setRouter(current => ({ ...current, connected: false }));
+      setUseRouter(false);
+      setRetryImage(null);
+      setImageReady(false);
+      setError('');
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setConnectionError('OpenRouter 연결을 해제하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      connectionRequest.current = null;
+      if (!request.signal.aborted) setConnecting(false);
+    }
+  }
+
   async function connectPhotoAccount() {
     if (connectionRequest.current) return;
     const request = new AbortController();
@@ -198,14 +222,18 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
 
   const accountControls = photoMode && router.enabled && (
     <div className="extraction-fields">
-      {router.connected ? <label>
-        <input type="checkbox" checked={useRouter} disabled={busy} onChange={event => {
+      {router.connected ? <><label>
+        <input type="checkbox" checked={useRouter} disabled={busy || connecting} onChange={event => {
           setUseRouter(event.target.checked);
           setRetryImage(null);
           setError('');
         }} />
         내 OpenRouter 무료 한도로 사진 분석
-      </label> : <button type="button" disabled={connecting || busy} onClick={() => void connectPhotoAccount()}>
+      </label>
+        <button type="button" disabled={connecting || busy} onClick={() => void disconnectPhotoAccount()}>
+          OpenRouter 연결 해제
+        </button>
+      </> : <button type="button" disabled={connecting || busy} onClick={() => void connectPhotoAccount()}>
         {connecting ? 'OpenRouter 연결 중…' : '내 OpenRouter 무료 계정 연결'}
       </button>}
       {connectionError && <p role="alert" className="error">{connectionError}</p>}
@@ -267,6 +295,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (accountPhoto && cause instanceof ApiError && cause.status === 412) {
         setRouter(current => ({ ...current, connected: false }));
+        setImageReady(false);
         setConnectionError('OpenRouter 연결이 만료되었습니다. 다시 연결해 주세요.');
       } else if (cause instanceof ApiError && cause.status === 429) {
         setError(accountPhoto ? 'OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.'

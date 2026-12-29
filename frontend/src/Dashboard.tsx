@@ -223,7 +223,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const blogDraftEnabled = blogAvailability?.enabled;
   const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
-  const [photoConnection] = useState(() => oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'
+  const [photoConnection, setPhotoConnection] = useState(() => oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'
     ? oauthResult : null);
   const blogOAuthResult = photoConnection ? null : oauthResult;
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
@@ -414,7 +414,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             <h1>내 체험단</h1>
             {editor === null && !extracting && <div className="campaign-actions">
               <button className="primary" disabled={loading || loadingNext || Boolean(error)}
-                onClick={() => { setNotice(''); setExtracting(true); }}>스크린샷으로 등록</button>
+                onClick={() => { setNotice(''); setPhotoConnection(null); setExtracting(true); }}>스크린샷으로 등록</button>
               <button disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
             </div>}

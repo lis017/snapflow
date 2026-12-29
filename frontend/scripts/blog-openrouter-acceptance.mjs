@@ -117,6 +117,13 @@ try {
   const saved = await (await context.request.get(base + '/api/campaigns')).json();
   assert.equal(JSON.stringify(saved).includes('Synthetic campaign'), true);
 
+  await page.getByRole('button', { name: '스크린샷으로 등록', exact: true }).click();
+  const useAccount = page.getByLabel('내 OpenRouter 무료 한도로 사진 분석');
+  await useAccount.waitFor();
+  assert.equal(await useAccount.isChecked(), false);
+  await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
+  await page.getByRole('button', { name: '내 OpenRouter 무료 계정 연결', exact: true }).waitFor();
+
   const state = await page.evaluate(() => ({
     width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
     containsCredential: [document.documentElement.outerHTML, ...Object.values(localStorage),
