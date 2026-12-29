@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, unlink, writeFile } from 'node:fs/promises';
@@ -165,6 +166,11 @@ try {
     assert.equal(await event.locator('time').getAttribute('datetime'), saved.date,
       '다시 로그인한 뒤 수정한 방문일이 유지되어야 함');
     console.log('PASS 재로그인: 저장한 월간 일정 1건과 수정한 방문일 확인');
+    phase = 'personal-blog-draft';
+    const draftCheck = spawn(process.execPath, [
+      fileURLToPath(new URL('./blog-draft-acceptance.mjs', import.meta.url)), baseURL, '--personal-only',
+    ], { stdio: 'inherit', windowsHide: true });
+    assert.deepEqual(await once(draftCheck, 'exit'), [0, null], 'Personal AI draft browser acceptance failed');
     console.log('Browser workspace smoke passed.');
   }
 } catch (error) {
