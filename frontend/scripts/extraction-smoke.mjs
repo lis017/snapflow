@@ -24,6 +24,7 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   let submitted;
+  let draftResponse = draft;
   let extractionRequests = 0;
   let availability = 'ready';
   await page.route('**/api/campaigns/extract/availability', route => availability === 'failed'
@@ -41,7 +42,7 @@ try {
     current?.started();
     await current?.release;
     try {
-      await route.fulfill({ json: draft });
+      await route.fulfill({ json: draftResponse });
     } finally {
       current?.finished();
     }
@@ -62,12 +63,21 @@ try {
     return canvas.toDataURL().split(',')[1];
   });
   const image = { name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(blankPng, 'base64') };
-  const startExtraction = page.getByRole('button', { name: 'AI로 등록' });
+  const startExtractionName = baselineWait ? 'AI로 등록' : '스크린샷으로 등록';
+  const startExtraction = page.getByRole('button', { name: startExtractionName, exact: true });
   const photo = page.getByLabel('사진 선택하고 분석', { exact: true });
   const draftHeading = page.getByRole('heading', { name: 'AI 초안 확인' });
+  await startExtraction.waitFor();
+  const registrationActions = page.locator('.section-heading')
+    .filter({ has: page.getByRole('heading', { name: '내 체험단', exact: true }) })
+    .getByRole('button');
+  const actionLabels = await registrationActions.allTextContents();
+  const expectedActions = baselineWait ? ['체험단 등록', startExtractionName] : [startExtractionName, '체험단 등록'];
+  assert.deepEqual(actionLabels, expectedActions);
+  assert.equal(await startExtraction.evaluate(button => button.classList.contains('primary')), true);
 
   async function requestTextDraft(message = source) {
-    await page.getByRole('button', { name: 'AI로 등록' }).click();
+    await startExtraction.click();
     await page.getByRole('button', { name: '텍스트', exact: true }).click();
     await page.getByLabel('문자 내용').fill(message);
     await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
@@ -139,19 +149,85 @@ try {
   assert.deepEqual(await savedCampaigns(), []);
   assert.equal(await page.getByLabel('리뷰 마감일', { exact: true }).inputValue(), '2026-12-22');
   assert.equal(await page.getByLabel('재지원 가능일', { exact: true }).inputValue(), '');
-  await page.getByLabel('리뷰 마감일', { exact: true }).fill('2026-12-23');
+  await page.getByLabel('체험단 이름', { exact: true }).fill('가상  체험단');
+  await page.getByLabel('상태', { exact: true }).selectOption('VISITED');
+  await page.getByLabel('방문일', { exact: true }).fill('2026-12-19');
+  await page.getByLabel('리뷰 마감일', { exact: true }).fill('2026-12-21');
+  await page.getByLabel('재지원 가능일', { exact: true }).fill('2027-01-02');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByText('저장했습니다.', { exact: true }).waitFor();
-  assert.equal((await savedCampaigns())[0].reviewDueDate, '2026-12-23');
+  const [registered] = await savedCampaigns();
+  assert.equal(registered.reviewDueDate, '2026-12-21');
+  const csrf = await page.request.get(new URL('/api/auth/csrf', base).href);
+  assert.equal(csrf.status(), 200);
+  const { headerName, token } = await csrf.json();
+  // The API accepts a name that a browser text input cannot present verbatim.
+  const storedName = '\u00a0' + registered.name.replace('  ', '\n') + '\u00a0';
+  const seeded = await page.request.put(new URL('/api/campaigns/' + registered.id, base).href, {
+    headers: { [headerName]: token, 'If-Match': '"' + (registered.editTag ?? registered.version) + '"' },
+    data: {
+      name: storedName, status: registered.status, visitDate: registered.visitDate,
+      reviewDueDate: registered.reviewDueDate, reapplyDate: registered.reapplyDate,
+    },
+  });
+  assert.equal(seeded.status(), 200);
+  const original = await seeded.json();
+  assert.equal(original.name, storedName);
+  await page.reload();
 
-  await textDraft();
   const duplicates = page.getByRole('region', { name: '기존 등록 확인' });
-  await duplicates.getByRole('button', { name: /가상 체험단 수정/ }).click();
+  const edits = [];
+  page.on('request', request => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/campaigns/' + original.id) {
+      edits.push(request);
+    }
+  });
+  async function chooseExisting() {
+    await textDraft();
+    await duplicates.getByRole('button', { name: /가상\s+체험단 수정/ }).click();
+  }
+  const reviewInput = page.getByLabel('리뷰 마감일', { exact: true });
+  const cancelEdit = page.getByRole('button', { name: '취소', exact: true });
+  await chooseExisting();
+  const displayedName = original.name.replace(/[\r\n]/g, '');
+  const preserved = [displayedName, original.status, original.visitDate, original.reapplyDate];
+  const displayed = await Promise.all(['체험단 이름', '상태', '방문일', '재지원 가능일']
+    .map(label => page.getByLabel(label, { exact: true }).inputValue()));
+  console.log('REVIEW_DEADLINE_REPLAY ' + JSON.stringify({
+    unchangedFields: displayed.filter((value, index) => value === preserved[index]).length,
+    writesBeforeConfirmation: edits.length,
+  }));
+  assert.deepEqual(displayed, preserved);
+  assert.equal(await reviewInput.inputValue(), draft.reviewDueDate.value);
+  await page.getByText('기존 마감일 2026-12-21 · 제안 마감일 2026-12-22', { exact: true }).waitFor();
+  await page.getByText('근거 · 내일', { exact: true }).waitFor();
+  assert.equal(edits.length, 0);
+  assert.deepEqual(await savedCampaigns(), [original]);
+  await cancelEdit.click();
+
+  for (const unconfirmed of [{ value: null, evidence: '확인 필요' }, { value: '2026-12-22', evidence: null }]) {
+    draftResponse = { ...draft, reviewDueDate: unconfirmed };
+    await chooseExisting();
+    assert.equal(await reviewInput.inputValue(), original.reviewDueDate);
+    await cancelEdit.click();
+  }
+  draftResponse = draft;
+  await chooseExisting();
+  assert.equal(edits.length, 0);
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByText('저장했습니다.', { exact: true }).waitFor();
-  assert.equal((await savedCampaigns()).length, 1);
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].headers()['if-match'], '"' + (original.editTag ?? original.version) + '"');
+  const expectedEdit = {
+    name: original.name, status: original.status, visitDate: original.visitDate,
+    reviewDueDate: draft.reviewDueDate.value, reapplyDate: original.reapplyDate,
+  };
+  assert.deepEqual(edits[0].postDataJSON(), expectedEdit);
+  const updated = await savedCampaigns();
+  assert.equal(updated.length, 1);
+  for (const [field, value] of Object.entries(expectedEdit)) assert.equal(updated[0][field], value);
 
-  await page.getByRole('button', { name: 'AI로 등록' }).click();
+  await startExtraction.click();
   await page.getByRole('button', { name: '사진 가리기', exact: true }).click();
   await page.getByLabel('스크린샷', { exact: true }).setInputFiles(image);
   const preview = page.locator('canvas[aria-label="전송할 스크린샷"]');
@@ -161,6 +237,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 80, bounds.y + 80);
   await page.mouse.up();
+  await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
   await page.getByRole('button', { name: '분석하고 검토하기' }).click();
   await page.getByRole('heading', { name: 'AI 초안 확인' }).waitFor();
   const pixels = await page.evaluate(async ({ contentType, base64 }) => {
@@ -176,10 +253,46 @@ try {
       Array.from(context.getImageData(10, 10, 1, 1).data)];
   }, submitted);
   assert.deepEqual(pixels, [[0, 0, 0, 255], [255, 255, 255, 255]]);
+  const maskedSubmission = submitted;
+  const attemptsBeforeReanalysis = extractionRequests;
+  const maskedName = page.getByRole('table', { name: '등록 초안' }).getByLabel('체험단 이름', { exact: true });
+  await maskedName.fill('사용자가 확인 중인 이름');
+  const reanalyze = page.getByRole('button', { name: '사진 재분석', exact: true });
+  const reanalyzedName = '재분석으로 확인한 가상 체험단';
+  let explicitAttempts = 0;
+  await page.route('**/api/campaigns/extract', async (route) => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    const original = await new Response(Buffer.from(maskedSubmission.base64, 'base64'), {
+      headers: { 'Content-Type': maskedSubmission.contentType },
+    }).formData();
+    assert.equal(form.get('reanalyze'), 'true');
+    assert.equal(original.has('reanalyze'), false);
+    assert.equal(form.get('referenceDate'), '2026-12-21');
+    assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()),
+      Buffer.from(await original.get('image').arrayBuffer()));
+    explicitAttempts++;
+    if (explicitAttempts === 1) await route.fulfill({ status: 502 });
+    else await route.fulfill({ json: { ...draft, name: { value: reanalyzedName, evidence: reanalyzedName } } });
+  }, { times: 2 });
+  await reanalyze.click();
+  await page.getByRole('alert').filter({ hasText: '사진을 재분석하지 못했습니다' }).waitFor();
+  assert.equal(await maskedName.inputValue(), '사용자가 확인 중인 이름');
+  await reanalyze.click();
+  await page.waitForFunction((name) => document.querySelector('#campaign-name')?.value === name, reanalyzedName);
+  assert.equal(await reanalyze.count(), 0);
+  assert.equal(await draftHeading.evaluate((heading) => heading === document.activeElement), true);
+  assert.equal(explicitAttempts, 2);
+  assert.equal(extractionRequests, attemptsBeforeReanalysis);
+  console.log('PHOTO_REANALYSIS_BROWSER originalMaskAndDatePreserved draftRetainedOnError=true draftUpdatedOnSuccess=true');
   await page.getByRole('button', { name: '취소', exact: true }).click();
 
-  await page.getByRole('button', { name: 'AI로 등록' }).click();
   const beforePhoto = extractionRequests;
+  await startExtraction.click();
+  await photo.waitFor();
+  assert.equal(extractionRequests, beforePhoto);
   await photo.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic') });
   await page.getByRole('alert').filter({ hasText: '5MB 이하' }).waitFor();
   assert.equal(extractionRequests, beforePhoto);
@@ -195,6 +308,10 @@ try {
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByRole('heading', { name: '사진으로 등록한 가상 체험단' }).waitFor();
   assert.equal((await savedCampaigns()).length, 2);
+  console.log('SCREENSHOT_REGISTRATION ' + JSON.stringify({
+    viewport: page.viewportSize().width, actionLabels, photoEntryClicks: 1,
+    requestsBeforeFileSelection: 0, savedBeforeConfirmation: 0, savedAfterConfirmation: 1,
+  }));
 
   for (const [state, message] of [
     ['disabled', '비활성화'],
@@ -230,7 +347,7 @@ try {
   await page.getByRole('button', { name: '취소', exact: true }).click();
 
   await page.unroute('**/api/campaigns/extract');
-  await page.getByRole('button', { name: 'AI로 등록' }).click();
+  await startExtraction.click();
   await photo.setInputFiles(image);
   await page.getByRole('alert').filter({ hasText: '비활성화' }).waitFor();
   await page.getByRole('button', { name: '직접 등록', exact: true }).click();

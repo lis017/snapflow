@@ -16,15 +16,25 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
+import static com.aiworkscheduler.campaign.CampaignRecommendations.Theme.*;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class CampaignRecommendationsTests {
+    private static final Clock NOW = Clock.fixed(Instant.parse("2026-12-30T15:00:00Z"), ZoneOffset.UTC);
+    private CampaignRecommendations endpoint;
+
     @AfterEach
     void clearPrincipal() {
+        if (endpoint != null) endpoint.close();
         SecurityContextHolder.clearContext();
     }
 
@@ -49,9 +59,9 @@ class CampaignRecommendationsTests {
         var account = mock(AccountPrincipal.class);
         when(account.id()).thenReturn(7L);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(account, "fixture"));
-        var now = Clock.fixed(Instant.parse("2026-12-30T15:00:00Z"), ZoneOffset.UTC);
         var json = new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        var mvc = MockMvcBuilders.standaloneSetup(new CampaignRecommendations(JdbcClient.create(database), now))
+        endpoint = new CampaignRecommendations(JdbcClient.create(database), NOW, mock(DiscoverCopy.class));
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(json)).build();
 
@@ -59,6 +69,8 @@ class CampaignRecommendationsTests {
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.asOf").value("2026-12-31"))
                 .andExpect(jsonPath("$.through").value("2027-01-06"))
+                .andExpect(jsonPath("$.status").value("complete"))
+                .andExpect(jsonPath("$.title").value("먼저 챙길 일정"))
                 .andExpect(jsonPath("$.refreshAfterMs").value(86_400_000))
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].theme").value("REVIEW"))
@@ -69,5 +81,50 @@ class CampaignRecommendationsTests {
                 .andExpect(jsonPath("$.items[0].campaignId").value(3));
         mvc.perform(get("/api/campaigns/recommendations").param("theme", "UNKNOWN"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void parallelCatalogKeepsSuccessfulResultsAndCancelsSlowStage() throws Exception {
+        var copy = mock(DiscoverCopy.class);
+        when(copy.enabled()).thenReturn(true);
+        when(copy.generate(ALL)).thenThrow(new IllegalStateException());
+        endpoint = spy(new CampaignRecommendations(mock(JdbcClient.class), NOW, copy));
+        var started = new CountDownLatch(3);
+        var cancelled = new CountDownLatch(1);
+        var today = LocalDate.of(2026, 12, 31);
+        var item = new CampaignRecommendations.Item(1, "합성 리뷰", REVIEW, today, 0);
+        doAnswer(call -> {
+            started.countDown();
+            assertTrue(started.await(500, TimeUnit.MILLISECONDS));
+            return List.of(item);
+        }).when(endpoint).eligible(7, REVIEW, today, today.plusDays(6));
+        doAnswer(call -> {
+            started.countDown();
+            try {
+                new CountDownLatch(1).await();
+                return List.of();
+            } catch (InterruptedException timeout) {
+                cancelled.countDown();
+                Thread.currentThread().interrupt();
+                return List.of();
+            }
+        }).when(endpoint).eligible(7, VISIT, today, today.plusDays(6));
+        doAnswer(call -> {
+            started.countDown();
+            throw new IllegalStateException();
+        }).when(endpoint).eligible(7, REAPPLY, today, today.plusDays(6));
+        var user = mock(AccountPrincipal.class);
+        when(user.id()).thenReturn(7L);
+        var result = endpoint.recommend(user, ALL).getBody();
+        assertEquals("partial", result.status());
+        assertEquals(List.of(item), result.items());
+        assertEquals("먼저 챙길 일정", result.title());
+        assertTrue(cancelled.await(500, TimeUnit.MILLISECONDS));
+
+        when(copy.generate(REVIEW)).thenReturn(new DiscoverCopy.Wording("마감부터", "가까운 리뷰부터 살펴보세요."));
+        var recovered = endpoint.recommend(user, REVIEW).getBody();
+        assertEquals("complete", recovered.status());
+        assertEquals("마감부터", recovered.title());
+        assertEquals(List.of(item), recovered.items());
     }
 }
