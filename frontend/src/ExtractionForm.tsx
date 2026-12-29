@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
-import { ApiError, api, errorMessage, type Draft } from './api';
+import { ApiError, api, errorMessage, requestCsrf, type Draft } from './api';
 import { deviceDraft, MAX_DEVICE_SOURCE_LENGTH } from './device-dates';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -162,6 +162,11 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     setRetryImage(null);
     setBusy(true);
     setError('');
+    // Keep image errors and the retry attachment in the same order as the upload path.
+    const csrf = photo && requestCsrf(request.signal).then(
+      token => ({ token }),
+      error => ({ error }),
+    );
     try {
       if (photo) {
         let image: HTMLCanvasElement;
@@ -192,7 +197,12 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
       if (request.signal.aborted) return;
-      const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
+      const prepared = csrf ? await csrf : undefined;
+      if (request.signal.aborted) return;
+      if (prepared && 'error' in prepared) throw prepared.error;
+      const draft = await api<Draft>('/campaigns/extract', {
+        method: 'POST', body: data, signal: request.signal,
+      }, prepared?.token);
       if (!request.signal.aborted) onDraft(draft, 'cloud');
     } catch (cause) {
       if (request.signal.aborted) return;
@@ -208,6 +218,8 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     } finally {
       pending.current = null;
       if (!request.signal.aborted) setBusy(false);
+      // Local image failures can leave the concurrent token request in flight.
+      if (csrf) request.abort();
     }
   }
 
