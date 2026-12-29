@@ -14,7 +14,7 @@ const permission = 'backend/src/main/java/PilotAccount.java';
 const workflow = '.github/workflows/verify.yml';
 const style = 'ops-vue/src/style.css';
 const docs = 'README.md';
-const instructions = 'docs/measurements/agents.md';
+const instructions = 'docs/measurements/AGENTS.md';
 const scenarios = [
   ['doc', undefined, [docs], 'ready', 'quick'],
   ['style', 'auto', [style], 'ready', 'quick'],
