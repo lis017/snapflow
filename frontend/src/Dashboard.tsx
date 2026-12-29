@@ -560,9 +560,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                   <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
                     onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
                     openRouter={blogAvailability.openRouter} connected={blogAvailability.connected}
-                    onConnectionChange={(connected) => {
+                    onAvailabilityChange={(availability) => {
                       blogAvailabilityRequest.current?.abort();
-                      setBlogAvailability((current) => current && { ...current, connected });
+                      setBlogAvailability((current) => current && { ...current, ...availability });
                     }} />
                 </div>}
               </li>

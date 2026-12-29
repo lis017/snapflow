@@ -17,14 +17,14 @@ function generationError(error: unknown, openRouter: boolean) {
 }
 
 export function BlogDraftEditor({ campaignId, example, onExampleChange, onSignedOut,
-  openRouter, connected, onConnectionChange }: {
+  openRouter, connected, onAvailabilityChange }: {
   campaignId: number;
   example: string;
   onExampleChange: (value: string) => void;
   onSignedOut: () => void;
   openRouter: boolean;
   connected: boolean | null;
-  onConnectionChange: (connected: boolean) => void;
+  onAvailabilityChange: (availability: Partial<BlogDraftAvailability>) => void;
 }) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -57,15 +57,19 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
       if (action === 'disconnect') {
         await api('/campaigns/blog-draft/openrouter', { method: 'DELETE' });
         if (signal.aborted) return;
-        onConnectionChange(false);
+        onAvailabilityChange({ connected: false });
         setNotice('OpenRouter 연결을 해제했어요.');
       } else if (action === 'check') {
         const availability = await api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal });
         if (signal.aborted) return;
-        onConnectionChange(availability.connected);
+        onAvailabilityChange(availability);
         if (availability.connected) setAuthorizationUrl(null);
-        setNotice(availability.connected ? 'OpenRouter에 연결했어요.'
-          : '아직 연결되지 않았어요. 승인 탭에서 연결을 마치고 다시 확인해 주세요.');
+        if (availability.connected) {
+          setNotice('OpenRouter에 연결했어요.');
+        } else {
+          setNotice(authorizationUrl ? '아직 연결되지 않았어요. 승인 링크를 열어 연결을 마친 뒤 다시 확인해 주세요.'
+            : '아직 연결되지 않았어요. OpenRouter 연결을 시작해 주세요.');
+        }
       } else {
         const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST', signal });
         if (signal.aborted) return;
@@ -106,7 +110,7 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (openRouter && cause instanceof ApiError && cause.status === 412) {
-        onConnectionChange(false);
+        onAvailabilityChange({ connected: false });
         setError('OpenRouter 연결이 만료됐어요. 다시 연결해 주세요.');
       } else setError(generationError(cause, openRouter));
     } finally {
@@ -139,8 +143,10 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
             onClick={() => void changeConnection(connected ? 'disconnect' : 'prepare')}>
             {connected ? 'OpenRouter 연결 해제' : authorizationUrl ? '새 승인 링크 받기' : 'OpenRouter 연결'}
           </button>}
-        {connected === false && authorizationUrl && <>
-          <a href={authorizationUrl} target="_blank" rel="noreferrer">새 탭에서 OpenRouter 승인</a>
+        {connected === false && <>
+          {authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">
+            새 탭에서 OpenRouter 승인
+          </a>}
           <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
             연결 확인
           </button>

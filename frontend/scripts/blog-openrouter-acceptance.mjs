@@ -56,7 +56,7 @@ try {
   const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
 
   await openDraft();
-  async function holdConnectionResponse() {
+  async function holdConnectionResponse({ mayAbort = false } = {}) {
     const { promise: ready, resolve: markReady } = Promise.withResolvers();
     const { promise: finished, resolve: markFinished } = Promise.withResolvers();
     const { promise: gate, resolve: release } = Promise.withResolvers();
@@ -68,7 +68,7 @@ try {
         await route.fulfill({ response });
       } catch (error) {
         // Closing the editor can abort a request before its delayed response is delivered.
-        if (!/aborted|closed|invalid interception/i.test(String(error))) throw error;
+        if (!mayAbort || !/aborted|closed|invalid interception|already handled/i.test(String(error))) throw error;
       } finally {
         markFinished();
       }
@@ -77,7 +77,7 @@ try {
   }
 
   const closeDraft = () => page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
-  const delayedStart = await holdConnectionResponse();
+  const delayedStart = await holdConnectionResponse({ mayAbort: true });
   await prepare.click();
   await delayedStart.ready;
   await closeDraft();
@@ -141,7 +141,9 @@ try {
   assert.equal(await submit.isDisabled(), true);
   await page.unroute(availabilityEndpoint);
   await retryStatus.click();
+  await page.getByText('아직 연결되지 않았어요. OpenRouter 연결을 시작해 주세요.').waitFor();
   await prepare.waitFor();
+  assert.equal(await checkConnection.isVisible(), true);
   await prepare.click();
   await approvalLink.waitFor();
   await approveInNewTab(3);
