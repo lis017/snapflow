@@ -94,7 +94,7 @@ try {
   assert.equal(page.url(), base + '/');
 
   assert.equal(await submit.isDisabled(), true);
-  await page.getByText(/초안 생성을 위해 OpenRouter로 전송돼요/).waitFor();
+  await page.getByText(/OpenRouter로 전송돼요/).waitFor();
   await example.fill('합성 문체 예시');
   await notes.fill('합성 방문 메모');
   await prepare.click();
