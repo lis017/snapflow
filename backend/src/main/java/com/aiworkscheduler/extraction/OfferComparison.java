@@ -146,10 +146,13 @@ class OfferComparison {
     private static <T> Fact<T> fact(String source, Pattern pattern, Function<String, T> normalize) {
         Map<T, Evidence> choices = new LinkedHashMap<>();
         Evidence unparsed = null;
+        int lastAttachedTimeLine = -1;
         var lines = LINES.matcher(source).results().filter(line -> !clean(line.group()).isEmpty()).toList();
         for (int index = 0; index < lines.size(); index++) {
             var original = lines.get(index);
             String line = original.group();
+            if (pattern == DEADLINE && index <= lastAttachedTimeLine
+                    && DEADLINE_TIME_LABEL.matcher(normalizedValue(line)).lookingAt()) continue;
             int delimiter = firstColon(line);
             String label = LABEL_PREFIX.matcher(clean(delimiter < 0 ? line : line.substring(0, delimiter))).replaceFirst("");
             var known = pattern.matcher(label);
@@ -163,23 +166,39 @@ class OfferComparison {
                 valueText = "";
             }
             int evidenceEnd = original.end();
-            if (pattern == DEADLINE && index + 1 < lines.size()) {
+            if (pattern == DEADLINE) {
                 String deadline = date(valueText);
                 if (deadline != null) {
-                    var following = lines.get(index + 1);
-                    String nextLine = normalizedValue(following.group());
-                    var timeLabel = DEADLINE_TIME_LABEL.matcher(nextLine);
-                    boolean explicitTime = timeLabel.lookingAt();
-                    String time = explicitTime ? nextLine.substring(timeLabel.end()) : nextLine;
                     int timeSeparator = deadline.indexOf(' ');
-                    if (timeSeparator < 0 && (explicitTime || TIME_LINE.matcher(time).lookingAt())) {
-                        valueText += " " + time;
+                    String deadlineDate = timeSeparator < 0 ? deadline : deadline.substring(0, timeSeparator);
+                    boolean hasTime = timeSeparator >= 0;
+                    for (int followingIndex = index + 1; followingIndex < lines.size(); followingIndex++) {
+                        var following = lines.get(followingIndex);
+                        String nextLine = normalizedValue(following.group());
+                        var timeLabel = DEADLINE_TIME_LABEL.matcher(nextLine);
+                        boolean explicitTime = timeLabel.lookingAt();
+                        if (!explicitTime) {
+                            String nextLabel = LABEL_PREFIX.matcher(clean(following.group())).replaceFirst("");
+                            if (DEADLINE.matcher(nextLabel).lookingAt()) break;
+                            if (followingIndex != index + 1 || hasTime || !TIME_LINE.matcher(nextLine).lookingAt()) {
+                                continue;
+                            }
+                        }
+                        if (hasTime) {
+                            T previousValue = normalize.apply(valueText);
+                            var previousEvidence = new Evidence(source.substring(original.start(), evidenceEnd),
+                                    original.start(), evidenceEnd);
+                            if (previousValue != null) {
+                                choices.putIfAbsent(previousValue, previousEvidence);
+                            } else if (unparsed == null) {
+                                unparsed = previousEvidence;
+                            }
+                        }
+                        String time = explicitTime ? nextLine.substring(timeLabel.end()) : nextLine;
+                        valueText = deadlineDate + " " + time;
                         evidenceEnd = following.end();
-                    } else if (timeSeparator >= 0 && explicitTime) {
-                        var inlineEvidence = new Evidence(line, original.start(), original.end());
-                        choices.putIfAbsent(normalize.apply(valueText), inlineEvidence);
-                        valueText = deadline.substring(0, timeSeparator) + " " + time;
-                        evidenceEnd = following.end();
+                        hasTime = true;
+                        if (explicitTime) lastAttachedTimeLine = followingIndex;
                     }
                 }
             }
