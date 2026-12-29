@@ -8,9 +8,9 @@ import test from 'node:test';
 import { runQueue } from '../run-task-queue.mjs';
 
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
-const reminder = 'backend/src/main/java/ReminderService.java';
+const reminder = 'backend/src/main/java/com/aiworkscheduler/reminder/ReminderDelivery.java';
 const registration = 'frontend/src/ExtractionForm.tsx';
-const permission = 'backend/src/main/java/PilotAccount.java';
+const permission = 'backend/src/main/java/com/aiworkscheduler/account/AccountPrincipal.java';
 const workflow = '.github/workflows/verify.yml';
 const style = 'ops-vue/src/style.css';
 const docs = 'README.md';
@@ -20,7 +20,10 @@ const scenarios = [
   ['style', 'auto', [style], 'ready', 'quick'],
   ['style-check-failed', 'auto', [style], 'blocked', 'quick'],
   ['reminder', 'quick', [reminder], 'review-needed', 'feature'],
+  ['reminder-with-registration-check', 'auto', [reminder], 'review-needed', 'feature'],
   ['registration', 'auto', [registration], 'review-needed', 'feature'],
+  ['registration-failure', 'auto', [registration], 'blocked', 'feature'],
+  ['registration-with-reminder', 'auto', [registration, reminder], 'review-needed', 'feature'],
   ['permission', 'auto', [permission], 'review-needed', 'feature'],
   ['mixed', 'auto', [docs, reminder], 'review-needed', 'feature'],
   ['unknown', 'auto', [workflow], 'review-needed', 'feature'],
@@ -74,6 +77,13 @@ test('the documentation update has the exact text and a single final newline', (
   }
 });
 `);
+  put(repo, 'scripts/verify.mjs', `
+import { readFileSync } from 'node:fs';
+if (process.argv[2] === '--registration-review'
+    && readFileSync('frontend/src/ExtractionForm.tsx', 'utf8').trim() === 'broken registration') {
+  process.exitCode = 1;
+}
+`);
   // Record selection without installing browsers in each fixture worktree.
   put(repo, 'ops-vue/.gitignore', '/node_modules/\n');
   put(repo, 'frontend/scripts/vue-activity.mjs', 'process.exit(0);\n');
@@ -97,12 +107,15 @@ test('the documentation update has the exact text and a single final newline', (
   };
 
   for (const [id, level, paths, status, effective] of scenarios) {
-    const { worktree, taskDir } = create(id, level, paths);
+    const explicitRegistration = id === 'reminder-with-registration-check';
+    const { worktree, taskDir } = create(id, level, paths, explicitRegistration ? 'registration' : 'node-test');
     assert.equal(assess('pin', taskDir).status, 'queued', id);
     if (id === 'removed') git(worktree, 'rm', docs);
     else if (id === 'mode-change') git(worktree, 'update-index', '--chmod=+x', docs);
     else {
-      for (const path of paths) put(worktree, path, id === 'whitespace' ? 'trailing whitespace \n' : 'updated fixture\n');
+      const update = id === 'whitespace' ? 'trailing whitespace \n'
+        : id === 'registration-failure' ? 'broken registration\n' : 'updated fixture\n';
+      for (const path of paths) put(worktree, path, update);
       git(worktree, 'add', '--', ...paths);
     }
     if (paths.includes(style)) {
@@ -112,6 +125,14 @@ test('the documentation update has the exact text and a single final newline', (
     const result = assess('verify', taskDir);
     assert.equal(result.status, status, id + ': ' + result.reason);
     assert.equal(result.level, effective, id);
+    if (paths.includes(registration) || paths.includes(reminder) || paths.includes(permission)) {
+      const receipt = JSON.parse(readFileSync(join(taskDir, 'verification.json'), 'utf8'));
+      const required = paths.includes(registration) ? 'registration' : 'backend';
+      const expected = explicitRegistration ? ['diff', 'registration'] : ['diff', 'node-test', required];
+      assert.deepEqual(receipt.observations.map(row => row.name), expected, id);
+      assert.equal(receipt.observations.at(-1).status,
+        id === 'registration-failure' ? 'failed' : 'passed', id);
+    }
     if (paths.includes(style)) {
       const receipt = JSON.parse(readFileSync(join(taskDir, 'verification.json'), 'utf8'));
       const names = receipt.observations.map(row => row.name);

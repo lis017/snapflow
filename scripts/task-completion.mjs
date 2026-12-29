@@ -100,6 +100,33 @@ const vueStyle = 'ops-vue/src/style.css';
 const quickPath = path => path === 'README.md' || path === 'docs/portfolio-ai-native.md' || path === vueStyle
   || (/^docs\/measurements\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.md$/u.test(path) && !path.endsWith('/agents.md'));
 
+const riskChecks = [
+  { check: 'registration', paths: [
+    'backend/src/main/java/com/aiworkscheduler/campaign',
+    'backend/src/main/java/com/aiworkscheduler/extraction',
+    'frontend/src/Dashboard.tsx',
+    'frontend/src/ExtractionForm.tsx',
+  ] },
+  { check: 'backend', paths: [
+    'backend/src/main/java/com/aiworkscheduler/account',
+    'backend/src/main/java/com/aiworkscheduler/reminder',
+    'backend/src/main/resources/db/migration',
+  ] },
+  { check: 'frontend', paths: [
+    'frontend/src/AccountSettings.tsx',
+    'frontend/src/EmailReminderSettings.tsx',
+    'frontend/src/ReminderInquiry.tsx',
+  ] },
+];
+
+function checksForChange(paths, requested) {
+  if (requested.includes('registration')) return [];
+  const required = riskChecks.filter(rule => paths.some(path =>
+    rule.paths.some(prefix => inScope(path, prefix)))).map(rule => rule.check);
+  // The registration suite already runs the common backend and frontend checks.
+  return required.includes('registration') ? ['registration'] : required;
+}
+
 function requireExecutableCriteria(spec, level) {
   must(level === 'quick' || ['normal', 'failure', 'boundary'].every(kind =>
     spec.criteria.some(row => row.kind === kind && row.check !== 'diff')),
@@ -207,7 +234,8 @@ async function assess(directory, action = 'status') {
   const { paths, quick } = candidate(info);
   if (level === 'quick' && !quick) level = 'feature';
   requireExecutableCriteria(spec, level);
-  const selected = [...new Set(['diff', ...spec.criteria.map(row => row.check),
+  const requested = spec.criteria.map(row => row.check);
+  const selected = [...new Set(['diff', ...requested, ...checksForChange(paths, requested),
     ...(paths.includes(vueStyle) ? Object.keys(vueChecks) : []),
   ])];
   let receipt = current;
