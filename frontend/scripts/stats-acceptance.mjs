@@ -192,6 +192,9 @@ try {
     await card.getByRole('button', { name: '내 AI 요청문 복사', exact: true }).click();
     const prompt = await card.getByLabel('내 AI에 붙여넣을 요청문').inputValue();
     assert.ok(prompt.includes(name) && prompt.includes('합성 메모'));
+    await card.getByRole('button', { name: name + ' 삭제', exact: true }).click();
+    await card.getByRole('button', { name: '취소', exact: true }).click();
+    assert.equal(await card.getByLabel('내 AI에 붙여넣을 요청문').inputValue(), prompt);
     assert.equal(await card.getByRole('link', { name: 'ChatGPT 열기' }).getAttribute('href'), 'https://chatgpt.com/');
     assert.equal(requests.some(request => /\/api\/campaigns\/.*blog-draft/.test(request.url())), false);
     console.log('PILOT_LOCAL_AI offline date draft, confirmed MySQL save/reload, personal prompt without generation request');
