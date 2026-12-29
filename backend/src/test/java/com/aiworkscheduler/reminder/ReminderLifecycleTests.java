@@ -106,6 +106,54 @@ class ReminderLifecycleTests extends ReminderIntegrationSupport {
     }
 
 
+    @ParameterizedTest(name = "review edit at {0}, first poll at {1}: {2} send(s)")
+    @CsvSource({
+            "11:59:59, 11:59:59, 1",
+            "11:59:59, 12:00:00, 0",
+            "12:00:00, 12:00:00, 0"
+    })
+    void reviewDeadlineChangeRespectsSeoulDeliveryCutoff(String editTime, String pollTime, int sends) throws Exception {
+        var owner = account();
+        preference(owner, true);
+        long id = create(owner, campaign("reviewDueDate", "2026-12-15", "VISITED"));
+        at("2026-12-15T" + editTime + "Z");
+        change(owner, id, campaign("reviewDueDate", "2026-12-16", "VISITED"));
+        mvc.perform(get("/api/campaigns/{id}", id).session(owner.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewDueDate").value("2026-12-16"));
+
+        when(mail.send(any())).thenReturn(ResendMail.Result.ACCEPTED);
+        at("2026-12-15T" + pollTime + "Z");
+        scheduler.sendDue();
+        change(owner, id, campaign("reviewDueDate", "2026-12-16", "VISITED"));
+        scheduler.sendDue();
+        var sent = ArgumentCaptor.forClass(ReminderJobs.Job.class);
+        verify(mail, times(sends)).send(sent.capture());
+        for (var job : sent.getAllValues()) {
+            assertEquals(ReminderPolicy.Kind.REVIEW, job.kind());
+            assertEquals(LocalDate.parse("2026-12-16"), job.eventDate());
+        }
+    }
+
+    @Test
+    void restoringAReviewDeadlineDoesNotResendAnAcceptedReminder() throws Exception {
+        var owner = account();
+        preference(owner, true);
+        long id = create(owner, campaign("reviewDueDate", "2026-12-16", "VISITED"));
+        at("2026-12-15T00:00:00Z");
+        long acceptedId = jobs.due(Instant.parse("2026-12-15T00:00:00Z").getEpochSecond()).getFirst();
+        when(mail.send(any())).thenReturn(ResendMail.Result.ACCEPTED);
+        scheduler.sendDue();
+
+        change(owner, id, campaign("reviewDueDate", "2026-12-17", "VISITED"));
+        change(owner, id, campaign("reviewDueDate", "2026-12-16", "VISITED"));
+        assertEquals("SENT", jobs.lock(acceptedId).orElseThrow().state());
+        scheduler.sendDue();
+        at("2026-12-16T00:00:00Z");
+        scheduler.sendDue();
+        verify(mail, times(1)).send(any());
+    }
+
     @ParameterizedTest(name = "Retry-After {0} -> retry second {1}")
     @CsvSource({"120,120,0", "120,121,900", "1,60,0", "malformed,60,0", "999999999999999999999,-1,0"})
     void providerRateLimitRespectsRetryAfterAndKeepsDeliveryKey(String retryAfter, long retryAt, long responseMillis) throws Exception {

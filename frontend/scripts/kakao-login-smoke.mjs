@@ -8,7 +8,7 @@ const mode = process.argv[2] ?? 'candidate';
 assert.ok(['baseline', 'candidate', 'options-baseline', 'options-recovery'].includes(mode));
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
 
-async function fixture(enabled, firstOptionsFailure = null) {
+async function fixture(enabled, firstOptionsFailure = null, optionsReady = Promise.resolve()) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: 'block' });
   let request;
   let optionsRequests = 0;
@@ -18,6 +18,7 @@ async function fixture(enabled, firstOptionsFailure = null) {
     if (url.pathname.endsWith('/auth/me')) return route.fulfill({ status: 401 });
     if (url.pathname.endsWith('/auth/options')) {
       optionsRequests++;
+      await optionsReady;
       if (optionsRequests === 1 && firstOptionsFailure === 'http') return route.fulfill({ status: 503 });
       if (optionsRequests === 1 && firstOptionsFailure === 'network') return route.abort('failed');
       if (optionsRequests === 1 && firstOptionsFailure === 'empty') return route.fulfill({ status: 204 });
@@ -42,16 +43,29 @@ async function fixture(enabled, firstOptionsFailure = null) {
 }
 
 async function verifyExistingEntry() {
-  const regular = await fixture(true);
+  let releaseOptions;
+  const optionsReady = new Promise(resolve => { releaseOptions = resolve; });
+  const regular = await fixture(true, null, optionsReady);
   await regular.page.goto(base.href);
   await regular.page.getByRole('heading', { name: '로그인', exact: true }).waitFor();
   const kakao = regular.page.getByRole('button', { name: '카카오 로그인', exact: true });
+  if (mode !== 'baseline') {
+    await regular.page.getByRole('status').getByText('카카오 로그인 설정 확인 중…').waitFor();
+    await regular.page.getByRole('button', { name: '로그인', exact: true }).waitFor();
+    assert.equal(await kakao.count(), 0);
+    assert.equal(regular.authStarts(), 0);
+  }
+  releaseOptions();
   if (mode === 'baseline') {
     assert.equal(await kakao.count(), 0);
     assert.equal(await regular.page.locator('input[name="email"],input[name="password"]').count(), 2);
     console.log(JSON.stringify({ mode, viewport: 390, kakaoEntry: 0, existingSnapFlowInputs: 2 }));
   } else {
     await kakao.waitFor();
+    const email = regular.page.getByRole('textbox', { name: '이메일' });
+    const buttonBox = await kakao.boundingBox();
+    const emailBox = await email.boundingBox();
+    assert.ok(buttonBox && emailBox && buttonBox.y + buttonBox.height <= emailBox.y);
     assert.ok(await kakao.locator('img').evaluate(image => image.complete && image.naturalWidth > 0));
     await regular.page.getByRole('checkbox', { name: '이 기기에서 30일 로그인 유지' }).check();
     await kakao.click();
@@ -76,6 +90,8 @@ async function verifyExistingEntry() {
     await unconfigured.page.getByRole('button', { name: '일반 로그인으로 돌아가기', exact: true }).click();
     await unconfigured.page.getByRole('heading', { name: '로그인', exact: true }).waitFor();
     assert.equal(await unconfigured.page.locator('input[name="email"],input[name="password"]').count(), 2);
+    await unconfigured.page.getByRole('status').getByText('현재 카카오 로그인을 사용할 수 없어요.').waitFor();
+    assert.equal(await unconfigured.page.getByRole('button', { name: '로그인', exact: true }).isEnabled(), true);
     assert.equal(unconfigured.optionsRequests(), 1);
     assert.equal(unconfigured.authStarts(), 0);
     console.log(JSON.stringify({ mode, viewport: 390, kakaoEntry: 1, existingSnapFlowInputs: 0,

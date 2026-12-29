@@ -5,9 +5,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { runQueue } from '../run-task-queue.mjs';
 
+// Leave headroom for Git process startup on Windows; the reservation test still exhausts its full budget.
+const fixtureWorkerSeconds = 180;
+const policyRoot = mkdtempSync(join(tmpdir(), 'snapflow-queue-policy-'));
+process.env.CODEX_HOME = policyRoot;
+after(() => rmSync(policyRoot, { recursive: true, force: true }));
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const runner = new URL('../run-task-queue.mjs', import.meta.url).href;
 const cases = [
@@ -44,7 +49,7 @@ for (const { file, contents } of cases) {
           requirements: [{ id: 'result', text: 'Write the task id' }],
           criteria: [{ id: 'result', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
           scope: ['README.md'], dependsOn: id === 'dependent' ? ['damaged'] : [], resources: [], dependencies: [],
-          budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
+          budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: fixtureWorkerSeconds, tokens: 100, repairs: 0 },
         }));
         execFileSync(process.execPath, [gate, 'pin', task]);
       }
@@ -104,13 +109,13 @@ test('a terminated supervisor does not grant the same worker time twice', async 
       requirements: [{ id: 'result', text: 'Write the result' }],
       criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
       scope: ['README.md'], resources: [], dependencies: [],
-      budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 1 },
+      budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: fixtureWorkerSeconds, tokens: 100, repairs: 1 },
     }));
     execFileSync(process.execPath, [gate, 'pin', task]);
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import { runQueue } from ${JSON.stringify(runner)};
       await runQueue(process.argv[1], async () => process.exit(86));
-    `, queue], { encoding: 'utf8', timeout: 30_000 });
+    `, queue], { encoding: 'utf8', timeout: 180_000 });
     assert.equal(child.status, 86, child.stderr);
     const historyFile = join(task, 'queue-state.json');
     const history = JSON.parse(readFileSync(historyFile, 'utf8'));
@@ -136,7 +141,7 @@ function fixtureProcess(source, ...args) {
 
 async function fixtureReady(child) {
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), 45_000);
+  const timer = setTimeout(() => deadline.abort(), 240_000);
   try {
     const status = await Promise.race([
       once(child.stdout, 'data', { signal: deadline.signal }).then(([data]) => data.toString().trim()),
@@ -201,7 +206,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
         if (spec.id === "done") return { tokens: 7 };
         writeFileSync(process.argv[2], JSON.stringify(leaseEnv));
         console.log("ready");
-        await new Promise(resolve => setTimeout(resolve, 60_000));
+        await new Promise(resolve => setTimeout(resolve, 300_000));
       }, { concurrency: 1 });
     `.replace('RUNNER_URL', JSON.stringify(runner)), queue, leaseFile);
     await fixtureReady(supervisor);
@@ -295,7 +300,7 @@ test('prepares a batch and runs independent tasks before their dependent', async
     requirements: [{ id: 'result', text: 'Write the task id' }],
     criteria: [{ id: 'diff', requirement: 'result', kind: 'normal', check: 'diff', expected: 'A clean diff' }],
     scope: ['docs/measurements/' + id + '.md'], resources: [], dependencies: [],
-    budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: 30, tokens: 100, repairs: 0 },
+    budget: { verificationSeconds: 20, verificationRuns: 2, workerSeconds: fixtureWorkerSeconds, tokens: 100, repairs: 0 },
   });
   const submit = (id, tasks, parent = root) => {
     writeFileSync(manifest, JSON.stringify({ id, base, tasks }));
@@ -317,6 +322,23 @@ test('prepares a batch and runs independent tasks before their dependent', async
   }
   assert.match(submit('nested', [task('alpha')], repo).stderr, /outside Git repositories/);
   assert.equal(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+
+  const external = {
+    ...task('alpha'), level: 'external',
+    criteria: ['normal', 'failure', 'boundary'].map(kind =>
+      ({ id: kind, kind, requirement: 'result', check: 'backend', expected: 'Approval gate holds' })),
+  };
+  writeFileSync(manifest, JSON.stringify({ id: 'launch', base, tasks: [external] }));
+  const launched = spawnSync(process.execPath, [prepare, manifest, root, '--run'], {
+    cwd: repo, encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, CODEX_SESSION_BINARY: join(root, 'no-real-model') },
+  });
+  assert.equal(launched.status, 1, launched.error?.message ?? launched.stderr);
+  assert.match(launched.stdout, /"queue":/, launched.stderr);
+  const reportPath = join(root, 'batch-launch', 'queue', 'report.json');
+  const launchedReport = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.deepEqual(launchedReport.counts, { 'approval-needed': 1 });
+  assert.equal(launchedReport.tasks[0].workerCalls, 0);
 
   const batch = [task('after', ['alpha', 'beta']), task('alpha'), task('beta')];
   const result = submit('valid', batch);

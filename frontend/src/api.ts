@@ -37,11 +37,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+type CsrfToken = { headerName: string; token: string };
+
+export async function requestCsrf(signal?: AbortSignal): Promise<CsrfToken> {
+  const csrf = await api<CsrfToken>('/auth/csrf', { signal });
+  if (typeof csrf?.headerName !== 'string' || !csrf.headerName ||
+      typeof csrf.token !== 'string' || !csrf.token) {
+    throw new Error('Invalid CSRF response');
+  }
+  return csrf;
+}
+
+export async function api<T>(path: string, options: RequestInit = {}, preparedCsrf?: CsrfToken): Promise<T> {
   const headers = new Headers(options.headers);
   const method = options.method ?? 'GET';
   if (method !== 'GET') {
-    const csrf = await api<{ headerName: string; token: string }>('/auth/csrf');
+    const csrf = preparedCsrf ?? await requestCsrf();
     headers.set(csrf.headerName, csrf.token);
     if (typeof options.body === 'string') {
       headers.set('Content-Type', 'application/json');

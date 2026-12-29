@@ -2,6 +2,8 @@ name: Public deployment smoke
 
 on:
   deployment_status:
+  schedule:
+    - cron: '17 */4 * * *'
   workflow_dispatch:
     inputs:
       release:
@@ -14,7 +16,7 @@ permissions:
 jobs:
   smoke:
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
+      ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
           (github.event.deployment_status.state == 'success' &&
            github.event.deployment.environment == vars.PUBLIC_DEPLOYMENT_ENVIRONMENT) }}
     runs-on: ubuntu-latest
@@ -24,12 +26,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Verify the public release
+      - name: Check the public entry point
         shell: bash
         env:
+          TRIGGER: ${{ github.event_name }}
           PUBLIC_URL: ${{ vars.PUBLIC_DEPLOYMENT_URL }}
           EXPECTED_RELEASE: ${{ inputs.release || github.event.deployment.sha }}
         run: |
+          set -euo pipefail
+          if [[ "$TRIGGER" == schedule ]]; then
+            PUBLIC_URL="${PUBLIC_URL:-https://web--snapflow-pilot--jlfyxd8gbwkl.code.run}"
+            [[ "$PUBLIC_URL" == https://* ]] || { echo "Configure the public HTTPS URL" >&2; exit 2; }
+            node scripts/staging-release.mjs monitor "$PUBLIC_URL" 2>&1 | tee deployment-smoke.jsonl
+            exit 0
+          fi
           [[ "$PUBLIC_URL" == https://* && "$EXPECTED_RELEASE" =~ ^[a-f0-9]{40}$ ]] || {
             echo "Configure the public HTTPS URL and provide a full Git SHA" >&2
             exit 2

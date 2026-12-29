@@ -1,0 +1,14 @@
+{
+  "status": "completed",
+  "output": [
+    {
+      "type": "message",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "{\"name\":{\"value\":\"가상 체험단\",\"evidence\":\"[가상 체험단]\"},\"status\":{\"value\":\"SELECTED\",\"evidence\":\"선정되었습니다\"},\"visitDate\":{\"value\":\"2026-12-18\",\"evidence\":\"다음 주 금요일\"},\"reviewDueDate\":{\"value\":null,\"evidence\":null},\"reapplyDate\":{\"value\":null,\"evidence\":null}}"
+        }
+      ]
+    }
+  ]
+}
