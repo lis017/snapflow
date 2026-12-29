@@ -52,6 +52,8 @@ test('routes the committed change and preserves SHA-bound independent review', a
   git(repo, 'config', 'user.email', 'risk@example.invalid');
   git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'core.autocrlf', 'false');
+  // The mode-change case sets the executable bit in the index on both platforms.
+  git(repo, 'config', 'core.filemode', 'false');
   for (const path of [docs, style, reminder, registration, permission, workflow, instructions]) put(repo, path, 'initial fixture\n');
   put(repo, 'smoke.test.mjs', `
 import assert from 'node:assert/strict';
