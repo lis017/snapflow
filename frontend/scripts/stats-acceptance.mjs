@@ -177,7 +177,13 @@ try {
     const name = '파일럿 기기 분석 합성 일정';
     await page.getByLabel('체험단 이름').fill(name);
     await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
+    const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/campaigns'
+      && reply.request().method() === 'POST');
     await page.getByRole('button', { name: '저장', exact: true }).click();
+    const saved = await response;
+    assert.equal(saved.status(), 201);
+    assert.equal((await saved.json()).visitDate, '2028-02-29');
+    await page.getByRole('heading', { name, exact: true }).waitFor();
     await page.reload();
     const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await card.getByText('2028-02-29', { exact: true }).waitFor();
