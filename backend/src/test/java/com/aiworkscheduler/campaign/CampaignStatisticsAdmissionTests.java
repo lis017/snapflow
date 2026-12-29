@@ -6,9 +6,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,13 +40,19 @@ class CampaignStatisticsAdmissionTests {
             assertTrue(release.await(5, TimeUnit.SECONDS));
             return TOTALS;
         });
-        try (var worker = Executors.newSingleThreadExecutor()) {
+        int concurrentAttempts = 8;
+        try (var worker = Executors.newFixedThreadPool(concurrentAttempts + 1)) {
             var running = worker.submit(() -> controller.statistics(account, MONTH.toString()));
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                var busy = assertThrows(ResponseStatusException.class,
-                        () -> controller.statistics(account, MONTH.toString()));
-                assertEquals(HttpStatus.SERVICE_UNAVAILABLE, busy.getStatusCode());
+                var rejected = new ArrayList<Future<ResponseStatusException>>();
+                for (int index = 0; index < concurrentAttempts; index++) {
+                    rejected.add(worker.submit(() -> assertThrows(ResponseStatusException.class,
+                            () -> controller.statistics(account, MONTH.toString()))));
+                }
+                for (var attempt : rejected) {
+                    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, attempt.get(5, TimeUnit.SECONDS).getStatusCode());
+                }
                 var invalid = assertThrows(ResponseStatusException.class,
                         () -> controller.statistics(account, "invalid"));
                 assertEquals(HttpStatus.BAD_REQUEST, invalid.getStatusCode());

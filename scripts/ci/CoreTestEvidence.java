@@ -44,7 +44,7 @@ class CoreTestEvidence {
             "optingOutDuringAnAcceptedSendDoesNotRepeatItAfterOptingIn"),
         new Requirement("statistics", "SchedulerApplicationTests",
             "statisticsUsesSeoulMonthAndKeepsUnknownDatesOutOfMonthlyCount"),
-        new Requirement("statistics", "campaign.CampaignStatisticsAdmissionTests",
+        new Requirement("statistics-admission", "campaign.CampaignStatisticsAdmissionTests",
             "excessStatisticsFailFastAndTheNextRequestCanRead",
             "databaseFailureReleasesTheSlot"),
         new Requirement("search-and-schedule", "SchedulerApplicationTests",
@@ -57,7 +57,10 @@ class CoreTestEvidence {
     );
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) throw new IllegalArgumentException("Expected the current Surefire report directory");
+        boolean synthetic = args.length == 2 && "--synthetic-rehearsal".equals(args[1]);
+        if (args.length != 1 && !synthetic) {
+            throw new IllegalArgumentException("Expected the current Surefire report directory [--synthetic-rehearsal]");
+        }
         var reports = Path.of(args[0]);
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -67,7 +70,11 @@ class CoreTestEvidence {
         var problems = new ArrayList<String>();
         int passed = 0;
 
-        for (var requirement : REQUIRED) {
+        var requirements = synthetic
+                ? REQUIRED.stream().filter(item -> List.of("extraction", "visit-acceptance", "statistics-admission")
+                        .contains(item.feature())).toList()
+                : REQUIRED;
+        for (var requirement : requirements) {
             var report = reports.resolve("TEST-" + requirement.suite() + ".xml");
             if (!Files.isRegularFile(report)) {
                 problems.add(requirement.feature() + ": missing report " + report.getFileName());
