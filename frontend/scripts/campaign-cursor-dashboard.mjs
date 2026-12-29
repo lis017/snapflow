@@ -84,7 +84,7 @@ async function screen({ failHistory = false, holdHistory = null } = {}) {
 }
 
 async function openDraft(page) {
-  await page.getByRole('button', { name: 'AI로 등록', exact: true }).click();
+  await page.getByRole('button', { name: /^(AI로 등록|스크린샷으로 등록)$/ }).click();
   await page.getByRole('button', { name: '텍스트', exact: true }).click();
   await page.getByLabel('문자 내용').fill('fixture 대상 신청');
   await page.getByRole('button', { name: '분석하고 검토하기', exact: true }).click();
