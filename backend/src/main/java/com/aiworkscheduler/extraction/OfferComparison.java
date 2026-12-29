@@ -151,8 +151,12 @@ class OfferComparison {
         for (int index = 0; index < lines.size(); index++) {
             var original = lines.get(index);
             String line = original.group();
-            if (pattern == DEADLINE && index <= lastAttachedTimeLine
-                    && DEADLINE_TIME_LABEL.matcher(normalizedValue(line)).lookingAt()) continue;
+            if (pattern == DEADLINE && DEADLINE_TIME_LABEL.matcher(normalizedValue(line)).lookingAt()) {
+                if (index > lastAttachedTimeLine && unparsed == null) {
+                    unparsed = new Evidence(line, original.start(), original.end());
+                }
+                continue;
+            }
             int delimiter = firstColon(line);
             String label = LABEL_PREFIX.matcher(clean(delimiter < 0 ? line : line.substring(0, delimiter))).replaceFirst("");
             var known = pattern.matcher(label);
