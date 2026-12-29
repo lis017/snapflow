@@ -56,33 +56,38 @@ try {
   const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
 
   await openDraft();
-  async function holdConnectionResponse({ mayAbort = false } = {}) {
-    const { promise: ready, resolve: markReady } = Promise.withResolvers();
-    const { promise: finished, resolve: markFinished } = Promise.withResolvers();
-    const { promise: gate, resolve: release } = Promise.withResolvers();
-    await page.route(startEndpoint, async (route) => {
-      const response = await route.fetch();
-      markReady();
-      await gate;
-      try {
-        await route.fulfill({ response });
-      } catch (error) {
-        // Closing the editor can abort a request before its delayed response is delivered.
-        if (!mayAbort || !/aborted|closed|invalid interception|already handled/i.test(String(error))) throw error;
-      } finally {
-        markFinished();
-      }
-    }, { times: 1 });
-    return { ready, release, finished };
+  async function holdConnectionResponse(method) {
+    // Let the real server handle the request, then control when application code sees the response.
+    await page.evaluate(({ endpoint, method }) => {
+      const originalFetch = window.fetch;
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const held = { ready: false, finished: false, release };
+      window.heldBlogConnection = held;
+      window.fetch = async function (input, options) {
+        const response = await originalFetch.call(window, input, options);
+        if (options?.method === method && new URL(input, location.href).href === endpoint) {
+          window.fetch = originalFetch;
+          held.ready = true;
+          await gate;
+          held.finished = true;
+        }
+        return response;
+      };
+    }, { endpoint: startEndpoint, method });
+    return {
+      waitUntilReady: () => page.waitForFunction(() => window.heldBlogConnection.ready),
+      release: () => page.evaluate(() => window.heldBlogConnection.release()),
+      waitUntilFinished: () => page.waitForFunction(() => window.heldBlogConnection.finished),
+    };
   }
 
   const closeDraft = () => page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
-  const delayedStart = await holdConnectionResponse({ mayAbort: true });
+  const delayedStart = await holdConnectionResponse('POST');
   await prepare.click();
-  await delayedStart.ready;
+  await delayedStart.waitUntilReady();
   await closeDraft();
-  delayedStart.release();
-  await delayedStart.finished;
+  await delayedStart.release();
+  await delayedStart.waitUntilFinished();
   await openDraft();
   assert.equal(await approvalLink.count(), 0);
   assert.equal(authorizationRequests, 0);
@@ -125,9 +130,9 @@ try {
   await approveInNewTab(2);
   assert.equal(await title.inputValue(), '편집한 합성 제목');
 
-  const delayedDisconnect = await holdConnectionResponse();
+  const delayedDisconnect = await holdConnectionResponse('DELETE');
   await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
-  await delayedDisconnect.ready;
+  await delayedDisconnect.waitUntilReady();
   const availabilityEndpoint = base + '/api/campaigns/blog-draft/availability';
   await page.route(availabilityEndpoint, (route) => route.fulfill({ status: 503 }));
   await closeDraft();
@@ -147,11 +152,8 @@ try {
   await prepare.click();
   await approvalLink.waitFor();
   await approveInNewTab(3);
-  const disconnectResponse = page.waitForResponse((response) =>
-    response.url() === startEndpoint && response.request().method() === 'DELETE');
-  delayedDisconnect.release();
-  await delayedDisconnect.finished;
-  await (await disconnectResponse).finished();
+  await delayedDisconnect.release();
+  await delayedDisconnect.waitUntilFinished();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await submit.isEnabled(), true);
 
