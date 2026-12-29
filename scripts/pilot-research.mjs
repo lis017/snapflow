@@ -13,6 +13,7 @@ const looksPrivate = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b01[016789][-\s]?\d{3,4}[-\s]
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const noteId = /^note-[0-9]{1,8}$/;
 const sourceId = /^(guide|goal)-[0-9]{1,8}$/;
+const structuredFileLimit = 2 * 1024 * 1024;
 const configKeys = new Set(['schema', 'purpose', 'sources', 'notes']);
 const normalize = value => value.normalize('NFKC').toLowerCase();
 const safeText = (value, min, max) => typeof value === 'string' &&
@@ -60,13 +61,13 @@ function structuredObservations(note) {
     if (note.type === 'interview' && !speaker) continue;
     const content = row.slice(speaker?.[0].length ?? 0);
     const quote = content.trim();
-    if (quote.length < 6 || quote.length > 180) continue;
+    if (quote.length < 6) continue;
+    if (quote.length > 180 || observations.length >= 12) return null;
     const start = match.index + (speaker?.[0].length ?? 0) + content.indexOf(quote);
     const labels = labelsFor(quote);
     const markedKind = /^(문제|관찰|요청)[ \t]*[:：]/.exec(quote)?.[1];
     observations.push({ kind: kind[markedKind] ?? 'observation', labels: labels.length ? labels : ['other'],
       evidence: evidenceFor(note.id, line, quote, start) });
-    if (observations.length === 6) break;
   }
   return observations;
 }
@@ -75,7 +76,7 @@ function approvedSources(sources) {
   const records = new Map();
   const ids = new Set();
   for (const source of sources) {
-    if (!sourceId.test(source?.id ?? '') || ids.has(source.id)) throw new Error('SOURCE_ID_INVALID');
+    if (typeof source?.id !== 'string' || !sourceId.test(source.id) || ids.has(source.id)) throw new Error('SOURCE_ID_INVALID');
     ids.add(source.id);
     if (source.approved !== true || !safeText(source.text, 6, 180) || /[\r\n]/.test(source.text) ||
         !Array.isArray(source.keywords) || source.keywords.length < 1 || source.keywords.length > 8) continue;
@@ -164,7 +165,8 @@ function run(input, previous, trace, runId) {
     for (const entry of entries) {
       if (entry.item) continue;
       entry.observations = legacy ? legacyObservations(entry.note) : structuredObservations(entry.note);
-      if (!entry.observations.length) entry.item = hold('evidence');
+      if (!entry.observations) entry.item = hold('segment-limit');
+      else if (!entry.observations.length) entry.item = hold('evidence');
     }
     return entries;
   });
@@ -216,9 +218,9 @@ try {
   const [input, output, previous, ...extra] = process.argv.slice(2);
   if (!input || !output || extra.length) throw new Error('USAGE_NODE_PILOT_RESEARCH_INPUT_OUTPUT_OPTIONAL_PRIOR_REPORT');
   const runId = randomUUID();
-  const prior = previous ? readJson(previous, 2 * 1024 * 1024) : undefined;
+  const prior = previous ? readJson(previous, structuredFileLimit) : undefined;
   const trace = createTrace(runId);
-  const result = run(readJson(input), prior, trace, runId);
+  const result = run(readJson(input, structuredFileLimit), prior, trace, runId);
   writeFileSync(output, JSON.stringify(result, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const held = result.receipts.filter(receipt => receipt.status === 'held').length;
   const telemetry = await exportTrace(trace.finish(result.receipts.length, held, result.retryOf));
