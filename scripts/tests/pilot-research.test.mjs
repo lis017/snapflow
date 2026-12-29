@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +9,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../pilot-research.mjs', import.meta.url));
+const isolatedEnv = Object.fromEntries(Object.entries(process.env)
+  .filter(([key]) => !key.toUpperCase().startsWith('PILOT_RESEARCH_TRACE')));
 
 test('grounds each observation and retries held notes without emitting user content', () => {
   const workspace = mkdtempSync(join(tmpdir(), 'pilot-research-test-'));
@@ -21,7 +25,7 @@ test('grounds each observation and retries held notes without emitting user cont
       { id: 'note-2', approved: true, text: '요청: 이메일 알림을 ' + pii + '로 보내 주세요.' },
       { id: 'note-3', approved: false, text: '문제: 공개되지 않은 메모입니다.' },
     ];
-    const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+    const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: isolatedEnv });
     writeFileSync(input, JSON.stringify(notes));
     const first = invoke(input, report);
     assert.equal(first.status, 2, first.stderr);
@@ -55,9 +59,6 @@ test('grounds each observation and retries held notes without emitting user cont
   }
 });
 
-import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
 
 const session = (notes, sources = [
   { id: 'guide-1', approved: true, keywords: ['일정'], text: '일정 변경 경로를 확인한다.' },
@@ -74,14 +75,14 @@ const privateNote = { id: 'note-3', approved: true, type: 'survey', text: 'fixtu
 
 async function withCli(action) {
   const workspace = mkdtempSync(join(tmpdir(), 'pilot-research-structured-'));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('PILOT_RESEARCH_TRACE')));
+
   let invocation = 0;
   const execute = async (payload, { prior, traceEnv } = {}) => {
     const input = join(workspace, 'input.json');
     const report = join(workspace, 'report-' + ++invocation + '.json');
     writeFileSync(input, JSON.stringify(payload));
     const child = spawn(process.execPath, [cli, input, report, ...(prior ? [prior] : [])],
-      { env: { ...env, ...traceEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+      { env: { ...isolatedEnv, ...traceEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', data => { stdout += data; });
@@ -215,6 +216,28 @@ test('sends only anonymous OTLP metadata and preserves reports without usable tr
     } finally {
       server.closeAllConnections();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+test('retries a large generated report and refuses falsy prior documents', async () => {
+  await withCli(async execute => {
+    const line = '참여자: 일정 변경 ' + '가'.repeat(168);
+    const notes = Array.from({ length: 49 }, (_, index) => ({
+      ...interview, id: 'note-' + (index + 1), text: Array(6).fill(line).join('\n'),
+    }));
+    const initial = await execute(session([...notes, { ...survey, id: 'note-50', approved: false }]));
+    assert.equal(initial.status, 2, initial.stderr);
+    assert.ok(Buffer.byteLength(readFileSync(initial.report)) > 256 * 1024);
+    const retryInput = session([{ ...survey, id: 'note-50' }]);
+    const retry = await execute(retryInput, { prior: initial.report });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(retry.data.retryOf, initial.data.runId);
+    for (const invalid of [null, false, 0, '']) {
+      writeFileSync(initial.report, JSON.stringify(invalid));
+      const bad = await execute(retryInput, { prior: initial.report });
+      assert.equal(bad.status, 1);
+      assert.match(bad.stderr, /RETRY_RECEIPT_INVALID/);
     }
   });
 });

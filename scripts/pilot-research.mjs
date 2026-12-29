@@ -21,9 +21,9 @@ const labelsFor = quote => categories.filter(([, pattern]) => pattern.test(quote
 const evidenceFor = (id, line, quote, start) => ({ sourceId: id, line, quote, start, end: start + quote.length });
 const hold = step => ({ status: 'held', step });
 
-function readJson(path) {
+function readJson(path, limit = 256 * 1024) {
   const info = statSync(path);
-  if (!info.isFile() || info.size > 256 * 1024) throw new Error('INPUT_FILE_INVALID');
+  if (!info.isFile() || info.size > limit) throw new Error('INPUT_FILE_INVALID');
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
@@ -129,8 +129,8 @@ function reviewFinding(note, observations, selected, sources) {
 }
 
 function retryIds(previous, schema, ids) {
-  if (!previous) return;
-  if (previous.schema !== schema || !Array.isArray(previous.receipts) ||
+  if (previous === undefined) return;
+  if (previous?.schema !== schema || !Array.isArray(previous.receipts) ||
       !uuid.test(previous.runId ?? '') || previous.receipts.length > 50) throw new Error('RETRY_RECEIPT_INVALID');
   const previousIds = new Set();
   const held = new Set();
@@ -216,7 +216,7 @@ try {
   const [input, output, previous, ...extra] = process.argv.slice(2);
   if (!input || !output || extra.length) throw new Error('USAGE_NODE_PILOT_RESEARCH_INPUT_OUTPUT_OPTIONAL_PRIOR_REPORT');
   const runId = randomUUID();
-  const prior = previous ? readJson(previous) : null;
+  const prior = previous ? readJson(previous, 2 * 1024 * 1024) : undefined;
   const trace = createTrace(runId);
   const result = run(readJson(input), prior, trace, runId);
   writeFileSync(output, JSON.stringify(result, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
