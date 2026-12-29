@@ -129,6 +129,7 @@ class ExtractionContractTests {
                 new Scenario("announcement alternative", "선정 발표일: 2026-12-26 또는 2026-12-20", "", null),
                 new Scenario("announcement slash", "선정 발표일: 2026-12-26 / 2026-12-20", "", null),
                 new Scenario("announcement range", "당첨 발표일: 2026-12-26 ~ 2026-12-20", "", null),
+                new Scenario("announcement comma", "선정 발표일: 2026-12-26, 2026-12-20", "", null),
                 new Scenario("comma before visit", "선정 발표일: 2026-12-26, 2026-12-20에 방문해 주세요.", "", "2026-12-20"),
                 new Scenario("shared date", "당첨발표일: 2026-12-20", "\n방문일: 2026-12-20", "2026-12-20"),
                 new Scenario("distinct date", "선정발표일: 2026-12-26", "\n방문일: 2026-12-20", "2026-12-20")

@@ -17,7 +17,9 @@ record ScheduleEvidence(List<Claim> claims) {
                     + "\\h*(?:[:：은는이가]\\h*)?(?:\\R\\h*)?" + DATE);
     private static final Pattern ALTERNATIVE = Pattern.compile("\\h*(?:또는|혹은|/|~|,)\\h*" + DATE);
     // Punctuation can introduce a separate unlabeled visit after an announcement.
-    private static final Pattern ANNOUNCEMENT_ALTERNATIVE = Pattern.compile("\\h*(?:또는|혹은|/|~)\\h*" + DATE);
+    private static final Pattern ANNOUNCEMENT_ALTERNATIVE = Pattern.compile(
+            "\\h*(?:또는|혹은|/|~|,)\\h*" + DATE
+                    + "(?!\\h*(?:(?:에(?:는|만)?|부터|까지)\\h*)?(?:방문|리뷰|후기|재지원|예약))");
     private static final Pattern REVIEW_BY = Pattern.compile("(?<![0-9-])" + DATE
             + "까지\\h*(?:리뷰|후기)(?:를|을)?\\h*(?:작성|제출|등록)");
 
