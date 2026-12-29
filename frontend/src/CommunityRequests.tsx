@@ -77,8 +77,8 @@ export function CommunityRequests({ onSignedOut }: { onSignedOut: () => void }) 
     <h2 id="community-heading">요청사항 게시판</h2>
     <form onSubmit={submit}>
       <p id="community-visibility">글은 로그인한 사용자에게 공개됩니다. 이름이나 연락처 같은 개인정보를 적지 마세요.</p>
-      <label>제목<input name="title" required maxLength={100} /></label>
-      <label>내용<textarea name="body" required maxLength={2000} rows={4} aria-describedby="community-visibility" /></label>
+      <label>제목<input name="title" disabled={posting} required maxLength={100} /></label>
+      <label>내용<textarea name="body" disabled={posting} required maxLength={2000} rows={4} aria-describedby="community-visibility" /></label>
       {postError && <p role="alert" className="error">{postError}</p>}
       <button type="submit" disabled={posting}>{posting ? '등록 중…' : '요청 등록'}</button>
       {notice && <p role="status">{notice}</p>}

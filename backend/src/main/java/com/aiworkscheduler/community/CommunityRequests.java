@@ -67,7 +67,7 @@ class CommunityRequests {
         Origin origin = Origin.ACCOUNT;
         if (operatorIds.contains(authorId)) {
             origin = Origin.OPERATOR;
-        } else if (!operatorIds.isEmpty() && pilotIds.contains(authorId)) {
+        } else if (pilotIds.contains(authorId)) {
             origin = Origin.PILOT;
         }
         database.sql("""
