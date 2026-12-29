@@ -100,8 +100,10 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
   });
 }
 
+export type SubmittedPhoto = {image: File; referenceDate: string};
+
 export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
-  onDraft: (draft: Draft) => void;
+  onDraft: (draft: Draft, photo?: SubmittedPhoto) => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
@@ -143,7 +145,9 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         }
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
-      onDraft(await api<Draft>('/campaigns/extract', { method: 'POST', body: data }));
+      const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data });
+      const image = data.get('image');
+      onDraft(draft, image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else setError(errorMessage(cause));

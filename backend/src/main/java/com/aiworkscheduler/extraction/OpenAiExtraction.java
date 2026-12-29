@@ -5,6 +5,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -40,6 +43,7 @@ class OpenAiExtraction {
             values. Keep a short quote for a missing value only when it explains the ambiguity.
             """;
 
+    private static final Logger log = LoggerFactory.getLogger(OpenAiExtraction.class);
     private static final String PROVIDER_URL = "https://api.openai.com/v1";
     private static final Map<String, Object> FORMAT = format();
 
@@ -47,17 +51,29 @@ class OpenAiExtraction {
     private final ObjectMapper json;
     private final String apiKey;
     private final String model;
+    private final String photoEconomyModel;
 
+    @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
-                     @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model) {
+                     @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
+                     @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
+        this.photoEconomyModel = photoEconomyModel;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
+        this(builder, json, apiKey, model, "gpt-6-luna");
     }
 
     Draft extract(String text, MultipartFile image, LocalDate reference) {
+        return extract(text, image, reference, false);
+    }
+
+    Draft extract(String text, MultipartFile image, LocalDate reference, boolean reanalyze) {
         if (apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
@@ -67,14 +83,16 @@ class OpenAiExtraction {
         } else {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
         }
-        Map<String, Object> request = Map.of(
-                "model", model,
+        boolean economyPhoto = text == null && !reanalyze;
+        var request = new LinkedHashMap<String, Object>(Map.of(
+                "model", economyPhoto ? photoEconomyModel : model,
                 "store", false,
                 "instructions", INSTRUCTIONS,
                 "max_output_tokens", 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
-        );
+        ));
+        if (economyPhoto) request.put("reasoning", Map.of("effort", "none"));
 
         try {
             JsonNode envelope = client.post().uri("/responses")
@@ -82,6 +100,7 @@ class OpenAiExtraction {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
                     .retrieve().body(JsonNode.class);
+            if (text == null) logPhotoUsage(envelope, economyPhoto);
             String output = outputText(envelope);
             JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
             return Draft.from(result, text, reference);
@@ -89,6 +108,15 @@ class OpenAiExtraction {
             // Provider failures can include input fragments. Return only our status.
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
+    }
+
+    private static void logPhotoUsage(JsonNode envelope, boolean economyPhoto) {
+        if (envelope == null) return;
+        JsonNode usage = envelope.path("usage");
+        if (!usage.path("input_tokens").isIntegralNumber() || !usage.path("output_tokens").isIntegralNumber()) return;
+        log.info("photo_usage tier={} input={} cached_input={} output={}", economyPhoto ? "economy" : "quality",
+                usage.path("input_tokens").asLong(), usage.path("input_tokens_details").path("cached_tokens").asLong(),
+                usage.path("output_tokens").asLong());
     }
 
     private static String outputText(JsonNode envelope) {
