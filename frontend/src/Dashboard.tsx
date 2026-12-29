@@ -4,6 +4,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, typ
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+import { CommunityRequests } from './CommunityRequests';
 import { SearchAnswer } from './SearchAnswer';
 import { CampaignSearch } from './CampaignSearch';
 
@@ -212,7 +213,7 @@ function compareName(name: string) {
 }
 
 export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
-  const [tab, setTab] = useState<'campaigns' | 'schedule' | 'stats' | 'account'>('campaigns');
+  const [tab, setTab] = useState<'campaigns' | 'schedule' | 'stats' | 'community' | 'account'>('campaigns');
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
   const [loadingNext, setLoadingNext] = useState(false);
@@ -401,6 +402,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
           <button aria-pressed={tab === 'campaigns'} onClick={() => setTab('campaigns')}>내 체험단</button>
           <button aria-pressed={tab === 'schedule'} onClick={() => setTab('schedule')}>월간 일정</button>
           <button aria-pressed={tab === 'stats'} onClick={() => setTab('stats')}>기본 통계</button>
+          <button aria-pressed={tab === 'community'} onClick={() => setTab('community')}>커뮤니티</button>
           <button aria-pressed={tab === 'account'} onClick={() => setTab('account')}>계정 관리</button>
         </nav>
         <div hidden={tab !== 'campaigns'}>
@@ -516,7 +518,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </button>
           </div>}
         </div>
-        {tab !== 'campaigns' && <DeferredScreen key={tab} screen={tab}>
+        {tab === 'community' && <CommunityRequests onSignedOut={onSignedOut} />}
+        {tab !== 'campaigns' && tab !== 'community' && <DeferredScreen key={tab} screen={tab}>
           {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
           {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
           {tab === 'schedule' && <SchedulePanel onSignedOut={onSignedOut} />}
