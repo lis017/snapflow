@@ -291,7 +291,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                       onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
-                {blogCampaignId === campaign.id && deleteId !== campaign.id && <div className="campaign-blog-draft">
+                {blogCampaignId === campaign.id && <div className="campaign-blog-draft">
                   <BlogDraftEditor campaignId={campaign.id} campaignName={campaign.name} example={blogStyleExample}
                     onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
                     cloudEnabled={false} openRouter={false} connected={false} onDisconnected={() => {}} />
