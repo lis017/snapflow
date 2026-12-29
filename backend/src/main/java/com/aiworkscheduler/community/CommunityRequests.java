@@ -3,6 +3,7 @@ package com.aiworkscheduler.community;
 import com.aiworkscheduler.account.AccountPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
@@ -92,7 +93,9 @@ class CommunityRequests {
 
     enum Origin { ACCOUNT, OPERATOR, PILOT }
 
-    record Submission(@NotBlank @Size(max = 100) String title, @NotBlank @Size(max = 2000) String body) {}
+    record Submission(
+            @NotBlank @Pattern(regexp = "(?sU).*\\S.*") @Size(max = 100) String title,
+            @NotBlank @Pattern(regexp = "(?sU).*\\S.*") @Size(max = 2000) String body) {}
 
     record Entry(long id, String title, String body, Origin origin, Instant createdAt) {}
 

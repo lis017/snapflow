@@ -42,6 +42,7 @@ class CommunityRequestsTests {
         mvc.perform(post(BOARD).session(pilot).contentType(APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
         submit(pilot, "{\"title\":\"   \",\"body\":\"필요한 변경\"}", 400);
+        submit(pilot, "{\"title\":\"\\u00A0\",\"body\":\"필요한 변경\"}", 400);
         submit(pilot, "{\"title\":\"사진 일정 개선\",\"body\":\"등록 단계 개선\"}", 201);
         submit(operator, "{\"title\":\"운영자 메모\",\"body\":\"추가 확인\",\"origin\":\"PILOT\",\"authorId\":902}", 201);
         submit(general, "{\"title\":\"다른 제안\",\"body\":\"목록 탐색\"}", 201);
