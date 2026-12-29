@@ -161,6 +161,44 @@ try {
   console.log(`Stats acceptance: ${fixture.cases.length}/${fixture.cases.length} (${fixture.cases.join(', ')})`);
   if (process.argv.includes('--mvp')) await verifyAccountAndPwa(page, credentials);
   if (process.argv.includes('--registration')) await verifyRegistration(page, selectedMonth);
+  if (process.argv.includes('--pilot-local-ai')) {
+    await page.getByRole('button', { name: '내 체험단', exact: true }).click();
+    await page.getByRole('button', { name: 'AI로 등록', exact: true }).click();
+    await page.getByRole('button', { name: '기기에서 분석', exact: true }).click();
+    const requests = [];
+    page.on('request', request => requests.push(request));
+    await page.context().setOffline(true);
+    await page.getByLabel('문자 내용').fill('방문일: 2028-02-29');
+    await page.getByRole('button', { name: '기기에서 초안 만들기', exact: true }).click();
+    await page.getByRole('heading', { name: 'AI 초안 확인' }).waitFor();
+    assert.equal(await page.getByLabel('방문일', { exact: true }).inputValue(), '2028-02-29');
+    assert.equal(requests.length, 0);
+    await page.context().setOffline(false);
+    const name = '파일럿 기기 분석 합성 일정';
+    await page.getByLabel('체험단 이름').fill(name);
+    await page.getByLabel('상태', { exact: true }).selectOption('SELECTED');
+    const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/campaigns'
+      && reply.request().method() === 'POST');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    const saved = await response;
+    assert.equal(saved.status(), 201);
+    assert.equal((await saved.json()).visitDate, '2028-02-29');
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+    await page.reload();
+    const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await card.getByText('2028-02-29', { exact: true }).waitFor();
+    await card.getByRole('button', { name: '블로그 초안 만들기', exact: true }).click();
+    await card.getByLabel('이번 체험 메모').fill('합성 메모');
+    await card.getByRole('button', { name: '내 AI 요청문 복사', exact: true }).click();
+    const prompt = await card.getByLabel('내 AI에 붙여넣을 요청문').inputValue();
+    assert.ok(prompt.includes(name) && prompt.includes('합성 메모'));
+    await card.getByRole('button', { name: name + ' 삭제', exact: true }).click();
+    await card.getByRole('button', { name: '취소', exact: true }).click();
+    assert.equal(await card.getByLabel('내 AI에 붙여넣을 요청문').inputValue(), prompt);
+    assert.equal(await card.getByRole('link', { name: 'ChatGPT 열기' }).getAttribute('href'), 'https://chatgpt.com/');
+    assert.equal(requests.some(request => /\/api\/campaigns\/.*blog-draft/.test(request.url())), false);
+    console.log('PILOT_LOCAL_AI offline date draft, confirmed MySQL save/reload, personal prompt without generation request');
+}
 } finally {
   await other?.dispose();
   await browser?.close();

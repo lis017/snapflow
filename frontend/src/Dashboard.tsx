@@ -2,6 +2,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent } fr
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
+import { BlogDraftEditor } from './BlogDraftEditor';
 
 const SchedulePanel = lazy(() => import('./SchedulePanel'));
 const Statistics = lazy(() => import('./Statistics').then(({ Statistics }) => ({ default: Statistics })));
@@ -129,6 +130,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
+  const [blogStyleExample, setBlogStyleExample] = useState('');
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
@@ -266,6 +269,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                 <ReminderInquiry key={[campaign.status, campaign.visitDate, campaign.reviewDueDate, campaign.reapplyDate].join("|")}
                   campaignId={campaign.id} active={tab === 'campaigns'} onSignedOut={onSignedOut} />
                 <div className="campaign-actions">
+                  {deleteId !== campaign.id && <button type="button" disabled={editor !== null || extracting || deleting}
+                    aria-expanded={blogCampaignId === campaign.id}
+                    onClick={() => setBlogCampaignId(blogCampaignId === campaign.id ? null : campaign.id)}>
+                    블로그 초안 만들기
+                  </button>}
                   {deleteId === campaign.id ? <>
                     <button className="danger" disabled={deleting} aria-label={campaign.name + ' 삭제 확인'}
                       onClick={() => { void remove(campaign.id); }}>삭제 확인</button>
@@ -283,6 +291,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                       onClick={() => { setNotice(''); setDeleteError(''); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
+                {blogCampaignId === campaign.id && <div className="campaign-blog-draft">
+                  <BlogDraftEditor campaignId={campaign.id} campaignName={campaign.name} example={blogStyleExample}
+                    onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
+                    cloudEnabled={false} openRouter={false} connected={false} onDisconnected={() => {}} />
+                </div>}
               </li>
             ))}
           </ul>}

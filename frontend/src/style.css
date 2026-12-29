@@ -138,3 +138,6 @@ input, select, textarea {
 .kakao-controls { display: grid; gap: .55rem; justify-items: start; margin-block: .8rem; }
 button.kakao-login { padding: 0; border: 0; background: transparent; }
 .kakao-login img { display: block; width: auto; max-width: 100%; }
+
+.campaign-blog-draft { grid-column: 1 / -1; min-width: 0; }
+.blog-draft, .blog-draft-fields { display: grid; gap: .65rem; }
