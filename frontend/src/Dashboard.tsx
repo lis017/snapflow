@@ -256,7 +256,6 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
   const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
-  const blogDraftEnabled = blogAvailability?.enabled;
   const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
@@ -519,7 +518,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                 <ReminderInquiry key={[campaign.status, campaign.visitDate, campaign.reviewDueDate, campaign.reapplyDate].join("|")}
                   campaignId={campaign.id} active={tab === 'campaigns'} onSignedOut={onSignedOut} />
                 <div className="campaign-actions">
-                  {blogDraftEnabled && deleteId !== campaign.id && <button type="button"
+                  {deleteId !== campaign.id && <button type="button"
                     disabled={editor !== null || extracting || deleting}
                     aria-expanded={blogCampaignId === campaign.id}
                     aria-controls={blogCampaignId === campaign.id ? 'campaign-blog-draft' : undefined}
@@ -543,10 +542,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                       onClick={() => { setNotice(''); setDeleteError(''); if (blogCampaignId === campaign.id) setBlogCampaignId(null); setDeleteId(campaign.id); }}>삭제</button>
                   </>}
                 </div>
-                {blogAvailability?.enabled && blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
-                  <BlogDraftEditor campaignId={campaign.id} example={blogStyleExample}
+                {blogCampaignId === campaign.id && <div id="campaign-blog-draft" className="campaign-blog-draft">
+                  <BlogDraftEditor campaignId={campaign.id} campaignName={campaign.name} example={blogStyleExample}
                     onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
-                    openRouter={blogAvailability.openRouter} connected={blogAvailability.connected}
+                    cloudEnabled={blogAvailability?.enabled === true} openRouter={blogAvailability?.openRouter === true}
+                    connected={blogAvailability?.connected === true}
                     onDisconnected={() => setBlogAvailability((current) => current && { ...current, connected: false })} />
                 </div>}
               </li>
