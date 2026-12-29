@@ -2,6 +2,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Element;
@@ -44,7 +45,7 @@ class CoreTestEvidence {
             "optingOutDuringAnAcceptedSendDoesNotRepeatItAfterOptingIn"),
         new Requirement("statistics", "SchedulerApplicationTests",
             "statisticsUsesSeoulMonthAndKeepsUnknownDatesOutOfMonthlyCount"),
-        new Requirement("statistics", "campaign.CampaignStatisticsAdmissionTests",
+        new Requirement("statistics-admission", "campaign.CampaignStatisticsAdmissionTests",
             "excessStatisticsFailFastAndTheNextRequestCanRead",
             "databaseFailureReleasesTheSlot"),
         new Requirement("search-and-schedule", "SchedulerApplicationTests",
@@ -56,8 +57,23 @@ class CoreTestEvidence {
             "selectsOwnedActionableDatesAcrossYearBoundaryAndSurvivesThemeChange")
     );
 
+    private static final Set<String> SYNTHETIC_FEATURES = Set.of(
+            "extraction", "visit-acceptance", "statistics-admission");
+
+    private static List<Requirement> syntheticRequirements() {
+        var selected = REQUIRED.stream().filter(item -> SYNTHETIC_FEATURES.contains(item.feature())).toList();
+        var selectedFeatures = selected.stream().map(Requirement::feature).toList();
+        if (!selectedFeatures.containsAll(SYNTHETIC_FEATURES)) {
+            throw new IllegalStateException("Synthetic rehearsal has an unregistered feature");
+        }
+        return selected;
+    }
+
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) throw new IllegalArgumentException("Expected the current Surefire report directory");
+        boolean synthetic = args.length == 2 && "--synthetic-rehearsal".equals(args[1]);
+        if (args.length != 1 && !synthetic) {
+            throw new IllegalArgumentException("Expected the current Surefire report directory [--synthetic-rehearsal]");
+        }
         var reports = Path.of(args[0]);
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -67,7 +83,8 @@ class CoreTestEvidence {
         var problems = new ArrayList<String>();
         int passed = 0;
 
-        for (var requirement : REQUIRED) {
+        var requirements = synthetic ? syntheticRequirements() : REQUIRED;
+        for (var requirement : requirements) {
             var report = reports.resolve("TEST-" + requirement.suite() + ".xml");
             if (!Files.isRegularFile(report)) {
                 problems.add(requirement.feature() + ": missing report " + report.getFileName());

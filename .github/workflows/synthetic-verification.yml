@@ -1,0 +1,61 @@
+name: Synthetic verification rehearsal
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/synthetic-verification.yml'
+      - 'scripts/ci/CoreTestEvidence.java'
+      - 'scripts/review-loop.mjs'
+      - 'scripts/review-delivery.mjs'
+      - 'scripts/tests/review-loop.test.mjs'
+      - 'backend/src/test/java/com/aiworkscheduler/campaign/CampaignStatisticsAdmissionTests.java'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Upload a synthetic announcement and verify reminder and statistics behavior
+        id: product
+        run: |
+          sh backend/mvnw -f backend/pom.xml -B --no-transfer-progress clean test \
+            '-Dtest=ExtractionContractTests,MvpVisitAcceptanceTests,CampaignStatisticsAdmissionTests'
+          java scripts/ci/CoreTestEvidence.java backend/target/surefire-reports --synthetic-rehearsal
+      - name: Replay two-bot repair, blocking, and approval branches
+        id: review
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/review-loop.test.mjs
+      - name: Record synthetic evidence
+        if: ${{ always() }}
+        env:
+          PRODUCT_RESULT: ${{ steps.product.outcome }}
+          REVIEW_RESULT: ${{ steps.review.outcome }}
+        run: |
+          {
+            echo '## Synthetic rehearsal'
+            echo
+            echo "- Candidate: $GITHUB_SHA"
+            echo "- Fixture upload, confirmation, reminder, and bounded statistics burst: $PRODUCT_RESULT"
+            echo "- Two-bot decision replay: $REVIEW_RESULT"
+            echo '- Measurement scope: isolated fixtures. Excluded from the operating PR completion rate.'
+          } >> "$GITHUB_STEP_SUMMARY"

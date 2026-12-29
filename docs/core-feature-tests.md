@@ -30,6 +30,28 @@ Chromium 단계는 준비된 앱에 접속해 기존 로그인·목록 검사와
 제품 결과가 바뀌는 버그 수정은 가능하면 동일 검증을 기준 커밋과 수정 후보에서 실행해 실패와 복구를 확인한다.
 하네스는 등록된 검사와 CI 종료 상태를 확인한다. 새 기능의 위험과 선택한 검증이 사용자 결과를 충분히 관찰하는지는 PR에서 검토한다.
 
+### 운영 표본이 적을 때 자동 검증
+
+[합성 검증 워크플로](../.github/workflows/synthetic-verification.yml)는 매일과 수동 실행에서
+합성 공지 PNG를 실제 사진 업로드 진입점에 제출하고, H2와 합성 제공자 응답으로 날짜 확인,
+저장·재조회, 예약 발송과 취소를 검증한다. 통계는 한 요청이 처리 슬롯을 점유한 동안 8건을
+동시에 요청해 과부하 거절과 슬롯 회복을 확인한다. 두 봇의 수정·차단·승인 조건은 합성
+응답으로 재생한다. 실제 계정, 모델 API, 메일 전송 또는 운영 트래픽은 사용하지 않는다.
+
+실행 결과는 후보 SHA와 검사별 결과를 GitHub Actions 요약에 남긴다. 결과가 없거나
+선택된 테스트가 실패·건너뛰면 검증 실패다. 합성 결과는 운영 PR의 분모와 분자에 넣지 않는다.
+사용자 입력이 부족한 기능 검증은 우선 이 경로처럼 재현 가능한 합성 표본을 만들고, 규모·비용
+또는 실제 데이터가 필요한 검증은 기존 권한과 측정 범위를 확인한다.
+
+로컬에서는 아래 순서로 실행한다. Windows에서는 첫 명령의 `sh backend/mvnw`를
+`.\backend\mvnw.cmd`로 바꾼다.
+
+```sh
+sh backend/mvnw -f backend/pom.xml -B --no-transfer-progress clean test '-Dtest=ExtractionContractTests,MvpVisitAcceptanceTests,CampaignStatisticsAdmissionTests'
+java scripts/ci/CoreTestEvidence.java backend/target/surefire-reports --synthetic-rehearsal
+node --test scripts/tests/review-loop.test.mjs
+```
+
 ### MVP 요구사항과 자동 검증
 
 아래 표는 [MVP 도메인 정책](../MVP-설계.md#도메인-정책)에 해당하는 검증과 그 실행 경계를 연결한다.

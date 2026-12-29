@@ -6,7 +6,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -35,16 +37,22 @@ class CampaignStatisticsAdmissionTests {
         when(account.id()).thenReturn(1L);
         when(store.statistics(1L, MONTH)).thenAnswer(invocation -> {
             entered.countDown();
-            assertTrue(release.await(5, TimeUnit.SECONDS));
+            assertTrue(release.await(20, TimeUnit.SECONDS));
             return TOTALS;
         });
-        try (var worker = Executors.newSingleThreadExecutor()) {
+        int concurrentAttempts = 8;
+        try (var worker = Executors.newFixedThreadPool(concurrentAttempts + 1)) {
             var running = worker.submit(() -> controller.statistics(account, MONTH.toString()));
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                var busy = assertThrows(ResponseStatusException.class,
-                        () -> controller.statistics(account, MONTH.toString()));
-                assertEquals(HttpStatus.SERVICE_UNAVAILABLE, busy.getStatusCode());
+                var burst = new ArrayList<Callable<ResponseStatusException>>();
+                for (int index = 0; index < concurrentAttempts; index++) {
+                    burst.add(() -> assertThrows(ResponseStatusException.class,
+                            () -> controller.statistics(account, MONTH.toString())));
+                }
+                for (var attempt : worker.invokeAll(burst, 5, TimeUnit.SECONDS)) {
+                    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, attempt.get().getStatusCode());
+                }
                 var invalid = assertThrows(ResponseStatusException.class,
                         () -> controller.statistics(account, "invalid"));
                 assertEquals(HttpStatus.BAD_REQUEST, invalid.getStatusCode());
