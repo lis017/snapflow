@@ -105,15 +105,30 @@ class SearchAnswerTests {
         when(providers.answer(anyString(), isNull(), anyList())).thenReturn(json.readTree("""
                 [{"text":"오늘 19:00 예약 가능","sourceIds":[1],"nextTool":{"tool":"reservation","sourceIds":[1]}}]
                 """));
-        var endpoint = new SearchAnswer(providers, 1);
+        when(providers.answer(eq("오늘 저녁 7시에 네 명 앉을 수 있어?"), isNull(), anyList())).thenReturn(json.readTree("""
+                [{"text":"오늘 19:00 예약 가능","sourceIds":[1]}]
+                """));
+        when(providers.answer(eq("Where can I buy this book?"), isNull(), anyList())).thenReturn(json.readTree("""
+                [{"text":"The book is sold at the store.","sourceIds":[1]}]
+                """));
+        var endpoint = new SearchAnswer(providers, 3);
         try {
-            MockMvcBuilders.standaloneSetup(endpoint).build()
-                    .perform(multipart("/api/campaigns/search-answer").param("question", "예약 빈 시간이 있나요?")
+            var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
+            mvc.perform(multipart("/api/campaigns/search-answer").param("question", "예약 빈 시간이 있나요?")
                             .param("consent", "true"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.sections[0].text").value("웹 출처를 확인했습니다. 예약 가능 시간은 아래에서 별도로 조회해 주세요."))
                     .andExpect(jsonPath("$.sections[0].nextTool.tool").value("reservation"))
                     .andExpect(jsonPath("$.sections[0].sourceIds[0]").value(1));
+            mvc.perform(multipart("/api/campaigns/search-answer").param("question", "오늘 저녁 7시에 네 명 앉을 수 있어?")
+                            .param("consent", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sections[0].text").value("웹 출처를 확인했습니다. 예약 가능 시간은 아래에서 별도로 조회해 주세요."))
+                    .andExpect(jsonPath("$.sections[0].nextTool").doesNotExist());
+            mvc.perform(multipart("/api/campaigns/search-answer").param("question", "Where can I buy this book?")
+                            .param("consent", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sections[0].text").value("The book is sold at the store."));
         } finally {
             endpoint.shutdown();
         }

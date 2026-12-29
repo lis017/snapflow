@@ -31,7 +31,7 @@ class SearchAnswer {
             "@|(?:\\p{Nd}[\\p{Zs}\\p{Pd}\\p{Cf}().+/·−]*+){7,}\\p{Nd}");
 
     private static final Pattern RESERVATION_QUESTION = Pattern.compile(
-            "예약|빈\\s*자리|빈\\s*시간|\\b(?:book(?:ing)?|reservation|availability|available\\s+slots?)\\b",
+            "예약|빈\\s*자리|빈\\s*시간|좌석.{0,12}남아|\\b(?:booking|reservations?|book\\s+(?:a\\s+)?(?:table|slot)|available\\s+(?:slots?|tables?)|(?:slot|table)\\s+availability)\\b",
             Pattern.CASE_INSENSITIVE);
     private static final String RESERVATION_SOURCE_NOTE = "웹 출처를 확인했습니다. 예약 가능 시간은 아래에서 별도로 조회해 주세요.";
 
@@ -132,9 +132,13 @@ class SearchAnswer {
     }
 
     private static boolean aboutReservations(String question, List<Section> sections) {
-        String normalized = java.text.Normalizer.normalize(question, java.text.Normalizer.Form.NFKC);
-        return RESERVATION_QUESTION.matcher(normalized).find()
-                || sections.stream().anyMatch(SearchAnswer::suggestsReservation);
+        return mentionsReservation(question)
+                || sections.stream().anyMatch(section -> suggestsReservation(section) || mentionsReservation(section.text()));
+    }
+
+    private static boolean mentionsReservation(String text) {
+        String normalized = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC);
+        return RESERVATION_QUESTION.matcher(normalized).find();
     }
 
     private static boolean suggestsReservation(Section section) {
