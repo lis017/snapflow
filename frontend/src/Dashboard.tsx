@@ -255,7 +255,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [loadingNext, setLoadingNext] = useState(false);
   const [nextError, setNextError] = useState(false);
   const nextRequest = useRef<AbortController | null>(null);
-  const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
+  const [blogAvailability, setBlogAvailability] = useState<
+    (Omit<BlogDraftAvailability, 'connected'> & { connected: boolean | null }) | null
+  >(null);
+  const blogAvailabilityRequest = useRef<AbortController | null>(null);
   const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
@@ -291,11 +294,15 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   useEffect(() => {
     if (!hasCampaigns) return;
     const request = new AbortController();
+    blogAvailabilityRequest.current = request;
     api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal: request.signal })
       .then((availability) => { if (!request.signal.aborted) setBlogAvailability(availability); })
-      .catch(() => { if (!request.signal.aborted) setBlogAvailability(null); });
+      .catch(() => {
+        if (request.signal.aborted) return;
+        setBlogAvailability((current) => current?.openRouter ? { ...current, connected: null } : current);
+      });
     return () => request.abort();
-  }, [hasCampaigns, retry]);
+  }, [hasCampaigns, retry, blogCampaignId]);
   const checkingMatches = Boolean(matchName && hasOlderPages && historicalMatches === null);
   const matchLookupFailed = Boolean(matchName && hasOlderPages && historicalMatches === 'failed');
   const possibleMatches = matchName
@@ -522,7 +529,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                     disabled={editor !== null || extracting || deleting}
                     aria-expanded={blogCampaignId === campaign.id}
                     aria-controls={blogCampaignId === campaign.id ? 'campaign-blog-draft' : undefined}
-                    onClick={() => setBlogCampaignId(blogCampaignId === campaign.id ? null : campaign.id)}>
+                    onClick={() => {
+                        const opening = blogCampaignId !== campaign.id;
+                        if (opening) {
+                          setBlogAvailability((current) => current?.openRouter ? { ...current, connected: null } : current);
+                        }
+                        setBlogCampaignId(opening ? campaign.id : null);
+                      }}>
                     {blogCampaignId === campaign.id ? '블로그 초안 닫기' : '블로그 초안 만들기'}
                   </button>}
                   {deleteId === campaign.id ? <>
@@ -546,8 +559,11 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
                   <BlogDraftEditor campaignId={campaign.id} campaignName={campaign.name} example={blogStyleExample}
                     onExampleChange={setBlogStyleExample} onSignedOut={onSignedOut}
                     cloudEnabled={blogAvailability?.enabled === true} openRouter={blogAvailability?.openRouter === true}
-                    connected={blogAvailability?.connected === true}
-                    onDisconnected={() => setBlogAvailability((current) => current && { ...current, connected: false })} />
+                    connected={blogAvailability?.connected ?? null}
+                    onAvailabilityChange={(availability) => {
+                      blogAvailabilityRequest.current?.abort();
+                      setBlogAvailability((current) => current && { ...current, ...availability });
+                    }} />
                 </div>}
               </li>
             ))}
