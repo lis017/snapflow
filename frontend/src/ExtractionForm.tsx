@@ -1,6 +1,8 @@
 import { useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
 
+import { deviceDraft, MAX_DEVICE_SOURCE_LENGTH } from './device-dates';
+
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 function ScreenshotEditor({ canvasRef, ready, onReady, busy }: {
@@ -104,7 +106,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
-  const [mode, setMode] = useState<'text' | 'image'>('text');
+  const [mode, setMode] = useState<'text' | 'image' | 'device'>('text');
   const [imageReady, setImageReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -113,6 +115,17 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    if (mode === 'device') {
+      const source = String(data.get('text') ?? '');
+      if (source.length > MAX_DEVICE_SOURCE_LENGTH) {
+        setError('안내문이 6,000자를 넘습니다. 내용을 확인한 뒤 직접 등록할 수 있습니다.');
+        return;
+      }
+      const draft = deviceDraft(source);
+      if (draft) onDraft(draft);
+      else setError('확실한 날짜를 찾지 못했습니다. 직접 등록하거나 텍스트 탭에서 서버 분석을 선택할 수 있습니다.');
+      return;
+    }
     if (mode === 'text' && !String(data.get('text') ?? '').trim()) {
       setError('분석할 문자를 입력해 주세요.');
       return;
@@ -148,26 +161,35 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           setError('');
         }}>텍스트</button>
         <button type="button" aria-pressed={mode === 'image'} disabled={busy} onClick={() => {
-          if (mode === 'text') setImageReady(false);
+          if (mode !== 'image') setImageReady(false);
           setMode('image');
           setError('');
         }}>스크린샷</button>
+        <button type="button" aria-pressed={mode === 'device'} disabled={busy} onClick={() => {
+          setMode('device');
+          setError('');
+        }}>기기에서 분석</button>
       </div>
       <form onSubmit={submit}>
         <div className="extraction-fields">
-          {mode === 'text' ? <label>문자 내용
-            <textarea name="text" rows={5} maxLength={6000} required readOnly={busy}
+          {mode === 'device' ? <label>문자 내용
+            <textarea key="device" name="text" rows={5} required
+              placeholder="체험단 안내를 붙여넣어 주세요." onChange={() => setError('')} />
+          </label> : mode === 'text' ? <label>문자 내용
+            <textarea key="cloud" name="text" rows={5} maxLength={6000} required readOnly={busy}
               placeholder="체험단 안내를 붙여넣고 개인정보를 지워 주세요." />
           </label> : <ScreenshotEditor canvasRef={canvas} ready={imageReady} onReady={setImageReady} busy={busy} />}
+          {mode === 'device' ? <p className="muted">기기에서 연도가 있는 날짜를 찾아요. 입력한 문자는 전송하지 않아요.</p> : <>
           <label>메시지 작성일 (선택)
             <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
           </label>
           <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+          </>}
           {error && <p role="alert" className="error">{error}</p>}
         </div>
         <div className="actions">
           <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
-            {busy ? '분석 중…' : '분석하고 검토하기'}
+            {mode === 'device' ? '기기에서 초안 만들기' : (busy ? '분석 중…' : '분석하고 검토하기')}
           </button>
           <button type="button" disabled={busy} onClick={onManual}>직접 등록</button>
           <button type="button" disabled={busy} onClick={onCancel}>취소</button>
