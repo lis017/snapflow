@@ -41,9 +41,13 @@ function run(directory, command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+if (scope === 'all') run('scripts', 'node', ['--test', 'tests/risk-verification.test.mjs']);
+
 if (scope === 'all') run('scripts', 'node', ['--test', 'tests/registration-review-policy.test.mjs',
+  'tests/pilot-research.test.mjs',
   'tests/diagnose-reminders.test.mjs', 'tests/screenshot-table.test.mjs', 'tests/task-queue-isolation.test.mjs',
-  'benchmarks/screenshot-table/release-check.test.mjs', 'tests/review-loop.test.mjs', 'tests/review-policy.test.mjs']);
+  'tests/stage-deadlines.test.mjs',
+  'benchmarks/screenshot-table/release-check.test.mjs', 'tests/review-loop.test.mjs', 'tests/agent-rounds.test.mjs', 'tests/review-policy.test.mjs']);
 
 if (scope !== 'frontend') {
   const mavenArgs = ['--batch-mode', '--no-transfer-progress'];
@@ -55,8 +59,14 @@ if (scope !== 'frontend') {
   }
 }
 
+if (scope === 'all') {
+  run('backend', 'java', ['../scripts/ci/CoreTestEvidence.java', 'target/surefire-reports']);
+}
+
 if (scope !== 'backend') {
   if (scope === 'all') run('frontend', 'npm', ['ci', '--no-audit', '--no-fund']);
+  run('frontend', 'node', ['scripts/train-device-dates.mjs', '--check']);
+  run('frontend', 'node', ['scripts/evaluate-device-dates.mjs']);
   run('frontend', 'npm', ['run', 'typecheck']);
   run('frontend', 'npm', ['run', 'build']);
 }

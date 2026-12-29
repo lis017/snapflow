@@ -77,7 +77,7 @@ test('both real prompt entry points receive identical selected policy and use se
     assert.ok(report.policyRules.includes('campaign-stale-edit'));
     assert.ok(report.policyRules.includes('relative-anchor'));
     assert.ok(report.policyRules.includes('reminder-provider-replay'));
-    assert.equal(reviewDecision(report.findings).severity, 3);
+    assert.equal(reviewDecision(report.findings).severity, null);
   }
   assert.deepEqual(seen[0], seen[1]);
 });

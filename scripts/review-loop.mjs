@@ -23,7 +23,7 @@ const reviewSchema = paths => ({
   properties: { reviewed: { type: 'boolean' }, humanDecision: humanSchema(paths), findings: { type: 'array', items: {
     type: 'object', additionalProperties: false, required: findingFields,
     properties: {
-      id: { type: 'string' }, ruleId: { type: ['string', 'null'] }, severity: { type: 'integer', enum: [0, 1, 2] }, path: { type: 'string', enum: paths },
+      id: { type: 'string' }, ruleId: { type: ['string', 'null'] }, severity: { type: 'integer', enum: [0, 1, 2, 3] }, path: { type: 'string', enum: paths },
       line: { type: 'integer', minimum: 1 },
       message: { type: 'string' }, impact: { type: 'string' }, reproduction: { type: 'string' },
     },
@@ -64,7 +64,7 @@ export function readFindings(report, changed) {
       typeof row?.[field] !== 'string' || !row[field].trim());
     if (row?.id !== undefined && (!/^[a-z0-9-]{1,80}$/.test(row.id) || seen.has(row.id))) invalid.push('id');
     const line = typeof row?.line === 'string' && /^\d+$/.test(row.line) ? Number(row.line) : row?.line;
-    if (![0, 1, 2].includes(row?.severity)) invalid.push('severity');
+    if (![0, 1, 2, 3].includes(row?.severity)) invalid.push('severity');
     if (!changed.has(row?.path)) invalid.push('path');
     if (!Number.isSafeInteger(line) || line < 1) invalid.push('line');
     if (invalid.length) {
@@ -406,11 +406,12 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
             : 'Review product behavior and PR evidence for the supplied candidate.',
           'On sensitive files, report confirmed bugs first. If otherwise ready, request approval using a matching finding with id sensitive-change, null ruleId, P1, first protected path and line 1.',
           'Set humanDecision to null for fixable or uncertain issues. Propose it only for an evidenced P0/P1 owner decision outside safe repair scope. Match the finding ID, path, line and severity.',
+          'When there are no confirmed defects, return no findings unless the protected-file approval instruction applies.',
           'Evaluate previousObjection if present before repeating a proposed owner decision.',
         ],
         data: {
           ...(failure !== undefined && { teamBlockers: team.findings, failure }),
-          protectedFiles, pull: pull && { number: pull.number, body: pull.body },
+          teamObservations: team.observations, protectedFiles, pull: pull && { number: pull.number, body: pull.body },
           repairPaths: editable, previousObjection: objection ?? null,
         },
       });

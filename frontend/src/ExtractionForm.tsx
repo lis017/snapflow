@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
-import { ApiError, api, errorMessage, type Draft } from './api';
+import { ApiError, api, errorMessage, requestCsrf, type Draft } from './api';
+import { deviceDraft, MAX_DEVICE_SOURCE_LENGTH } from './device-dates';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const unavailableMessages = {
@@ -7,6 +8,8 @@ const unavailableMessages = {
   quota_exhausted: 'AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.',
   failed: '지금은 AI 분석 가능 여부를 확인할 수 없습니다. 직접 등록할 수 있습니다.',
 };
+export type PhotoAnalysisInput = { image: File; referenceDate: string };
+
 type Availability = 'checking' | 'ready' | keyof typeof unavailableMessages;
 
 function drawScreenshot(canvas: HTMLCanvasElement, image: ImageBitmap) {
@@ -113,12 +116,12 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
 }
 
 export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
-  onDraft: (draft: Draft) => void;
+  onDraft: (draft: Draft, source: 'cloud' | 'device', photo?: PhotoAnalysisInput) => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
-  const [mode, setMode] = useState<'photo' | 'text' | 'image'>('photo');
+  const [mode, setMode] = useState<'photo' | 'text' | 'image' | 'device'>('photo');
   const [imageReady, setImageReady] = useState(false);
   const [retryImage, setRetryImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,10 +131,12 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   const [attempt, setAttempt] = useState(0);
 
   const pending = useRef<AbortController | null>(null);
+  const cloudMode = mode !== 'device';
 
   useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
+    if (!cloudMode) return;
     const request = new AbortController();
     api<{ state?: string }>('/campaigns/extract/availability', { signal: request.signal })
       .then((response) => {
@@ -145,7 +150,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         else setAvailability('failed');
       });
     return () => request.abort();
-  }, [attempt, onSignedOut]);
+  }, [attempt, cloudMode, onSignedOut]);
 
   function leave(action: () => void) {
     pending.current?.abort();
@@ -159,6 +164,11 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     setRetryImage(null);
     setBusy(true);
     setError('');
+    // Keep image errors and the retry attachment in the same order as the upload path.
+    const csrf = photo && requestCsrf(request.signal).then(
+      token => ({ token }),
+      error => ({ error }),
+    );
     try {
       if (photo) {
         let image: HTMLCanvasElement;
@@ -189,8 +199,17 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
       if (request.signal.aborted) return;
-      const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
-      if (!request.signal.aborted) onDraft(draft);
+      const prepared = csrf ? await csrf : undefined;
+      if (request.signal.aborted) return;
+      if (prepared && 'error' in prepared) throw prepared.error;
+      const draft = await api<Draft>('/campaigns/extract', {
+        method: 'POST', body: data, signal: request.signal,
+      }, prepared?.token);
+      if (!request.signal.aborted) {
+        const image = data.get('image');
+        const photoInput = image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined;
+        onDraft(draft, 'cloud', photoInput);
+      }
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
@@ -205,6 +224,8 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     } finally {
       pending.current = null;
       if (!request.signal.aborted) setBusy(false);
+      // Local image failures can leave the concurrent token request in flight.
+      if (csrf) request.abort();
     }
   }
 
@@ -226,14 +247,63 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
     if (mode === next) return;
     setImageReady(false);
     setRetryImage(null);
+    if (mode === 'device') setAvailability('checking');
     setMode(next);
     setError('');
+  }
+
+  const tabs = (
+    <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
+      <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
+        onClick={() => selectMode('photo')}>사진</button>
+      <button type="button" aria-pressed={mode === 'image'} disabled={busy}
+        onClick={() => selectMode('image')}>사진 가리기</button>
+      <button type="button" aria-pressed={mode === 'text'} disabled={busy}
+        onClick={() => selectMode('text')}>텍스트</button>
+      <button type="button" aria-pressed={mode === 'device'} disabled={busy}
+        onClick={() => selectMode('device')}>기기에서 분석</button>
+    </div>
+  );
+
+  if (mode === 'device') {
+    return (
+      <section className="panel" aria-labelledby="extraction-title">
+        <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+        {tabs}
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const source = String(new FormData(event.currentTarget).get('text') ?? '');
+          if (source.length > MAX_DEVICE_SOURCE_LENGTH) {
+            setError('안내문이 6,000자를 넘습니다. 내용을 확인한 뒤 직접 등록할 수 있습니다.');
+            return;
+          }
+          const draft = deviceDraft(source);
+          if (draft) onDraft(draft, 'device');
+          else setError('확실한 날짜를 찾지 못했습니다. 직접 등록하거나 텍스트 탭에서 서버 분석을 선택할 수 있습니다.');
+        }}>
+          <div className="extraction-fields">
+            <label>문자 내용
+              <textarea name="text" rows={5} required
+                placeholder="체험단 안내를 붙여넣어 주세요." onChange={() => setError('')} />
+            </label>
+            <p className="muted">기기에서 연도가 있는 방문일, 리뷰 마감일, 재지원 가능일을 찾아요. 입력한 문자는 전송하지 않아요.</p>
+            {error && <p role="alert" className="error">{error}</p>}
+          </div>
+          <div className="actions">
+            <button className="primary">기기에서 초안 만들기</button>
+            <button type="button" onClick={onManual}>직접 등록</button>
+            <button type="button" onClick={onCancel}>취소</button>
+          </div>
+        </form>
+      </section>
+    );
   }
 
   if (availability !== 'ready') {
     return (
       <section className="panel" aria-labelledby="extraction-title">
         <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
+        {tabs}
         {availability === 'checking' ? <p role="status">AI 분석 가능 여부 확인 중…</p>
           : <p role="alert" className="error">{unavailableMessages[availability]}</p>}
         <div className="actions">
@@ -251,14 +321,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
   return (
     <section className="panel" aria-labelledby="extraction-title">
       <h2 id="extraction-title">AI로 등록 초안 만들기</h2>
-      <div className="view-switch extraction-tabs" aria-label="분석 입력 종류">
-        <button type="button" aria-pressed={mode === 'photo'} disabled={busy}
-          onClick={() => selectMode('photo')}>사진</button>
-        <button type="button" aria-pressed={mode === 'image'} disabled={busy}
-          onClick={() => selectMode('image')}>사진 가리기</button>
-        <button type="button" aria-pressed={mode === 'text'} disabled={busy}
-          onClick={() => selectMode('text')}>텍스트</button>
-      </div>
+      {tabs}
       <form onSubmit={submit}>
         <div className="extraction-fields">
           {mode === 'photo' ? <>

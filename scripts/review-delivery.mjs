@@ -199,7 +199,8 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       const binding = worktree.publicationEvidence?.(candidate.head);
       const needsBinding = worktree.publicationEvidence && binding !== approvedEvidence;
       if (candidate.head !== previous || needsBinding) {
-        if (!number && previous && !/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
+        if (!number && previous && previous !== worktree.initial.head
+          && !/^[a-f0-9]{64}$/.test(worktree.publicationEvidence?.(previous) ?? '')) {
           throw new CandidateMoved('An existing remote branch requires an eligible PR before its candidate can change');
         }
         const locallyCommitted = candidate.head === (worktree.current?.() ?? worktree.initial.head);
@@ -370,8 +371,9 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
     assertIdentity(pull);
     if (!pull.merged || !sha.test(pull.merge_commit_sha)) throw new Error('GitHub merge could not be confirmed');
     const mergedAt = Date.parse(pull.merged_at);
+    const updatedAt = Date.parse(pull.updated_at);
     const reviewRecordTime = Date.parse((await getReviewRecord())?.submitted_at);
-    const sameEvidence = evidenceHash(pull) === evidence;
+    const sameEvidence = Number.isFinite(updatedAt) && updatedAt <= mergedAt && evidenceHash(pull) === evidence;
     if (sameEvidence && Number.isFinite(mergedAt) && reviewRecordTime === mergedAt) {
       return { status: 'manual-merge-timing-ambiguous', sha: pull.merge_commit_sha };
     }

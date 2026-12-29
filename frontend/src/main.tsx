@@ -149,6 +149,15 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
         <span className="brand">체험단 일정</span>
         <h1>{claiming ? '내 계정 설정' : register ? '계정 만들기' : '로그인'}</h1>
         {claiming && <p className="muted">본인 이메일과 새 비밀번호를 정해 주세요. 기존 일정은 유지됩니다.</p>}
+        {!creating && (
+          <div className="kakao-controls">
+            {loginOptions.state === 'loading' && <p role="status">카카오 로그인 설정 확인 중…</p>}
+            {optionsError}
+            {loginOptions.state === 'ready' && (kakaoEnabled
+              ? <KakaoButton disabled={busy} onClick={startKakao} />
+              : <p className="muted" role="status">현재 카카오 로그인을 사용할 수 없어요.</p>)}
+          </div>
+        )}
         <form onSubmit={submit}>
           <label>이메일<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
           <label>
@@ -165,10 +174,6 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
             {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : register ? '가입하고 시작하기' : '로그인'}
           </button>
         </form>
-        {!creating && optionsError}
-        {!creating && kakaoEnabled && <div className="kakao-controls">
-          <KakaoButton disabled={busy} onClick={startKakao} />
-        </div>}
         {claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
           discardClaim();
           setClaimCode(null);
