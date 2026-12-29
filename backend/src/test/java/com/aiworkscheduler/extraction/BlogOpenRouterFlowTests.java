@@ -210,6 +210,7 @@ class BlogOpenRouterFlowTests {
         provider.responses.add(successfulExchange());
         provider.responses.add(new Reply(200, SUCCESS));
         provider.responses.add(successfulExchange());
+        provider.responses.add(successfulExchange());
         var script = Path.of("../frontend/scripts/blog-openrouter-acceptance.mjs").toAbsolutePath();
         var log = Path.of("target/blog-openrouter-mobile.log");
         var browser = new ProcessBuilder("node", script.toString(), "http://127.0.0.1:" + port)
@@ -222,7 +223,7 @@ class BlogOpenRouterFlowTests {
         } finally {
             browser.destroyForcibly();
         }
-        assertEquals(3, provider.calls.size());
+        assertEquals(4, provider.calls.size());
         assertTrue(provider.responses.isEmpty());
     }
 

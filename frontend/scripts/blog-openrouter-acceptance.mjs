@@ -56,30 +56,33 @@ try {
   const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
 
   await openDraft();
-  let releaseStart;
-  let markStartReady;
-  let markStartFinished;
-  const startReady = new Promise((resolve) => { markStartReady = resolve; });
-  const startFinished = new Promise((resolve) => { markStartFinished = resolve; });
-  const startGate = new Promise((resolve) => { releaseStart = resolve; });
-  await page.route(startEndpoint, async (route) => {
-    const response = await route.fetch();
-    markStartReady();
-    await startGate;
-    try {
-      await route.fulfill({ response });
-    } catch (error) {
-      // The editor aborts the request when it closes.
-      if (!/aborted|closed|invalid interception/i.test(String(error))) throw error;
-    } finally {
-      markStartFinished();
-    }
-  }, { times: 1 });
+  async function holdConnectionResponse() {
+    const { promise: ready, resolve: markReady } = Promise.withResolvers();
+    const { promise: finished, resolve: markFinished } = Promise.withResolvers();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    await page.route(startEndpoint, async (route) => {
+      const response = await route.fetch();
+      markReady();
+      await gate;
+      try {
+        await route.fulfill({ response });
+      } catch (error) {
+        // Closing the editor can abort a request before its delayed response is delivered.
+        if (!/aborted|closed|invalid interception/i.test(String(error))) throw error;
+      } finally {
+        markFinished();
+      }
+    }, { times: 1 });
+    return { ready, release, finished };
+  }
+
+  const closeDraft = () => page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
+  const delayedStart = await holdConnectionResponse();
   await prepare.click();
-  await startReady;
-  await page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
-  releaseStart();
-  await startFinished;
+  await delayedStart.ready;
+  await closeDraft();
+  delayedStart.release();
+  await delayedStart.finished;
   await openDraft();
   assert.equal(await approvalLink.count(), 0);
   assert.equal(authorizationRequests, 0);
@@ -122,13 +125,31 @@ try {
   await approveInNewTab(2);
   assert.equal(await title.inputValue(), '편집한 합성 제목');
 
+  const delayedDisconnect = await holdConnectionResponse();
+  await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
+  await delayedDisconnect.ready;
+  await closeDraft();
+  await openDraft();
+  await prepare.waitFor();
+  await notes.fill('합성 방문 메모');
+  await prepare.click();
+  await approvalLink.waitFor();
+  await approveInNewTab(3);
+  const disconnectResponse = page.waitForResponse((response) =>
+    response.url() === startEndpoint && response.request().method() === 'DELETE');
+  delayedDisconnect.release();
+  await delayedDisconnect.finished;
+  await (await disconnectResponse).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await submit.isEnabled(), true);
+
   const state = await page.evaluate(() => ({
     width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
     containsCredential: [document.documentElement.outerHTML, ...Object.values(localStorage),
       ...Object.values(sessionStorage)].some((value) => value.includes('fixture-account-credential-only')),
   }));
   assert.deepEqual(state, { width: 390, scrollWidth: 390, containsCredential: false });
-  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false');
+  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false delayed_disconnect_preserved=true');
 } finally {
   await context.close();
   await browser.close();

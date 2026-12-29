@@ -55,8 +55,9 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
       const { signal } = controller;
       if (action === 'disconnect') {
         await api('/campaigns/blog-draft/openrouter', { method: 'DELETE' });
+        if (signal.aborted) return;
         onConnectionChange(false);
-        if (!signal.aborted) setNotice('OpenRouter 연결을 해제했어요.');
+        setNotice('OpenRouter 연결을 해제했어요.');
       } else if (action === 'check') {
         const availability = await api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal });
         if (signal.aborted) return;
