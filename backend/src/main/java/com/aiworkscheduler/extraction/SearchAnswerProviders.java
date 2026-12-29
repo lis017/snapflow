@@ -70,7 +70,8 @@ class SearchAnswerProviders {
                 + "sourceIds supporting that statement. Never invent IDs. Use [] for insufficient evidence. "
                 + "For a relevant follow-up you may add nextTool with only tool and sourceIds. "
                 + "Tool is compare, place, or reservation. Include only sourceIds already supporting that statement. "
-                + "Never include links, booking availability, or tool execution arguments in nextTool.",
+                + "Never infer actual slot availability or confirm a booking in any text. "
+                + "Never include links or execution arguments in nextTool.",
                 json.valueToTree(Map.of("question", question, "sources", sources)).toString(), image);
     }
 

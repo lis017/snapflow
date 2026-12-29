@@ -94,6 +94,32 @@ class SearchAnswerTests {
     }
 
     @Test
+    void reservationQuestionNeverDisplaysUnverifiedWebAvailability() throws Exception {
+        var providers = mock(SearchAnswerProviders.class);
+        when(providers.configured()).thenReturn(true);
+        when(providers.plan(anyString(), isNull())).thenReturn(json.readTree("""
+                [{"kind":"web","query":"합성 식당 예약"}]
+                """));
+        when(providers.find(any())).thenReturn(List.of(new SearchAnswerProviders.Hit("web", "오래된 공지",
+                "https://example.test/place", "지난 행사 안내", "")));
+        when(providers.answer(anyString(), isNull(), anyList())).thenReturn(json.readTree("""
+                [{"text":"오늘 19:00 예약 가능","sourceIds":[1],"nextTool":{"tool":"reservation","sourceIds":[1]}}]
+                """));
+        var endpoint = new SearchAnswer(providers, 1);
+        try {
+            MockMvcBuilders.standaloneSetup(endpoint).build()
+                    .perform(multipart("/api/campaigns/search-answer").param("question", "예약 빈 시간이 있나요?")
+                            .param("consent", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sections[0].text").value("웹 출처를 확인했습니다. 예약 가능 시간은 아래에서 별도로 조회해 주세요."))
+                    .andExpect(jsonPath("$.sections[0].nextTool.tool").value("reservation"))
+                    .andExpect(jsonPath("$.sections[0].sourceIds[0]").value(1));
+        } finally {
+            endpoint.shutdown();
+        }
+    }
+
+    @Test
     void partialResultMatchesTheMobileReplayContract() throws Exception {
         var providers = mock(SearchAnswerProviders.class);
         when(providers.configured()).thenReturn(true);

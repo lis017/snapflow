@@ -56,6 +56,7 @@ class CoreTestEvidence {
             "searchFollowUpRequiresSessionAndCsrfAndDoesNotCreateCampaigns"),
         new Requirement("search-follow-up", "extraction.SearchAnswerTests",
             "imageQuestionRunsBothSearchesAndKeepsOnlyRetrievedReferences",
+            "reservationQuestionNeverDisplaysUnverifiedWebAvailability",
             "partialResultMatchesTheMobileReplayContract"),
         new Requirement("search-follow-up", "extraction.SearchFollowUpTests",
             "providedEvidenceAndPlaceCanBeReadWithoutAnExternalProvider",

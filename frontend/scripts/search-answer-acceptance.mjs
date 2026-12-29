@@ -6,6 +6,7 @@ const partial = JSON.parse(readFileSync(new URL('./fixtures/search-answer-partia
 const base = new URL(process.env.SMOKE_BASE_URL);
 assert.equal(base.hostname, '127.0.0.1');
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
+let releaseDelayedComparison;
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8000);
@@ -37,6 +38,7 @@ try {
         assert.equal(args.criterion, '방문 조건');
         assert.deepEqual(args.candidates.map(candidate => candidate.evidence), ['평일 한정', '주말 가능']);
         if (followUps === 1) return route.fulfill({ status: 503 });
+        if (followUps === 3) await new Promise(resolve => { releaseDelayedComparison = resolve; });
         return route.fulfill({ json: { tool, ...args } });
       }
       if (tool === 'place') {
@@ -81,6 +83,14 @@ try {
   await followUp.getByRole('alert').waitFor();
   await compare.click();
   await followUp.getByRole('region', { name: '입력 자료 비교' }).getByText('주말 가능').waitFor();
+  const pendingComparison = page.waitForRequest(request => new URL(request.url()).pathname === '/api/campaigns/search-answer/follow-up');
+  await compare.click();
+  await pendingComparison;
+  await followUp.getByText('확인 중…', { exact: true }).waitFor();
+  await page.getByLabel('검색 질문').fill('다른 검색 질문');
+  releaseDelayedComparison?.();
+  await followUp.getByText('비교·장소·예약 확인', { exact: true }).click();
+  assert.equal(await followUp.getByRole('region', { name: '입력 자료 비교' }).count(), 0);
   await followUp.getByLabel('확인할 항목').selectOption('place');
   await followUp.getByLabel('장소 이름').fill('합성 카페');
   await followUp.getByLabel('주소 또는 지역').fill('합성 주소');
@@ -96,7 +106,7 @@ try {
   await followUp.getByText(/조회한 시간이 만료되었습니다/).waitFor();
   await checkSlots.click();
   await followUp.getByText(/예약 공급자가 연결되지 않아/).waitFor();
-  assert.equal(followUps, 5);
+  assert.equal(followUps, 6);
   assert.equal(questions, 2);
   await page.getByLabel('검색 질문').fill('새 질문');
   assert.equal(await answer.count(), 0);
@@ -104,5 +114,6 @@ try {
   assert.equal(await submit.isDisabled(), true);
   console.log('SEARCH_ANSWER_UI image=1 consent=1 retry=1 partial=1 citations=1 stale=0 writes=0');
 } finally {
+  releaseDelayedComparison?.();
   await browser.close();
 }

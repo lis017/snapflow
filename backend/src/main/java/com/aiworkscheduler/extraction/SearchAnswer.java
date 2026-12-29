@@ -30,6 +30,11 @@ class SearchAnswer {
     private static final Pattern OBVIOUS_IDENTIFIER = Pattern.compile(
             "@|(?:\\p{Nd}[\\p{Zs}\\p{Pd}\\p{Cf}().+/·−]*+){7,}\\p{Nd}");
 
+    private static final Pattern RESERVATION_QUESTION = Pattern.compile(
+            "예약|빈\\s*자리|빈\\s*시간|\\b(?:book(?:ing)?|reservation|availability|available\\s+slots?)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final String RESERVATION_SOURCE_NOTE = "웹 출처를 확인했습니다. 예약 가능 시간은 아래에서 별도로 조회해 주세요.";
+
     private final SearchAnswerProviders providers;
     private final int hourlyLimit;
     private final Semaphore slots = new Semaphore(2);
@@ -116,10 +121,24 @@ class SearchAnswer {
         List<Section> sections;
         try {
             sections = sections(providers.answer(question, photo, sources), sources);
+            if (!sections.isEmpty() && aboutReservations(question, sections)) {
+                Section source = sections.stream().filter(SearchAnswer::suggestsReservation).findFirst().orElse(sections.getFirst());
+                sections = List.of(new Section(RESERVATION_SOURCE_NOTE, source.sourceIds(), source.nextTool()));
+            }
         } catch (RuntimeException failure) {
             sections = List.of();
         }
         return new Answer(sections.isEmpty() ? "sources_only" : failures > 0 ? "partial" : "complete", sections, sources);
+    }
+
+    private static boolean aboutReservations(String question, List<Section> sections) {
+        String normalized = java.text.Normalizer.normalize(question, java.text.Normalizer.Form.NFKC);
+        return RESERVATION_QUESTION.matcher(normalized).find()
+                || sections.stream().anyMatch(SearchAnswer::suggestsReservation);
+    }
+
+    private static boolean suggestsReservation(Section section) {
+        return section.nextTool() != null && "reservation".equals(section.nextTool().tool());
     }
 
     private static List<Query> queries(JsonNode plan, boolean photo) {

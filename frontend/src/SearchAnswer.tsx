@@ -42,6 +42,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
   function clearImage() {
     if (imageInput.current) imageInput.current.value = '';
     setImage(undefined);
+    setFollowUp(undefined);
     setConsent(false);
     setAnswer(undefined);
     setError('');
@@ -58,6 +59,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     pending.current = request;
     submitted.current = true;
     setBusy(true);
+    setFollowUp(undefined);
     setError('');
     setAnswer(undefined);
     const form = new FormData();
@@ -78,7 +80,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
 
-  const nextTool = answer?.sections.find(section => section.nextTool)?.nextTool;
+
   return <>
     {enabled && <details className="panel">
     <summary>웹·이미지 질문 검색</summary>
@@ -89,6 +91,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
           <textarea rows={3} required maxLength={500} value={question}
             onChange={event => {
               setQuestion(event.target.value);
+              setFollowUp(undefined);
               setAnswer(undefined);
               setError('');
               if (submitted.current) {
@@ -100,6 +103,7 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
         <label>참고 이미지 (선택)
           <input ref={imageInput} type="file" accept="image/png,image/jpeg" onChange={event => {
             submitted.current = false;
+            setFollowUp(undefined);
             setImage(event.target.files?.[0]); setConsent(false); setAnswer(undefined); setError('');
           }} />
         </label>
@@ -114,19 +118,21 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     {error && <p role="alert">{error}</p>}
     {answer && <section aria-label="웹·이미지 검색 답변">
       <p role="status">{messages[answer.status]}</p>
-      {answer.sections.map((section, index) => <p key={index}>
-        {section.text} {section.sourceIds.map(id => <a key={id} href={'#answer-source-' + id} aria-label={'출처 ' + id}>[{id}] </a>)}
-      </p>)}
+      <p className="muted">웹 출처는 일반 참고 정보입니다. 실시간 예약 가능 시간은 별도 조회에서 확인할 수 있습니다.</p>
+      {answer.sections.map((section, index) => <div key={index}>
+        <p>{section.text} {section.sourceIds.map(id => <a key={id} href={'#answer-source-' + id} aria-label={'출처 ' + id}>[{id}] </a>)}</p>
+        {section.nextTool && <button type="button" onClick={() => {
+          const tool = section.nextTool?.tool;
+          if (tool) setFollowUp(previous => ({ tool, selection: (previous?.selection ?? 0) + 1 }));
+        }}>{toolLabels[section.nextTool.tool]} 준비</button>}
+      </div>)}
       {answer.sources.length > 0 && <ol>{answer.sources.map(source => <li key={source.id} id={'answer-source-' + source.id}>
         <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
         {source.kind === 'image' && ' · 이미지 결과'}
         {source.imageUrl && <> · <a href={source.imageUrl} target="_blank" rel="noreferrer">이미지 열기</a></>}
         {source.snippet && <p>{source.snippet}</p>}
       </li>)}</ol>}
-      {nextTool && <button type="button"
-        onClick={() => setFollowUp(previous => ({ tool: nextTool.tool, selection: (previous?.selection ?? 0) + 1 }))}>
-        {toolLabels[nextTool.tool]} 준비
-      </button>}
+
     </section>}
     </details>}
     <SearchFollowUp key={followUp?.selection ?? 0} suggested={followUp?.tool} onSignedOut={onSignedOut} />
