@@ -19,7 +19,7 @@ const normalize = value => value.normalize('NFKC').toLowerCase();
 const safeText = (value, min, max) => typeof value === 'string' &&
   value.trim().length >= min && value.length <= max && value.isWellFormed() &&
   !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value) && !looksPrivate.test(normalize(value));
-const labelsFor = quote => categories.filter(([, pattern]) => pattern.test(quote)).map(([label]) => label);
+const labelsFor = quote => categories.filter(([, pattern]) => pattern.test(normalize(quote))).map(([label]) => label);
 const evidenceFor = (id, line, quote, start) => ({ sourceId: id, line, quote, start, end: start + quote.length });
 const hold = step => ({ status: 'held', step });
 
@@ -58,7 +58,8 @@ function structuredObservations(note) {
     if (!match[0]) break;
     line++;
     const row = match[0].replace(/[\r\n\u0085\u2028\u2029]+$/, '');
-    const speaker = /^(응답자|참여자|답변)[ \t]*[:：][ \t]*/.exec(row);
+    const prefix = /^([^:： \t]+)[ \t]*[:：][ \t]*/.exec(row);
+    const speaker = prefix && /^(응답자|참여자|답변)$/.test(normalize(prefix[1])) ? prefix : null;
     if (note.type === 'interview' && !speaker) continue;
     const content = row.slice(speaker?.[0].length ?? 0);
     const quote = content.trim();
@@ -66,7 +67,7 @@ function structuredObservations(note) {
     if (quote.length > 180 || observations.length >= 12) return null;
     const start = match.index + (speaker?.[0].length ?? 0) + content.indexOf(quote);
     const labels = labelsFor(quote);
-    const markedKind = /^(문제|관찰|요청)[ \t]*[:：]/.exec(quote)?.[1];
+    const markedKind = /^(문제|관찰|요청)[ \t]*:/.exec(normalize(quote))?.[1];
     observations.push({ kind: kind[markedKind] ?? 'observation', labels: labels.length ? labels : ['other'],
       evidence: evidenceFor(note.id, line, quote, start) });
   }

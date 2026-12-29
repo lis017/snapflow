@@ -258,6 +258,11 @@ test('checks late interview evidence, reports segment limits and validates sourc
     const accepted = await execute(session([later]));
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.equal(accepted.data.findings[0].summary.at(-1).evidence.line, 7);
+    const normalized = { ...later, text: '참여자: 일정 변경이 어려웠습니다.'.normalize('NFD') };
+    const decomposed = await execute(session([normalized]));
+    assert.deepEqual(decomposed.data.findings[0].observations[0].labels, ['scheduling']);
+    const citation = decomposed.data.findings[0].summary[0].evidence;
+    assert.equal(citation.quote, normalized.text.slice(citation.start, citation.end));
     const oversized = { ...later, text: Array(13).fill('참여자: 일정').join('\n') };
     const held = await execute(session([oversized]));
     assert.equal(held.status, 2);
