@@ -175,7 +175,7 @@ class OfferComparison {
                     if (timeSeparator < 0 && TIME_LINE.matcher(time).lookingAt()) {
                         valueText += " " + time;
                         evidenceEnd = following.end();
-                    } else if (timeSeparator >= 0 && explicitTime) {
+                    } else if (timeSeparator >= 0 && (explicitTime || TIME_LINE.matcher(time).lookingAt())) {
                         var inlineEvidence = new Evidence(line, original.start(), original.end());
                         choices.putIfAbsent(normalize.apply(valueText), inlineEvidence);
                         valueText = deadline.substring(0, timeSeparator) + " " + time;
