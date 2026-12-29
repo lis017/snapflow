@@ -19,6 +19,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Verify change-selection policy
         run: node --test scripts/ci/verification-impact.test.mjs
+      - name: Verify public smoke failure detection and recovery
+        run: node --test scripts/tests/staging-release-monitor.test.mjs
       - name: Select independent checks
         id: impact
         run: node scripts/ci/verification-impact.mjs
