@@ -39,6 +39,7 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
   const busy = generating || changingConnection;
   const generationDisabled = busy || !cloudEnabled || awaitingConnection;
   const request = useRef<AbortController | null>(null);
+  const personalCopy = useRef<string | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -98,6 +99,12 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
     }
   }
 
+  function clearPersonalPrompt() {
+    personalCopy.current = null;
+    setPersonalPrompt('');
+    setNotice('');
+  }
+
   async function copyPersonalPrompt() {
     if (!notes.trim() || busy) return;
     const input = { campaignName, visitNotes: notes.trim(), styleExample: example.trim() };
@@ -108,12 +115,14 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
       '가격, 장소, 체험 여부 등 확인할 수 없는 사실은 지어내지 말고 [확인 필요]로 표시해 주세요.',
       JSON.stringify(input, null, 2),
     ].join('\n\n');
+    personalCopy.current = prompt;
     setPersonalPrompt(prompt);
+    setNotice('');
     try {
       await navigator.clipboard.writeText(prompt);
-      setNotice('요청문을 복사했어요. 내 AI 도구에 붙여넣어 주세요.');
+      if (personalCopy.current === prompt) setNotice('요청문을 복사했어요. 내 AI 도구에 붙여넣어 주세요.');
     } catch {
-      setNotice('자동 복사가 어려워요. 아래 요청문을 선택해 복사해 주세요.');
+      if (personalCopy.current === prompt) setNotice('자동 복사가 어려워요. 아래 요청문을 선택해 복사해 주세요.');
     }
   }
 
@@ -140,11 +149,11 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
       <form className="blog-draft-fields" onSubmit={generate}>
         <p className="muted">내 AI 도구를 이용하려면 요청문을 복사한 뒤 직접 붙여넣으세요. 본인이 작성한 글만 문체 예시로 넣어 주세요.</p>
         <label>내 글 문체 예시
-          <textarea value={example} onChange={(event) => { onExampleChange(event.target.value); setPersonalPrompt(''); }}
+          <textarea value={example} onChange={(event) => { onExampleChange(event.target.value); clearPersonalPrompt(); }}
             rows={4} maxLength={3000} disabled={busy} />
         </label>
         <label>이번 체험 메모
-          <textarea value={notes} onChange={(event) => { setNotes(event.target.value); setPersonalPrompt(''); }}
+          <textarea value={notes} onChange={(event) => { setNotes(event.target.value); clearPersonalPrompt(); }}
             rows={3} required maxLength={1500} disabled={busy} />
         </label>
         <div className="actions">

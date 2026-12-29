@@ -72,6 +72,7 @@ try {
     await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('Synthetic clipboard denied'); }; });
     await exampleField.fill(example);
     assert.equal(await prompt.count(), 0);
+    assert.equal(await page.getByText('요청문을 복사했어요. 내 AI 도구에 붙여넣어 주세요.', { exact: true }).count(), 0);
     await copy.click();
     await page.getByText('자동 복사가 어려워요. 아래 요청문을 선택해 복사해 주세요.', { exact: true }).waitFor();
     assert.ok((await prompt.inputValue()).includes(example));
