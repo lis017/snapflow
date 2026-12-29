@@ -128,10 +128,20 @@ try {
   const delayedDisconnect = await holdConnectionResponse();
   await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
   await delayedDisconnect.ready;
+  const availabilityEndpoint = base + '/api/campaigns/blog-draft/availability';
+  await page.route(availabilityEndpoint, (route) => route.fulfill({ status: 503 }));
   await closeDraft();
+  const failedAvailability = page.waitForResponse((response) =>
+    response.url() === availabilityEndpoint && response.status() === 503);
   await openDraft();
-  await prepare.waitFor();
+  await (await failedAvailability).finished();
+  const retryStatus = page.getByRole('button', { name: '연결 상태 다시 확인' });
+  await retryStatus.waitFor();
   await notes.fill('합성 방문 메모');
+  assert.equal(await submit.isDisabled(), true);
+  await page.unroute(availabilityEndpoint);
+  await retryStatus.click();
+  await prepare.waitFor();
   await prepare.click();
   await approvalLink.waitFor();
   await approveInNewTab(3);
@@ -149,7 +159,7 @@ try {
       ...Object.values(sessionStorage)].some((value) => value.includes('fixture-account-credential-only')),
   }));
   assert.deepEqual(state, { width: 390, scrollWidth: 390, containsCredential: false });
-  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false delayed_disconnect_preserved=true');
+  console.log('BLOG_OPENROUTER_MOBILE viewport=390 overflow_px=0 connected=true draft_editable=true disconnected=true credential_visible=false delayed_disconnect_preserved=true unknown_status_blocked=true');
 } finally {
   await context.close();
   await browser.close();

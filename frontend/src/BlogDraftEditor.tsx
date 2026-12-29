@@ -23,7 +23,7 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
   onExampleChange: (value: string) => void;
   onSignedOut: () => void;
   openRouter: boolean;
-  connected: boolean;
+  connected: boolean | null;
   onConnectionChange: (connected: boolean) => void;
 }) {
   const [notes, setNotes] = useState('');
@@ -33,7 +33,8 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
   const [generating, setGenerating] = useState(false);
   const [changingConnection, setChangingConnection] = useState(false);
   const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null);
-  const awaitingConnection = openRouter && !connected;
+  const connectionUnknown = connected === null;
+  const awaitingConnection = openRouter && connected !== true;
   const generationDisabled = generating || changingConnection || awaitingConnection;
   const request = useRef<AbortController | null>(null);
   const connectionRequest = useRef<AbortController | null>(null);
@@ -127,13 +128,18 @@ export function BlogDraftEditor({ campaignId, example, onExampleChange, onSigned
   return (
     <div className="blog-draft">
       {openRouter && <div className="blog-draft-fields">
-        <p className="muted">{connected ? 'OpenRouter에 연결됐어요.' :
-          'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
-        <button type="button" disabled={generating || changingConnection}
-          onClick={() => void changeConnection(connected ? 'disconnect' : 'prepare')}>
-          {connected ? 'OpenRouter 연결 해제' : authorizationUrl ? '새 승인 링크 받기' : 'OpenRouter 연결'}
-        </button>
-        {!connected && authorizationUrl && <>
+        <p className="muted">{connectionUnknown ? 'OpenRouter 연결 상태를 확인해 주세요.'
+          : connected ? 'OpenRouter에 연결됐어요.'
+          : 'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
+        {connectionUnknown
+          ? <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
+            연결 상태 다시 확인
+          </button>
+          : <button type="button" disabled={generating || changingConnection}
+            onClick={() => void changeConnection(connected ? 'disconnect' : 'prepare')}>
+            {connected ? 'OpenRouter 연결 해제' : authorizationUrl ? '새 승인 링크 받기' : 'OpenRouter 연결'}
+          </button>}
+        {connected === false && authorizationUrl && <>
           <a href={authorizationUrl} target="_blank" rel="noreferrer">새 탭에서 OpenRouter 승인</a>
           <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
             연결 확인
