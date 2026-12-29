@@ -1,5 +1,11 @@
 # 체험단 추출의 모델 라우팅
 
+## 사진의 첫 분석과 재분석
+
+첫 사진 분석은 `OPENAI_EXTRACTION_PHOTO_ECONOMY_MODEL`(기본 GPT-6 Luna)을 한 번 호출한다. 결과 확인 화면에서 **사진 재분석**을 누르면 처음 전송한 이미지와 작성일로 기존 `OPENAI_MODEL`(기본 GPT-5.4 mini)을 한 번 호출한다. 가린 사진은 가려진 바이트를 다시 보내며, 재분석 오류 시 편집 중인 초안을 유지한다. 첫 분석이 일시적으로 실패했을 때의 기존 재시도는 기본 사진 모델을 다시 호출한다.
+
+모델 호출 및 입력·캐시 입력·출력 토큰은 `photo_economy`와 `photo_quality` tier에서 따로 확인할 수 있다. 합성 공급자 응답과 브라우저에서 호출 분기와 초안 변경을 검증한다. 실제 사진 인식 품질, 사용량, 청구액은 측정하지 않았다. 아래의 사진 직행 설명과 수치는 당시 텍스트 라우팅 실험의 기준이다.
+
 ## 선택과 검증 기준
 
 같은 구조화 응답을 받을 때까지 모든 입력에 GPT-5.4 mini를 사용했다. 이미지, 모호한 날짜, 여러 문장이 섞인 공지는 기존 모델로 바로 보낸다. 캠페인 이름과 상태가 명시되고 날짜가 역할별 ISO 형식으로 주어진 짧은 텍스트만 GPT-6 Luna를 먼저 호출한다. GPT-5 nano는 종료됐고 GPT-5.4 nano도 종료가 예고됐다. Luna는 Responses API 구조화 출력을 지원하고 표준 토큰 단가가 기존 mini보다 낮다. [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [지원 종료 일정](https://developers.openai.com/api/docs/deprecations)
