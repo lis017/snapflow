@@ -348,7 +348,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
           stage === 'policy'
             ? 'Do not request routine approval for a protected file before publication. Report confirmed policy violations.'
             : 'On sensitive files, report confirmed bugs first. If the change is otherwise ready, request owner approval using id sensitive-change, severity 1, first protected path and line 1, with a matching finding.',
-          'P2: confirmed ordinary defect. P3: confirmed low-impact defect. Return an empty findings array if there are no confirmed defects.',
+          'P2: confirmed ordinary defect. P3: confirmed low-impact defect. Return an empty findings array when there are no confirmed defects and the protected-file approval instruction above does not apply.',
           'Set reviewed to false if you cannot review the supplied diff. Use an exact path from the schema enum and a positive candidate line number. Use a unique lowercase slug id for each distinct finding. Give evidence, impact and a concrete reproduction or code path.',
           'Set humanDecision to null for a fixable issue or uncertain evidence. Only propose a humanDecision for a P0/P1 finding that requires a product owner to resolve a genuine conflict, or whose safe repair is outside the permitted scope. Give this decision a stable lowercase slug id and the same path, line and severity as your finding.',
           'If previousObjection is null, there is no previous objection. Otherwise evaluate it before recommending a decision again.',
