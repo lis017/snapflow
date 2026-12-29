@@ -17,7 +17,7 @@ record ScheduleEvidence(List<Claim> claims) {
                     + "\\h*(?:[:：은는이가]\\h*)?(?:\\R\\h*)?" + DATE);
     private static final Pattern ALTERNATIVE = Pattern.compile("\\h*(?:또는|혹은|/|~|,)\\h*" + DATE);
     private static final Pattern VISIT_INSTRUCTION = Pattern.compile("(?<![0-9-])" + DATE
-            + "\\h*에(?:는|만)?\\h*(?:(?:꼭|반드시)\\h*)?방문(?:해\\h*주|하세요|하십시오|하시면)");
+            + "\\h*에(?:는|만)?\\h*(?:(?:꼭|반드시)\\h*)?방문(?:해\\h*주세요|하세요|하십시오)(?=\\h*(?:[.!?。\\r\\n]|$))");
     private static final Pattern REVIEW_BY = Pattern.compile("(?<![0-9-])" + DATE
             + "까지\\h*(?:리뷰|후기)(?:를|을)?\\h*(?:작성|제출|등록)");
 
@@ -46,7 +46,10 @@ record ScheduleEvidence(List<Claim> claims) {
             while (alternative.lookingAt() && !overlaps(claims, alternative.start(1), alternative.end(1))) {
                 int from = alternative.start(1);
                 int to = alternative.end(1);
-                if (label.announcement() && VISIT_INSTRUCTION.matcher(source).region(from, source.length()).lookingAt()) {
+                // Only a separate, affirmative single visit request can end an announcement list.
+                if (label.announcement() && alternative.start() == label.end()
+                        && source.substring(alternative.start(), from).strip().equals(",")
+                        && VISIT_INSTRUCTION.matcher(source).region(from, source.length()).lookingAt()) {
                     add(claims, source, Role.VISIT, from, to, reference);
                     break;
                 }
