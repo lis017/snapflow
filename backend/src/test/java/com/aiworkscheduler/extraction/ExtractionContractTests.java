@@ -121,6 +121,53 @@ class ExtractionContractTests {
     }
 
     @Test
+    void announcementDatesCannotSupportAVisitWithoutAnExplicitVisitLabel() throws Exception {
+        record Scenario(String label, String announcement, String visitLine, String expectedVisit) {}
+        var scenarios = List.of(
+                new Scenario("선정 발표일", "선정 발표일: 2026-12-20", "", null),
+                new Scenario("당첨 발표일", "당첨 발표일:\n2026-12-20", "", null),
+                new Scenario("announcement alternative", "선정 발표일: 2026-12-26 또는 2026-12-20", "", null),
+                new Scenario("announcement slash", "선정 발표일: 2026-12-26 / 2026-12-20", "", null),
+                new Scenario("announcement range", "당첨 발표일: 2026-12-26 ~ 2026-12-20", "", null),
+                new Scenario("announcement comma", "선정 발표일: 2026-12-26, 2026-12-20", "", null),
+                new Scenario("announcement before another field", "선정 발표일: 2026-12-26 또는 2026-12-20 리뷰 마감일: 내일", "", null),
+                new Scenario("comma before emphatic visit", "선정 발표일: 2026-12-26, 2026-12-20에 꼭 방문해 주세요.", "", "2026-12-20"),
+                new Scenario("prohibited visit", "선정 발표일: 2026-12-26, 2026-12-20에 방문하시면 안 됩니다.", "", null),
+                new Scenario("multiple possible visits", "선정 발표일: 2026-12-26, 2026-12-24 또는 2026-12-20에 방문해 주세요.", "", null),
+                new Scenario("visit after explicit announcement list", "선정 발표일: 2026-12-26 또는 2026-12-24, 2026-12-20에 방문해 주세요.", "", "2026-12-20"),
+                new Scenario("comma before visit", "선정 발표일: 2026-12-26, 2026-12-20에 방문해 주세요.", "", "2026-12-20"),
+                new Scenario("shared date", "당첨발표일: 2026-12-20", "\n방문일: 2026-12-20", "2026-12-20"),
+                new Scenario("distinct date", "선정발표일: 2026-12-26", "\n방문일: 2026-12-20", "2026-12-20")
+        );
+        var json = new ObjectMapper();
+        var envelope = json.readTree(fixture("responses-completed.json").getContentAsString(StandardCharsets.UTF_8));
+        var part = (ObjectNode) envelope.at("/output/0/content/0");
+        var proposed = (ObjectNode) json.readTree(part.path("text").asText());
+        proposed.putObject("visitDate").put("value", "2026-12-20").put("evidence", "2026-12-20");
+        proposed.putObject("reapplyDate").put("value", "2026-12-30").put("evidence", "2026-12-30");
+        part.put("text", proposed.toString());
+        provider.expect(ExpectedCount.times(scenarios.size()), requestTo(PROVIDER))
+                .andRespond(withSuccess(envelope.toString(), MediaType.APPLICATION_JSON));
+
+        var visits = new LinkedHashMap<String, String>();
+        var expectedVisits = new LinkedHashMap<String, String>();
+        for (var scenario : scenarios) {
+            String text = "가상 체험단 안내\n" + scenario.announcement() + scenario.visitLine()
+                    + "\n리뷰 마감일: 내일\n재지원 가능일: 2026-12-30";
+            var response = mvc.perform(multipart(ROUTE).param("text", text).param("referenceDate", "2026-12-21"))
+                    .andExpect(status().isOk())
+                    .andExpect(MockMvcResultMatchers.jsonPath("$.visitDate.evidence").value("2026-12-20"))
+                    .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"))
+                    .andExpect(MockMvcResultMatchers.jsonPath("$.reapplyDate.value").value("2026-12-30"))
+                    .andReturn().getResponse();
+            visits.put(scenario.label(), json.readTree(response.getContentAsByteArray()).at("/visitDate/value").textValue());
+            expectedVisits.put(scenario.label(), scenario.expectedVisit());
+        }
+        assertEquals(expectedVisits, visits);
+    }
+
+
+    @Test
     void structuredTextReturnsTheDraftWithoutReservingAProviderCall() throws Exception {
         mvc.perform(multipart(ROUTE).param("text",
                         fixture("structured-message.txt").getContentAsString(StandardCharsets.UTF_8)))
