@@ -40,7 +40,7 @@ class CampaignSearchTests {
     @Test
     void planParserRejectsUnboundedAndUnknownFilters() throws Exception {
         var json = new ObjectMapper().findAndRegisterModules();
-        var planner = new CampaignSearchPlanner(json, Clock.systemUTC(), false, "", "fixture");
+        var planner = new CampaignSearchPlanner(json, Clock.systemUTC(), false, "", "fixture", "");
         String plan = """
                 {"branches":[{"keyword":"카페","status":"SELECTED","dateField":"REVIEW","from":"2026-12-01","through":"2026-12-31"}]}
                 """;
@@ -75,12 +75,14 @@ class CampaignSearchTests {
         var request = replay.path("query").asText();
         var response = providerEnvelope(json, json.createObjectNode().set("branches", replay.path("branches")).toString());
         provider.expect(requestTo("https://api.openai.com/v1/responses"))
+                .andExpect(jsonPath("$.model").value("planner-model"))
                 .andExpect(jsonPath("$.store").value(replay.at("/providerRequest/store").asBoolean()))
                 .andExpect(jsonPath("$.input[1].content").value(request))
                 .andRespond(withSuccess(response.toString(), org.springframework.http.MediaType.APPLICATION_JSON));
         provider.expect(requestTo("https://api.openai.com/v1/responses"))
                 .andRespond(withStatus(HttpStatus.valueOf(replay.path("providerFailureStatus").asInt())));
-        var planner = new CampaignSearchPlanner(builder, json, Clock.systemUTC(), true, "fixture", "fixture");
+        var planner = new CampaignSearchPlanner(builder, json, Clock.systemUTC(), true, "fixture",
+                "legacy", " planner-model ");
         var planned = json.convertValue(replay.path("branches"), new com.fasterxml.jackson.core.type.TypeReference<List<CampaignSearch.Branch>>() {});
         var account = mock(com.aiworkscheduler.account.AccountPrincipal.class);
         when(account.id()).thenReturn(7L);

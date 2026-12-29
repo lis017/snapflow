@@ -49,7 +49,9 @@ class OpenAiExtraction {
     private final RestClient client;
     private final ObjectMapper json;
     private final String apiKey;
-    private final String model;
+    private final String textModel;
+    private final String imageModel;
+    private final String blogDraftModel;
     private final String economyModel;
     private final boolean structuredText;
     private final MeterRegistry meters;
@@ -58,15 +60,24 @@ class OpenAiExtraction {
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
+                     @Value("${app.extraction.text-model:}") String textModel,
+                     @Value("${app.extraction.image-model:}") String imageModel,
                      @Value("${app.extraction.economy-model:}") String economyModel,
                      @Value("${app.extraction.structured-text:true}") boolean structuredText, MeterRegistry meters) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
-        this.model = model;
+        this.textModel = textModel.isBlank() ? model : textModel.strip();
+        this.imageModel = imageModel.isBlank() ? model : imageModel.strip();
+        this.blogDraftModel = model;
         this.economyModel = economyModel;
         this.structuredText = structuredText;
         this.meters = meters;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model,
+                     String economyModel, boolean structuredText, MeterRegistry meters) {
+        this(builder, json, apiKey, model, "", "", economyModel, structuredText, meters);
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
@@ -84,7 +95,7 @@ class OpenAiExtraction {
 
     Draft extract(String text, MultipartFile image, LocalDate reference, Runnable reserveCall) {
         if (!isConfigured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-        boolean useEconomy = !economyModel.isBlank() && !economyModel.equals(model);
+        boolean useEconomy = text != null && !economyModel.isBlank() && !economyModel.equals(textModel);
         var evidence = structuredText || useEconomy ? RoutingEvidence.fromText(text) : null;
         if (structuredText && evidence != null) {
             Draft draft = evidence.localDraft(text, reference);
@@ -113,7 +124,7 @@ class OpenAiExtraction {
                 meters.counter("snapflow.extraction.fallback", "reason", "invalid_result").increment();
             }
         }
-        return decode(request(content, model, "primary", reserveCall), text, reference);
+        return decode(request(content, text == null ? imageModel : textModel, "primary", reserveCall), text, reference);
     }
 
     private static boolean retryableResult(JsonNode envelope) {
@@ -129,7 +140,7 @@ class OpenAiExtraction {
 
     String generateStructuredText(String instructions, String input, Map<String, Object> format, Runnable reserveCall) {
         var content = List.of(Map.of("type", "input_text", "text", input));
-        return outputText(request(content, model, "blog_draft", instructions, format, reserveCall));
+        return outputText(request(content, blogDraftModel, "blog_draft", instructions, format, reserveCall));
     }
 
     private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier,

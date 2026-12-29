@@ -193,6 +193,49 @@ class ExtractionContractTests {
     }
 
     @Test
+    void imageOverrideDoesNotFallBackAndRetryUsesOnlyTheImageModel() throws Exception {
+        var builder = RestClient.builder();
+        var calls = MockRestServiceServer.bindTo(builder).build();
+        var extraction = new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "legacy",
+                "text-model", " image-model ", "economy-model", true, meters);
+        var app = MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, quota))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+
+        calls.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("image-model"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        calls.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("image-model"))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+
+        app.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isBadGateway());
+        app.perform(multipart(ROUTE).file(sampleImage()).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+        calls.verify();
+        verify(quota, times(2)).reserve(41L);
+    }
+
+    @Test
+    void textOverrideDoesNotDuplicateTheSameEconomyModelAndKeepsLocalFastPath() throws Exception {
+        var builder = RestClient.builder();
+        var calls = MockRestServiceServer.bindTo(builder).build();
+        var extraction = new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "legacy",
+                "text-model", " ", "text-model", true, meters);
+        var app = MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, quota))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        app.perform(multipart(ROUTE).param("text",
+                        fixture("structured-message.txt").getContentAsString(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk());
+        verifyNoInteractions(quota);
+        calls.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("text-model"))
+                .andExpect(jsonPath("$.max_output_tokens").value(900))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+        app.perform(multipart(ROUTE).param("text", source).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk());
+        calls.verify();
+        verify(quota).reserve(41L);
+    }
+
+    @Test
     void invalidRequestsDoNotCallProvider() throws Exception {
         mvc.perform(multipart(ROUTE)).andExpect(status().isBadRequest());
         mvc.perform(multipart(ROUTE).file(sampleImage()).param("text", source)).andExpect(status().isBadRequest());

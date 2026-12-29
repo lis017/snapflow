@@ -51,8 +51,14 @@ class CampaignSearchPlanner {
     CampaignSearchPlanner(ObjectMapper json, Clock clock,
                           @Value("${app.campaign.search.planner-enabled:false}") boolean enabled,
                           @Value("${app.extraction.api-key:}") String key,
-                          @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model) {
-        this(RestClient.builder().requestFactory(transport()), json, clock, enabled, key, model);
+                          @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
+                          @Value("${app.campaign.search.planner-model:}") String plannerModel) {
+        this(RestClient.builder().requestFactory(transport()), json, clock, enabled, key, model, plannerModel);
+    }
+
+    CampaignSearchPlanner(RestClient.Builder builder, ObjectMapper json, Clock clock, boolean enabled, String key,
+                          String model, String plannerModel) {
+        this(builder, json, clock, enabled, key, plannerModel.isBlank() ? model : plannerModel.strip());
     }
 
     private static JdkClientHttpRequestFactory transport() {
