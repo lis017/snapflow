@@ -54,10 +54,10 @@ function structuredObservations(note) {
   if (!['survey', 'interview'].includes(note.type)) return [];
   const observations = [];
   let line = 0;
-  for (const match of note.text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
+  for (const match of note.text.matchAll(/[^\r\n\u0085\u2028\u2029]*(?:\r\n|[\r\n\u0085\u2028\u2029]|$)/g)) {
     if (!match[0]) break;
     line++;
-    const row = match[0].replace(/[\r\n]+$/, '');
+    const row = match[0].replace(/[\r\n\u0085\u2028\u2029]+$/, '');
     const speaker = /^(응답자|참여자|답변)[ \t]*[:：][ \t]*/.exec(row);
     if (note.type === 'interview' && !speaker) continue;
     const content = row.slice(speaker?.[0].length ?? 0);
@@ -79,7 +79,7 @@ function approvedSources(sources) {
   for (const source of sources) {
     if (typeof source?.id !== 'string' || !sourceId.test(source.id) || ids.has(source.id)) throw new Error('SOURCE_ID_INVALID');
     ids.add(source.id);
-    if (source.approved !== true || !safeText(source.text, 6, 180) || /[\r\n]/.test(source.text) ||
+    if (source.approved !== true || !safeText(source.text, 6, 180) || /[\r\n\u0085\u2028\u2029]/.test(source.text) ||
         !Array.isArray(source.keywords) || source.keywords.length < 1 || source.keywords.length > 8) continue;
     const keywords = [...new Set(source.keywords.filter(key => safeText(key, 2, 30))
       .map(key => normalize(key.trim())).filter(key => normalize(source.text).includes(key)))];
@@ -102,8 +102,8 @@ function findSources(purpose, evidence, sources) {
 function verifyEvidence(evidence, id, text) {
   return evidence?.sourceId === id && Number.isInteger(evidence.start) && Number.isInteger(evidence.end) &&
     evidence.start >= 0 && evidence.start < evidence.end && evidence.end <= text.length &&
-    !/[\r\n]/.test(evidence.quote) && text.slice(evidence.start, evidence.end) === evidence.quote &&
-    evidence.line === text.slice(0, evidence.start).split(/\r\n|\r|\n/).length;
+    !/[\r\n\u0085\u2028\u2029]/.test(evidence.quote) && text.slice(evidence.start, evidence.end) === evidence.quote &&
+    evidence.line === text.slice(0, evidence.start).split(/\r\n|[\r\n\u0085\u2028\u2029]/).length;
 }
 
 function reviewFinding(note, observations, selected, sources) {

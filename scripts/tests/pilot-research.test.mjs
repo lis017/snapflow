@@ -264,6 +264,9 @@ test('checks late interview evidence, reports segment limits and validates sourc
     assert.equal(held.data.receipts[0].step, 'segment-limit');
     const control = await execute(session([{ ...later, text: '참여자: 일정' + String.fromCharCode(1) }]));
     assert.equal(control.data.receipts[0].step, 'redaction');
+    const mixedSpeakers = { ...later, text: '참여자: 잘 모르겠습니다.\u2028진행자: 일정 변경은 불편했나요?' };
+    const unrelated = await execute(session([mixedSpeakers]));
+    assert.equal(unrelated.data.receipts[0].step, 'guide');
     const invalid = await execute(session([later], [{ ...session([]).sources[0], id: ['guide-1'] }]));
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /SOURCE_ID_INVALID/);
