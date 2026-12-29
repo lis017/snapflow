@@ -227,7 +227,7 @@ class ModelRoutingReplayTests {
     }
 
     @Test
-    void imageBypassesEconomyAndUsageIsCountedOnce() throws Exception {
+    void imageUsesPhotoEconomyAndUsageIsCountedOnce() throws Exception {
         var builder = RestClient.builder();
         var provider = MockRestServiceServer.bindTo(builder).build();
         var meters = new SimpleMeterRegistry();
@@ -236,7 +236,7 @@ class ModelRoutingReplayTests {
         body.putObject("usage").put("input_tokens", 100).put("output_tokens", 40)
                 .putObject("input_tokens_details").put("cached_tokens", 20);
         provider.expect(requestTo("https://api.openai.com/v1/responses"))
-                .andExpect(jsonPath("$.model").value(PRIMARY))
+                .andExpect(jsonPath("$.model").value("gpt-6-luna"))
                 .andExpect(jsonPath("$.input[0].content[1].type").value("input_image"))
                 .andRespond(withSuccess(JSON.writeValueAsString(body), MediaType.APPLICATION_JSON));
         var bytes = new ByteArrayOutputStream();
@@ -245,10 +245,10 @@ class ModelRoutingReplayTests {
         var extraction = new OpenAiExtraction(builder, JSON, "fixture-key", PRIMARY, ECONOMY, true, meters);
         assertGold(sample, extraction.extract(null, image, REFERENCE, () -> {}));
         assertEquals(0, calls(meters, "economy"));
-        assertEquals(1, calls(meters, "primary"));
-        assertEquals(100, meters.get("snapflow.extraction.provider.tokens").tags("tier", "primary", "kind", "input").counter().count());
-        assertEquals(40, meters.get("snapflow.extraction.provider.tokens").tags("tier", "primary", "kind", "output").counter().count());
-        assertEquals(20, meters.get("snapflow.extraction.provider.tokens").tags("tier", "primary", "kind", "cached_input").counter().count());
+        assertEquals(1, calls(meters, "photo_economy"));
+        assertEquals(100, meters.get("snapflow.extraction.provider.tokens").tags("tier", "photo_economy", "kind", "input").counter().count());
+        assertEquals(40, meters.get("snapflow.extraction.provider.tokens").tags("tier", "photo_economy", "kind", "output").counter().count());
+        assertEquals(20, meters.get("snapflow.extraction.provider.tokens").tags("tier", "photo_economy", "kind", "cached_input").counter().count());
         provider.verify();
     }
 

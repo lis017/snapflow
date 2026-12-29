@@ -8,6 +8,8 @@ const unavailableMessages = {
   quota_exhausted: 'AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.',
   failed: '지금은 AI 분석 가능 여부를 확인할 수 없습니다. 직접 등록할 수 있습니다.',
 };
+export type PhotoAnalysisInput = { image: File; referenceDate: string };
+
 type Availability = 'checking' | 'ready' | keyof typeof unavailableMessages;
 
 function drawScreenshot(canvas: HTMLCanvasElement, image: ImageBitmap) {
@@ -114,7 +116,7 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
 }
 
 export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
-  onDraft: (draft: Draft, source: 'cloud' | 'device') => void;
+  onDraft: (draft: Draft, source: 'cloud' | 'device', photo?: PhotoAnalysisInput) => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
@@ -203,7 +205,11 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
       const draft = await api<Draft>('/campaigns/extract', {
         method: 'POST', body: data, signal: request.signal,
       }, prepared?.token);
-      if (!request.signal.aborted) onDraft(draft, 'cloud');
+      if (!request.signal.aborted) {
+        const image = data.get('image');
+        const photoInput = image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined;
+        onDraft(draft, 'cloud', photoInput);
+      }
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
