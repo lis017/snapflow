@@ -27,6 +27,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SchedulerApplicationTests {
 
+    @Test
+    void searchAnswerRequiresAnAccountAndIsDisabledByDefault() throws Exception {
+        mvc.perform(get("/api/campaigns/search-answer/availability")).andExpect(status().isUnauthorized());
+        var session = signUpAndLogin("search-answer@example.test");
+        mvc.perform(get("/api/campaigns/search-answer/availability").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+        mvc.perform(multipart("/api/campaigns/search-answer").session(session).param("question", "합성 질문")
+                .param("consent", "true")).andExpect(status().isForbidden());
+        mvc.perform(write(multipart("/api/campaigns/search-answer").param("question", "합성 질문")
+                .param("consent", "true"), session)).andExpect(status().isServiceUnavailable());
+    }
+
+
     private static final String PASSWORD = "test-passphrase-2026";
 
     @Autowired MockMvc mvc;
@@ -492,6 +505,21 @@ class SchedulerApplicationTests {
         return (MockHttpSession) mvc.perform(write(post("/api/auth/login"), new MockHttpSession())
                 .param("email", email).param("password", password))
                 .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
+    }
+
+    @Test
+    void blogDraftDefaultsToDisabledForASavedCampaign() throws Exception {
+        var session = signUpAndLogin("blog-default@example.test");
+        var created = mvc.perform(write(post("/api/campaigns"), session).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"synthetic campaign\",\"status\":\"SELECTED\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(created).path("id").asLong();
+        mvc.perform(get("/api/campaigns/blog-draft/availability").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+        mvc.perform(write(post("/api/campaigns/" + id + "/blog-draft"), session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"styleExample\":\"synthetic style\",\"visitNotes\":\"synthetic observation\"}"))
+                .andExpect(status().isServiceUnavailable());
     }
 
     private MockHttpSession signUpAndLogin(String email) throws Exception {

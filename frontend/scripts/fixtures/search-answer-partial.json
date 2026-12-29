@@ -1,0 +1,8 @@
+{
+  "status": "partial",
+  "sections": [{"text":"합성 관리법","sourceIds":[1]}],
+  "sources": [
+    {"id":1,"kind":"web","title":"합성 관리법 출처","url":"https://example.test/web","imageUrl":"","snippet":"토양 표면이 마르면 물을 주세요."},
+    {"id":2,"kind":"image","title":"합성 근거","url":"https://example.test/source","imageUrl":"https://example.test/photo","snippet":""}
+  ]
+}

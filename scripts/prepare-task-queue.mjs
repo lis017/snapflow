@@ -225,8 +225,8 @@ const args = process.argv.slice(2);
 const hasTrustedBase = args[0] === '--trusted-base';
 const trustedBase = hasTrustedBase ? args.splice(0, 2)[1] : undefined;
 const planOnly = args[0] === '--plan';
-const [manifest, output, ...extra] = planOnly ? args.slice(1) : args;
-if ((hasTrustedBase && !shaPattern.test(trustedBase ?? '')) || !manifest || (planOnly ? output !== undefined : !output || extra.length)) {
+const [manifest, output, mode, ...extra] = planOnly ? args.slice(1) : args;
+if ((hasTrustedBase && !shaPattern.test(trustedBase ?? '')) || !manifest || (planOnly ? output !== undefined : !output || (mode !== undefined && mode !== '--run') || extra.length)) {
   console.error('Usage: node scripts/prepare-task-queue.mjs [--trusted-base SHA] [--plan] MANIFEST [EXISTING_OUTPUT_PARENT]');
   process.exitCode = 2;
 } else {
@@ -234,7 +234,20 @@ if ((hasTrustedBase && !shaPattern.test(trustedBase ?? '')) || !manifest || (pla
     const repo = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel'));
     const foldsCase = usesCaseInsensitivePaths(repo);
     const batch = readBatch(manifest, repo, trustedBase, foldsCase);
-    console.log(JSON.stringify(planOnly ? preview(batch, foldsCase) : prepareBatch(batch, repo, output), null, 2));
+    if (planOnly) {
+      console.log(JSON.stringify(preview(batch, foldsCase), null, 2));
+    } else {
+      const prepared = prepareBatch(batch, repo, output);
+      console.log(JSON.stringify(prepared, null, 2));
+      if (mode === '--run') {
+        const runner = fileURLToPath(new URL('./run-task-queue.mjs', import.meta.url));
+        const result = spawnSync(process.execPath, [runner, prepared.queue, '2', '3600'], {
+          stdio: 'inherit', windowsHide: true,
+        });
+        if (result.error) throw result.error;
+        process.exitCode = result.status ?? 1;
+      }
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

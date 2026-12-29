@@ -51,6 +51,7 @@ class OpenAiExtraction {
     private final String apiKey;
     private final String model;
     private final String economyModel;
+    private final String photoEconomyModel;
     private final boolean structuredText;
     private final MeterRegistry meters;
 
@@ -59,14 +60,21 @@ class OpenAiExtraction {
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
                      @Value("${app.extraction.economy-model:}") String economyModel,
+                     @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel,
                      @Value("${app.extraction.structured-text:true}") boolean structuredText, MeterRegistry meters) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
         this.economyModel = economyModel;
+        this.photoEconomyModel = photoEconomyModel;
         this.structuredText = structuredText;
         this.meters = meters;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model,
+                     String economyModel, boolean structuredText, MeterRegistry meters) {
+        this(builder, json, apiKey, model, economyModel, "gpt-6-luna", structuredText, meters);
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
@@ -83,6 +91,10 @@ class OpenAiExtraction {
     }
 
     Draft extract(String text, MultipartFile image, LocalDate reference, Runnable reserveCall) {
+        return extract(text, image, reference, false, reserveCall);
+    }
+
+    Draft extract(String text, MultipartFile image, LocalDate reference, boolean reanalyze, Runnable reserveCall) {
         if (!isConfigured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         boolean useEconomy = !economyModel.isBlank() && !economyModel.equals(model);
         var evidence = structuredText || useEconomy ? RoutingEvidence.fromText(text) : null;
@@ -100,6 +112,9 @@ class OpenAiExtraction {
             content.add(Map.of("type", "input_text", "text", text));
         } else {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
+            return reanalyze
+                    ? decode(request(content, model, "photo_quality", reserveCall), null, reference)
+                    : decode(request(content, photoEconomyModel, "photo_economy", reserveCall), null, reference);
         }
         if (useEconomy && evidence != null) {
             // Transport failures and refusals keep their existing behavior. Only invalid results get a second attempt.
@@ -124,16 +139,26 @@ class OpenAiExtraction {
     }
 
     private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier, Runnable reserveCall) {
+        return request(content, selectedModel, tier, INSTRUCTIONS, FORMAT, reserveCall);
+    }
+
+    String generateStructuredText(String instructions, String input, Map<String, Object> format, Runnable reserveCall) {
+        var content = List.of(Map.of("type", "input_text", "text", input));
+        return outputText(request(content, model, "blog_draft", instructions, format, reserveCall));
+    }
+
+    private JsonNode request(List<Map<String, String>> content, String selectedModel, String tier,
+                             String instructions, Map<String, Object> format, Runnable reserveCall) {
         boolean economy = tier.equals("economy");
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", selectedModel,
                 "store", false,
-                "instructions", INSTRUCTIONS,
+                "instructions", instructions,
                 "max_output_tokens", economy ? 384 : 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
-                "text", Map.of("format", FORMAT)
+                "text", Map.of("format", format)
         ));
-        if (economy) request.put("reasoning", Map.of("effort", "none"));
+        if (economy || tier.equals("photo_economy")) request.put("reasoning", Map.of("effort", "none"));
 
         reserveCall.run();
         meters.counter("snapflow.extraction.provider.calls", "tier", tier).increment();
@@ -155,11 +180,15 @@ class OpenAiExtraction {
     private Draft decode(JsonNode envelope, String text, LocalDate reference) {
         try {
             String output = outputText(envelope);
-            JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
+            JsonNode result = readResult(output);
             return Draft.from(result, text, reference);
         } catch (JsonProcessingException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
+    }
+
+    JsonNode readResult(String output) throws JsonProcessingException {
+        return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
     }
 
     private void recordUsage(JsonNode envelope, String tier) {
