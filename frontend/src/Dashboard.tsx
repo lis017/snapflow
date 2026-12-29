@@ -1,5 +1,6 @@
 import { lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage, statusLabels, type Campaign, type CampaignInput, type Draft, type DraftField, type Status } from './api';
+import type { SubmittedPhoto } from './ExtractionForm';
 import { DeferredScreen } from './DeferredScreen';
 import { ReminderInquiry } from './ReminderInquiry';
 import { BlogDraftEditor } from './BlogDraftEditor';
@@ -17,10 +18,13 @@ function Evidence({ field }: { field?: DraftField }) {
   return <span className="field-evidence">{field.value ? '근거' : '확인 필요'} · {field.evidence}</span>;
 }
 
-function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
+type ReviewedDraft = Draft & { photo?: SubmittedPhoto };
+
+function CampaignForm({ campaign, draft, onSuccess, onReanalyzed, onCancel, onSignedOut }: {
   campaign: Campaign | null;
-  draft: Draft | null;
+  draft: ReviewedDraft | null;
   onSuccess: (campaign: Campaign) => void;
+  onReanalyzed: (draft: Draft) => void;
   onCancel: () => void;
   onSignedOut: () => void;
 }) {
@@ -29,16 +33,42 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const inFlight = useRef(false);
   const registrationKey = useRef<string | null>(null);
+  const reanalysis = useRef<AbortController | null>(null);
+  const [reanalyzing, setReanalyzing] = useState(false);
+  useEffect(() => () => reanalysis.current?.abort(), []);
 
   useLayoutEffect(() => {
-    if (!campaign || draft || !editorHeading.current) return;
+    if ((!campaign && !draft) || !editorHeading.current) return;
     editorHeading.current.focus({ preventScroll: true });
     editorHeading.current.scrollIntoView({ block: 'start' });
   }, [campaign, draft]);
 
+  async function reanalyzePhoto() {
+    if (!draft?.photo || campaign || inFlight.current || reanalysis.current) return;
+    const request = new AbortController();
+    reanalysis.current = request;
+    setReanalyzing(true);
+    setError('');
+    const data = new FormData();
+    data.set('image', draft.photo.image);
+    if (draft.photo.referenceDate) data.set('referenceDate', draft.photo.referenceDate);
+    data.set('reanalyze', 'true');
+    try {
+      const next = await api<Draft>('/campaigns/extract', { method: 'POST', body: data, signal: request.signal });
+      if (!request.signal.aborted) onReanalyzed(next);
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setError('사진을 재분석하지 못했습니다. 현재 초안을 수정하거나 다시 시도할 수 있습니다.');
+    } finally {
+      reanalysis.current = null;
+      if (!request.signal.aborted) setReanalyzing(false);
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || reanalysis.current) return;
     const form = new FormData(event.currentTarget);
     const payload: CampaignInput = {
       name: String(form.get('name')).trim(),
@@ -76,10 +106,10 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
 
   return (
     <section className="panel" aria-labelledby="editor-title">
-      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign && !draft ? -1 : undefined}>{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
+      <h2 id="editor-title" ref={editorHeading} tabIndex={campaign || draft ? -1 : undefined}>{draft ? 'AI 초안 확인' : campaign ? '체험단 수정' : '체험단 등록'}</h2>
       {draft && <p className="muted draft-note">원문과 비교해 필요한 값을 수정한 뒤 저장하세요.</p>}
       <form onSubmit={save}>
-        <div className="form-grid">
+        <div className="form-grid" inert={reanalyzing}>
           <div className="field">
             <label htmlFor="campaign-name">체험단 이름</label>
             <input id="campaign-name" name="name" defaultValue={draft?.name.value ?? campaign?.name ?? ''} required maxLength={150} />
@@ -110,8 +140,14 @@ function CampaignForm({ campaign, draft, onSuccess, onCancel, onSignedOut }: {
           </div>
         </div>
         {error && <p role="alert" className="error">{error}</p>}
+        {draft?.photo && !campaign && <p id="photo-reanalysis-note" className="muted">
+          분석 결과가 다르면 사진을 재분석할 수 있습니다. 성공하면 입력값을 새 초안으로 바꿉니다.
+        </p>}
+        {reanalyzing && <p role="status">사진 재분석 중…</p>}
         <div className="actions">
-          <button className="primary" disabled={busy}>{busy ? '저장 중…' : '저장'}</button>
+          <button className="primary" disabled={busy || reanalyzing}>{busy ? '저장 중…' : '저장'}</button>
+          {draft?.photo && !campaign && <button type="button" disabled={busy || reanalyzing}
+            aria-describedby="photo-reanalysis-note" onClick={() => { void reanalyzePhoto(); }}>사진 재분석</button>}
           <button type="button" disabled={busy} onClick={onCancel}>취소</button>
         </div>
       </form>
@@ -129,7 +165,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [extracting, setExtracting] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<ReviewedDraft | null>(null);
+  const [draftRevision, setDraftRevision] = useState(0);
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [loading, setLoading] = useState(true);
@@ -230,8 +267,8 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next) => {
-            setDraft(next);
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, photo) => {
+            setDraft({ ...next, photo });
             setExtracting(false);
             setEditor('new');
           }} onManual={() => { setExtracting(false); setEditor('new'); }}
@@ -242,8 +279,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               {match.name} 수정 · {statusLabels[match.status]}{match.visitDate ? ' · ' + match.visitDate : ''}
             </button>)}
           </section>}
-          {editor && <CampaignForm key={editor === 'new' ? 'new' : editor.id}
+          {editor && <CampaignForm key={editor === 'new' ? `new:${draftRevision}` : editor.id}
             campaign={editor === 'new' ? null : editor} draft={draft} onSuccess={saved}
+            onReanalyzed={(next) => { setDraft(next); setDraftRevision(value => value + 1); }}
             onCancel={() => { setEditor(null); setDraft(null); }} onSignedOut={onSignedOut} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {

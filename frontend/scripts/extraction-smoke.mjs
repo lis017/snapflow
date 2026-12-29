@@ -103,6 +103,36 @@ try {
       Array.from(context.getImageData(10, 10, 1, 1).data)];
   }, submitted);
   assert.deepEqual(pixels, [[0, 0, 0, 255], [255, 255, 255, 255]]);
+  const initialSubmission = submitted;
+  const input = page.getByLabel('체험단 이름', { exact: true });
+  await input.fill('편집 중인 이름');
+  let reanalysisCalls = 0;
+  const reanalyzedName = '사진 재분석 결과';
+  await page.route('**/api/campaigns/extract', async route => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    const initial = await new Response(Buffer.from(initialSubmission.base64, 'base64'), {
+      headers: { 'Content-Type': initialSubmission.contentType },
+    }).formData();
+    assert.equal(initial.has('reanalyze'), false);
+    assert.equal(form.get('reanalyze'), 'true');
+    assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()), Buffer.from(await initial.get('image').arrayBuffer()));
+    reanalysisCalls++;
+    if (reanalysisCalls === 1) await route.fulfill({ status: 502 });
+    else await route.fulfill({ json: { ...draft, name: { value: reanalyzedName, evidence: reanalyzedName } } });
+  }, { times: 2 });
+  const reanalyze = page.getByRole('button', { name: '사진 재분석', exact: true });
+  await reanalyze.click();
+  await page.getByRole('alert').filter({ hasText: '사진을 재분석하지 못했습니다' }).waitFor();
+  assert.equal(await input.inputValue(), '편집 중인 이름');
+  await reanalyze.click();
+  await page.waitForFunction(name => document.querySelector('#campaign-name')?.value === name, reanalyzedName);
+  assert.equal(await reanalyze.count(), 0);
+  assert.equal(reanalysisCalls, 2);
+  console.log('Pilot photo reanalysis passed: same masked image, failed edit preserved, explicit success');
+
   await page.getByRole('button', { name: '취소', exact: true }).click();
 
   await page.unroute('**/api/campaigns/extract');

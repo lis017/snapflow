@@ -83,8 +83,35 @@ class ExtractionContractTests {
     }
 
     @Test
+    void screenshotUsesPrimaryOnlyOnExplicitReanalysis() throws Exception {
+        var image = sampleImage();
+        var url = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(image.getBytes());
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("gpt-6-luna"))
+                .andExpect(jsonPath("$.reasoning.effort").value("none"))
+                .andExpect(jsonPath("$.input[0].content[1].image_url").value(url))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("gpt-6-luna"))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("fixture-model"))
+                .andExpect(jsonPath("$.input[0].content[0].text").value("Message reference date: 2026-12-21"))
+                .andExpect(jsonPath("$.input[0].content[1].image_url").value(url))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+
+        mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isBadGateway());
+        mvc.perform(multipart(ROUTE).file(image).param("referenceDate", "2026-12-21")).andExpect(status().isOk());
+        mvc.perform(multipart(ROUTE).file(image).param("referenceDate", "2026-12-21").param("reanalyze", "true"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+    }
+
+    @Test
     void invalidRequestsDoNotCallProvider() throws Exception {
         mvc.perform(multipart(ROUTE)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(ROUTE).param("text", source).param("reanalyze", "true"))
+                .andExpect(status().isBadRequest());
         mvc.perform(multipart(ROUTE).file(sampleImage()).param("text", source)).andExpect(status().isBadRequest());
         var fakeImage = new MockMultipartFile("image", "fake.png", "image/png", new byte[]{1, 2, 3});
         mvc.perform(multipart(ROUTE).file(fakeImage)).andExpect(status().isUnsupportedMediaType());
