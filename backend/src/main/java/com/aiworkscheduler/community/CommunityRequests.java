@@ -94,8 +94,8 @@ class CommunityRequests {
     enum Origin { ACCOUNT, OPERATOR, PILOT }
 
     record Submission(
-            @NotBlank @Pattern(regexp = "(?sU).*\\S.*") @Size(max = 100) String title,
-            @NotBlank @Pattern(regexp = "(?sU).*\\S.*") @Size(max = 2000) String body) {}
+            @NotBlank @Pattern(regexp = "(?sU).*[^\\s\\p{Cf}].*") @Size(max = 100) String title,
+            @NotBlank @Pattern(regexp = "(?sU).*[^\\s\\p{Cf}].*") @Size(max = 2000) String body) {}
 
     record Entry(long id, String title, String body, Origin origin, Instant createdAt) {}
 
