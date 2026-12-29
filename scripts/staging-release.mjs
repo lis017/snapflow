@@ -214,7 +214,8 @@ if (mode === 'k8s-compare' && target && expectedRelease && extraArgs.length === 
   const url = new URL(target);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Use a public HTTPS URL.');
   await compareKubernetes(url, expectedRelease, extraArgs[0]);
-} else if (['check', 'watch'].includes(mode) && target && !extraArgs.length) {
+} else if (['check', 'watch', 'monitor'].includes(mode) && target && !extraArgs.length &&
+           (mode !== 'monitor' || !expectedRelease)) {
   const url = new URL(target);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) base URL.');
   const retryNetwork = mode === 'check' && process.env.SMOKE_RETRY_NETWORK === 'true';
@@ -224,6 +225,9 @@ if (mode === 'k8s-compare' && target && expectedRelease && extraArgs.length === 
     while (true) {
       try {
         const result = await probe(url);
+          if (mode === 'monitor' && !/^[a-f0-9]{40}$/.test(result.release ?? '')) {
+            throw new Error('Release marker must be a full Git commit SHA');
+          }
         if (expectedRelease && result.release !== expectedRelease) {
           throw new Error('Expected release ' + expectedRelease + ', received ' + (result.release ?? 'none'));
         }
@@ -244,7 +248,7 @@ if (mode === 'k8s-compare' && target && expectedRelease && extraArgs.length === 
         break;
       }
     }
-    if (mode === 'check' || process.exitCode) break;
+    if (mode !== 'watch' || process.exitCode) break;
     await wait(5000);
   }
 } else if (['drill', 'compare'].includes(mode) && !target) {
@@ -331,7 +335,7 @@ if (mode === 'k8s-compare' && target && expectedRelease && extraArgs.length === 
     await stop();
   }
 } else {
-  console.error('Usage: node scripts/staging-release.mjs drill | compare | (check|watch) BASE_URL [EXPECTED_RELEASE]');
+  console.error('Usage: node scripts/staging-release.mjs drill | compare | (check|watch) BASE_URL [EXPECTED_RELEASE] | monitor BASE_URL');
   console.error('       node scripts/staging-release.mjs k8s-compare HTTPS_URL IMAGE_REPOSITORY NAMESPACE');
   process.exitCode = 2;
 }
