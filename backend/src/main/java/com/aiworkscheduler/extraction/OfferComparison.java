@@ -177,12 +177,9 @@ class OfferComparison {
                         String nextLine = normalizedValue(following.group());
                         var timeLabel = DEADLINE_TIME_LABEL.matcher(nextLine);
                         boolean explicitTime = timeLabel.lookingAt();
-                        if (!explicitTime) {
-                            String nextLabel = LABEL_PREFIX.matcher(clean(following.group())).replaceFirst("");
-                            if (DEADLINE.matcher(nextLabel).lookingAt()) break;
-                            if (followingIndex != index + 1 || hasTime || !TIME_LINE.matcher(nextLine).lookingAt()) {
-                                continue;
-                            }
+                        if (!explicitTime && (followingIndex != index + 1 || hasTime
+                                || !TIME_LINE.matcher(nextLine).lookingAt())) {
+                            break;
                         }
                         if (hasTime) {
                             T previousValue = normalize.apply(valueText);
