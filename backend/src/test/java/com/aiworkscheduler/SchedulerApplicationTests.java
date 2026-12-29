@@ -484,6 +484,28 @@ class SchedulerApplicationTests {
                 .contentType(MediaType.APPLICATION_JSON).content(explicitTimeLabel))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+        var unrelatedBareTime = fixture.replace("2026-12-31", "2026-12-31 18:00\\n19:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(unrelatedBareTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        var conflictingExplicitTime = fixture.replace("2026-12-31", "2026-12-31 18:00\\n마감 시간: 19:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(conflictingExplicitTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence[1].quote")
+                        .value("신청 마감일: 2026-12-31 18:00\n마감 시간: 19:00"));
+
+        var invalidExplicitTime = fixture.replace("2026-12-31", "2026-12-31\\n마감 시간: 미정");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(invalidExplicitTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence[0].quote")
+                        .value("신청 마감일: 2026-12-31\n마감 시간: 미정"));
+
         var copiedNestedLabel = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건 / 본인 부\u200B담금: 5,000원");
         mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
                 .contentType(MediaType.APPLICATION_JSON).content(copiedNestedLabel))

@@ -172,10 +172,10 @@ class OfferComparison {
                     boolean explicitTime = timeLabel.lookingAt();
                     String time = explicitTime ? nextLine.substring(timeLabel.end()) : nextLine;
                     int timeSeparator = deadline.indexOf(' ');
-                    if (timeSeparator < 0 && TIME_LINE.matcher(time).lookingAt()) {
+                    if (timeSeparator < 0 && (explicitTime || TIME_LINE.matcher(time).lookingAt())) {
                         valueText += " " + time;
                         evidenceEnd = following.end();
-                    } else if (timeSeparator >= 0 && (explicitTime || TIME_LINE.matcher(time).lookingAt())) {
+                    } else if (timeSeparator >= 0 && explicitTime) {
                         var inlineEvidence = new Evidence(line, original.start(), original.end());
                         choices.putIfAbsent(normalize.apply(valueText), inlineEvidence);
                         valueText = deadline.substring(0, timeSeparator) + " " + time;
