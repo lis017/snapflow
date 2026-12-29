@@ -45,6 +45,8 @@ test('selects related domain rules and preserves shared-API and no-change covera
   assert.ok(ids([campaign]).includes('server-owner'));
   assert.ok(!ids([campaign]).includes('relative-anchor'));
   assert.ok(ids([extraction]).includes('relative-anchor'));
+  assert.ok(ids(['backend/src/main/java/com/aiworkscheduler/extraction/BlogDrafts.java']).includes('server-owner'));
+  assert.ok(ids(['backend/src/main/java/com/aiworkscheduler/community/CommunityRequests.java']).includes('server-owner'));
   for (const rule of ['draft-confirmation', 'manual-fallback']) {
     assert.ok(ids([registration]).includes(rule), rule);
     assert.ok(!ids([campaign]).includes(rule), rule);

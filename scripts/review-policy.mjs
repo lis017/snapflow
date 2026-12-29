@@ -11,7 +11,7 @@ const registrationEndpoint = 'backend/src/main/java/com/aiworkscheduler/campaign
 const scopes = {
   persistence: /^(?:backend|ops-search)\//,
   campaign: /\/(?:campaign|reminder)\//,
-  identity: /\/(?:account|campaign|reminder)\//,
+  identity: /\/(?:account|campaign|community|extraction|reminder)\//,
   extraction: /\/extraction\//,
   reminder: /\/(?:campaign|reminder|account)\//,
   operations: /^(?:ops-search|ops-vue|deploy|gitops|k8s|infra|\.github)\//,
