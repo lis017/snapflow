@@ -242,7 +242,7 @@ test('retries a large generated report and refuses falsy prior documents', async
     const reviewed = await execute(reviewInput);
     assert.equal(reviewed.status, 0, reviewed.stderr);
     assert.ok(reviewed.data.findings.every(finding => finding.review.status === 'approved'));
-    for (const invalid of [null, false, 0, '']) {
+    for (const invalid of [null, false, 0, '', { ...initial.data, runId: [initial.data.runId] }]) {
       writeFileSync(initial.report, JSON.stringify(invalid));
       const bad = await execute(retryInput, { prior: initial.report });
       assert.equal(bad.status, 1);
@@ -254,14 +254,16 @@ test('retries a large generated report and refuses falsy prior documents', async
 test('checks late interview evidence, reports segment limits and validates source IDs', async () => {
   await withCli(async execute => {
     const later = { ...interview, text: Array(6).fill('참여자: 사진 등록만 시도했습니다.')
-      .concat('참여자: 일정 변경이 어려웠습니다.').join('\n') };
+      .concat('참여자: 일정').join('\n') };
     const accepted = await execute(session([later]));
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.equal(accepted.data.findings[0].summary.at(-1).evidence.line, 7);
-    const oversized = { ...later, text: Array(13).fill('참여자: 일정 변경이 어려웠습니다.').join('\n') };
+    const oversized = { ...later, text: Array(13).fill('참여자: 일정').join('\n') };
     const held = await execute(session([oversized]));
     assert.equal(held.status, 2);
     assert.equal(held.data.receipts[0].step, 'segment-limit');
+    const control = await execute(session([{ ...later, text: '참여자: 일정' + String.fromCharCode(1) }]));
+    assert.equal(control.data.receipts[0].step, 'redaction');
     const invalid = await execute(session([later], [{ ...session([]).sources[0], id: ['guide-1'] }]));
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /SOURCE_ID_INVALID/);

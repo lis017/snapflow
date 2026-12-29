@@ -17,7 +17,8 @@ const structuredFileLimit = 2 * 1024 * 1024;
 const configKeys = new Set(['schema', 'purpose', 'sources', 'notes']);
 const normalize = value => value.normalize('NFKC').toLowerCase();
 const safeText = (value, min, max) => typeof value === 'string' &&
-  value.trim().length >= min && value.length <= max && !looksPrivate.test(normalize(value));
+  value.trim().length >= min && value.length <= max && value.isWellFormed() &&
+  !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value) && !looksPrivate.test(normalize(value));
 const labelsFor = quote => categories.filter(([, pattern]) => pattern.test(quote)).map(([label]) => label);
 const evidenceFor = (id, line, quote, start) => ({ sourceId: id, line, quote, start, end: start + quote.length });
 const hold = step => ({ status: 'held', step });
@@ -61,7 +62,7 @@ function structuredObservations(note) {
     if (note.type === 'interview' && !speaker) continue;
     const content = row.slice(speaker?.[0].length ?? 0);
     const quote = content.trim();
-    if (quote.length < 6) continue;
+    if (!quote) continue;
     if (quote.length > 180 || observations.length >= 12) return null;
     const start = match.index + (speaker?.[0].length ?? 0) + content.indexOf(quote);
     const labels = labelsFor(quote);
@@ -132,11 +133,11 @@ function reviewFinding(note, observations, selected, sources) {
 function retryIds(previous, schema, ids) {
   if (previous === undefined) return;
   if (previous?.schema !== schema || !Array.isArray(previous.receipts) ||
-      !uuid.test(previous.runId ?? '') || previous.receipts.length > 50) throw new Error('RETRY_RECEIPT_INVALID');
+      typeof previous.runId !== 'string' || !uuid.test(previous.runId) || previous.receipts.length > 50) throw new Error('RETRY_RECEIPT_INVALID');
   const previousIds = new Set();
   const held = new Set();
   for (const receipt of previous.receipts) {
-    if (!noteId.test(receipt?.id ?? '') || previousIds.has(receipt.id) || !['held', 'ready'].includes(receipt.status)) {
+    if (typeof receipt?.id !== 'string' || !noteId.test(receipt.id) || previousIds.has(receipt.id) || !['held', 'ready'].includes(receipt.status)) {
       throw new Error('RETRY_RECEIPT_INVALID');
     }
     previousIds.add(receipt.id);
