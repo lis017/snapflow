@@ -18,7 +18,7 @@ const source = (await readFile(fixture('synthetic-message.txt'), 'utf8')).trimEn
 
 const browser = await chromium.launch({ executablePath: BROWSER_EXECUTABLE });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(7000);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -113,6 +113,64 @@ try {
   await page.getByRole('button', { name: '직접 등록', exact: true }).click();
   await page.getByRole('heading', { name: '체험단 등록' }).waitFor();
   assert.equal((await savedCampaigns()).length, 1);
+
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  const deviceCases = JSON.parse(await readFile(new URL('./fixtures/device-dates-holdout.json', import.meta.url), 'utf8'));
+  const [deviceSource, expectedDates] = deviceCases[0].slice(1);
+  const requests = [];
+  page.on('request', request => requests.push(request));
+  const openDevice = async () => {
+    await page.getByRole('button', { name: 'AI로 등록' }).click();
+    await page.getByRole('button', { name: '기기에서 분석', exact: true }).click();
+  };
+  const localSubmit = page.getByRole('button', { name: '기기에서 초안 만들기' });
+  const sourceInput = page.getByLabel('문자 내용', { exact: true });
+  const draftHeading = page.getByRole('heading', { name: 'AI 초안 확인', exact: true });
+  await openDevice();
+  await page.context().setOffline(true);
+  try {
+    const before = requests.length;
+    await sourceInput.fill(deviceSource);
+    await localSubmit.click();
+    await draftHeading.waitFor();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(requests.length, before, 'offline analysis must make no requests');
+    assert.equal(await page.getByLabel('방문일', { exact: true }).inputValue(), expectedDates.visitDate);
+    assert.equal(await page.getByLabel('리뷰 마감일', { exact: true }).inputValue(), expectedDates.reviewDueDate);
+    assert.equal(await page.getByLabel('재지원 가능일', { exact: true }).inputValue(), expectedDates.reapplyDate);
+  } finally {
+    await page.context().setOffline(false);
+  }
+  assert.equal((await savedCampaigns()).length, 1);
+  const localName = '기기 초안 저장 테스트';
+  await page.getByLabel('체험단 이름', { exact: true }).fill(localName);
+  await page.getByLabel('상태', { exact: true }).selectOption('APPLIED');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByText('저장했습니다.', { exact: true }).waitFor();
+  await page.reload();
+  const records = await savedCampaigns();
+  const deviceRecords = records.filter(row => row.name === localName);
+  assert.equal(deviceRecords.length, 1);
+  for (const [key, value] of Object.entries(expectedDates)) assert.equal(deviceRecords[0][key], value);
+
+  await openDevice();
+  await sourceInput.fill(deviceCases.find(row => row[0] === 'ambiguous')[1]);
+  await localSubmit.click();
+  await page.getByRole('alert').filter({ hasText: '확실한 날짜를 찾지 못했습니다' }).waitFor();
+  const oversized = '방문일: 2028-03-01\n' + ' '.repeat(6000) + '\n위 방문은 취소되었습니다.';
+  await sourceInput.fill('');
+  await sourceInput.focus();
+  await page.keyboard.insertText(oversized);
+  assert.equal(await sourceInput.inputValue(), oversized);
+  await localSubmit.click();
+  await page.getByRole('alert').filter({ hasText: '6,000자를 넘습니다' }).waitFor();
+  assert.equal(await draftHeading.count(), 0);
+  await page.getByRole('button', { name: '직접 등록', exact: true }).click();
+  await page.getByRole('heading', { name: '체험단 등록', exact: true }).waitFor();
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  assert.equal((await savedCampaigns()).length, 2);
+  console.log('Pilot device draft passed: offline, confirmed persistence, abstention and manual recovery');
+
 
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
