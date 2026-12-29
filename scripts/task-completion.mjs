@@ -119,7 +119,8 @@ const riskChecks = [
   ] },
 ];
 
-function checksForChange(paths) {
+function checksForChange(paths, requested) {
+  if (requested.includes('registration')) return [];
   const required = riskChecks.filter(rule => paths.some(path =>
     rule.paths.some(prefix => inScope(path, prefix)))).map(rule => rule.check);
   // The registration suite already runs the common backend and frontend checks.
@@ -233,7 +234,8 @@ async function assess(directory, action = 'status') {
   const { paths, quick } = candidate(info);
   if (level === 'quick' && !quick) level = 'feature';
   requireExecutableCriteria(spec, level);
-  const selected = [...new Set(['diff', ...spec.criteria.map(row => row.check), ...checksForChange(paths),
+  const requested = spec.criteria.map(row => row.check);
+  const selected = [...new Set(['diff', ...requested, ...checksForChange(paths, requested),
     ...(paths.includes(vueStyle) ? Object.keys(vueChecks) : []),
   ])];
   let receipt = current;

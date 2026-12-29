@@ -20,6 +20,7 @@ const scenarios = [
   ['style', 'auto', [style], 'ready', 'quick'],
   ['style-check-failed', 'auto', [style], 'blocked', 'quick'],
   ['reminder', 'quick', [reminder], 'review-needed', 'feature'],
+  ['reminder-with-registration-check', 'auto', [reminder], 'review-needed', 'feature'],
   ['registration', 'auto', [registration], 'review-needed', 'feature'],
   ['registration-failure', 'auto', [registration], 'blocked', 'feature'],
   ['registration-with-reminder', 'auto', [registration, reminder], 'review-needed', 'feature'],
@@ -106,7 +107,8 @@ if (process.argv[2] === '--registration-review'
   };
 
   for (const [id, level, paths, status, effective] of scenarios) {
-    const { worktree, taskDir } = create(id, level, paths);
+    const explicitRegistration = id === 'reminder-with-registration-check';
+    const { worktree, taskDir } = create(id, level, paths, explicitRegistration ? 'registration' : 'node-test');
     assert.equal(assess('pin', taskDir).status, 'queued', id);
     if (id === 'removed') git(worktree, 'rm', docs);
     else if (id === 'mode-change') git(worktree, 'update-index', '--chmod=+x', docs);
@@ -126,7 +128,8 @@ if (process.argv[2] === '--registration-review'
     if (paths.includes(registration) || paths.includes(reminder) || paths.includes(permission)) {
       const receipt = JSON.parse(readFileSync(join(taskDir, 'verification.json'), 'utf8'));
       const required = paths.includes(registration) ? 'registration' : 'backend';
-      assert.deepEqual(receipt.observations.map(row => row.name), ['diff', 'node-test', required], id);
+      const expected = explicitRegistration ? ['diff', 'registration'] : ['diff', 'node-test', required];
+      assert.deepEqual(receipt.observations.map(row => row.name), expected, id);
       assert.equal(receipt.observations.at(-1).status,
         id === 'registration-failure' ? 'failed' : 'passed', id);
     }
