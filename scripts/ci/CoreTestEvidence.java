@@ -22,6 +22,8 @@ class CoreTestEvidence {
         new Requirement("account", "SchedulerApplicationTests",
             "sessionAndCsrfAreRequiredAndLogoutRevokesAccess",
             "passwordChangeAndDeletionRevokeOtherSessionsAndDeleteReminderRows"),
+        new Requirement("community", "community.CommunityRequestsTests",
+            "persistsServerAssignedProvenanceWithoutExposingAccounts"),
         new Requirement("account", "account.KakaoPilotLoginTests",
             "nicknameOrEmailNeverCreatesOrMatchesAnAccountAndEachConnectionNeedsTheRightState",
             "oneTimeConnectionKeepsTheSameScheduleAndRememberedDeviceCanBeRevoked"),
