@@ -163,13 +163,24 @@ class OfferComparison {
                 valueText = "";
             }
             int evidenceEnd = original.end();
-            if (pattern == DEADLINE && index + 1 < lines.size() && date(valueText) != null
-                    && firstColon(normalizedValue(valueText)) < 0) {
-                var following = lines.get(index + 1);
-                String time = DEADLINE_TIME_LABEL.matcher(normalizedValue(following.group())).replaceFirst("");
-                if (TIME_LINE.matcher(time).lookingAt()) {
-                    valueText += " " + time;
-                    evidenceEnd = following.end();
+            if (pattern == DEADLINE && index + 1 < lines.size()) {
+                String deadline = date(valueText);
+                if (deadline != null) {
+                    var following = lines.get(index + 1);
+                    String nextLine = normalizedValue(following.group());
+                    var timeLabel = DEADLINE_TIME_LABEL.matcher(nextLine);
+                    boolean explicitTime = timeLabel.lookingAt();
+                    String time = explicitTime ? nextLine.substring(timeLabel.end()) : nextLine;
+                    int timeSeparator = deadline.indexOf(' ');
+                    if (timeSeparator < 0 && TIME_LINE.matcher(time).lookingAt()) {
+                        valueText += " " + time;
+                        evidenceEnd = following.end();
+                    } else if (timeSeparator >= 0 && explicitTime) {
+                        var inlineEvidence = new Evidence(line, original.start(), original.end());
+                        choices.putIfAbsent(normalize.apply(valueText), inlineEvidence);
+                        valueText = deadline.substring(0, timeSeparator) + " " + time;
+                        evidenceEnd = following.end();
+                    }
                 }
             }
             T value = normalize.apply(valueText);
