@@ -167,9 +167,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [extracting, setExtracting] = useState(false);
   const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [draftRevision, setDraftRevision] = useState(0);
-  const [blogAvailability, setBlogAvailability] = useState<
-    (Omit<BlogDraftAvailability, 'connected'> & { connected: boolean | null }) | null
-  >(null);
+  const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
   const blogAvailabilityRequest = useRef<AbortController | null>(null);
   const [blogStatusFailed, setBlogStatusFailed] = useState(false);
   const [blogStatusRetry, setBlogStatusRetry] = useState(0);
@@ -215,13 +213,17 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
     blogAvailabilityRequest.current = request;
     api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal: request.signal })
       .then((availability) => { if (!request.signal.aborted) setBlogAvailability(availability); })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (request.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          onSignedOut();
+          return;
+        }
         setBlogStatusFailed(true);
         setBlogAvailability((current) => current && { ...current, connected: null });
       });
     return () => request.abort();
-  }, [blogCampaignId, blogStatusRetry]);
+  }, [blogCampaignId, blogStatusRetry, onSignedOut]);
 
   useLayoutEffect(() => {
     if (editor !== null || tab !== 'campaigns') return;

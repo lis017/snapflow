@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { ApiError, api } from './api';
 
 type Draft = { title: string; body: string };
-export type BlogDraftAvailability = { enabled: boolean; openRouter: boolean; connected: boolean };
+export type BlogDraftAvailability = { enabled: boolean; openRouter: boolean; connected: boolean | null };
 
 function generationError(error: unknown, openRouter: boolean) {
   if (error instanceof ApiError) {
@@ -87,7 +87,10 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+      else {
+        if (action === 'disconnect') onAvailabilityChange({ connected: null });
+        setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+      }
     } finally {
       connectionRequest.current = null;
       if (!controller.signal.aborted) setChangingConnection(false);
