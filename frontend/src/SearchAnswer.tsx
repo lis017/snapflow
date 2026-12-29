@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from './api';
+import { SearchFollowUp, toolLabels, type FollowUpTool } from './SearchFollowUp';
 
 type Source = { id: number; kind: 'web' | 'image'; title: string; url: string; snippet: string; imageUrl: string };
 type Answer = {
   status: 'complete' | 'partial' | 'sources_only' | 'empty' | 'unavailable';
-  sections: { text: string; sourceIds: number[] }[];
+  sections: { text: string; sourceIds: number[]; nextTool?: { tool: FollowUpTool; sourceIds: number[] } }[];
   sources: Source[];
 };
 const messages = {
@@ -17,6 +18,7 @@ const messages = {
 
 export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
   const [enabled, setEnabled] = useState(false);
+  const [followUp, setFollowUp] = useState<{ tool: FollowUpTool; selection: number }>();
   const [question, setQuestion] = useState('');
   const [consent, setConsent] = useState(false);
   const [image, setImage] = useState<File>();
@@ -76,8 +78,9 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
 
-  if (!enabled) return null;
-  return <details className="panel">
+  const nextTool = answer?.sections.find(section => section.nextTool)?.nextTool;
+  return <>
+    {enabled && <details className="panel">
     <summary>웹·이미지 질문 검색</summary>
     <form onSubmit={event => { void search(event); }}>
       <fieldset disabled={busy}>
@@ -120,6 +123,12 @@ export function SearchAnswer({ onSignedOut }: { onSignedOut: () => void }) {
         {source.imageUrl && <> · <a href={source.imageUrl} target="_blank" rel="noreferrer">이미지 열기</a></>}
         {source.snippet && <p>{source.snippet}</p>}
       </li>)}</ol>}
+      {nextTool && <button type="button"
+        onClick={() => setFollowUp(previous => ({ tool: nextTool.tool, selection: (previous?.selection ?? 0) + 1 }))}>
+        {toolLabels[nextTool.tool]} 준비
+      </button>}
     </section>}
-  </details>;
+    </details>}
+    <SearchFollowUp key={followUp?.selection ?? 0} suggested={followUp?.tool} onSignedOut={onSignedOut} />
+  </>;
 }

@@ -163,4 +163,5 @@ jobs:
           node scripts/kakao-login-smoke.mjs options-recovery
           node scripts/campaign-cursor-dashboard.mjs candidate
           node scripts/campaign-search-acceptance.mjs
+          node scripts/search-answer-acceptance.mjs
           node scripts/schedule-recommendations-acceptance.mjs

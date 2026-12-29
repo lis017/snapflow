@@ -52,6 +52,16 @@ class CoreTestEvidence {
         new Requirement("search-and-schedule", "campaign.CampaignSearchTests",
             "providerPlanAndFailureUseTheSameScenarioAsTheBrowserReplay",
             "plannedLookupAppliesOwnerStatusDateRoleAndBothRangeBoundaries"),
+        new Requirement("search-follow-up", "SchedulerApplicationTests",
+            "searchFollowUpRequiresSessionAndCsrfAndDoesNotCreateCampaigns"),
+        new Requirement("search-follow-up", "extraction.SearchAnswerTests",
+            "imageQuestionRunsBothSearchesAndKeepsOnlyRetrievedReferences",
+            "partialResultMatchesTheMobileReplayContract"),
+        new Requirement("search-follow-up", "extraction.SearchFollowUpTests",
+            "providedEvidenceAndPlaceCanBeReadWithoutAnExternalProvider",
+            "rejectedToolsAndArgumentsNeverReachTheProvider",
+            "matchingFreshPublicSlotsRespectPartyDateAndTimeZone",
+            "emptyExpiredAndFailedProviderResponsesAreDistinguishable"),
         new Requirement("search-and-schedule", "campaign.CampaignRecommendationsTests",
             "selectsOwnedActionableDatesAcrossYearBoundaryAndSurvivesThemeChange")
     );

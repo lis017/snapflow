@@ -164,13 +164,33 @@ class SearchAnswer {
                     break;
                 }
             }
-            if (hasTextEvidence && !ids.isEmpty()) result.add(new Section(text, List.copyOf(ids)));
+            if (hasTextEvidence && !ids.isEmpty()) {
+                result.add(new Section(text, List.copyOf(ids), nextTool(item.path("nextTool"), ids, sources)));
+            }
         }
         return result;
     }
 
+    private static NextTool nextTool(JsonNode proposal, LinkedHashSet<Integer> sectionIds, List<Source> sources) {
+        if (!proposal.isObject() || proposal.size() != 2) return null;
+        String name = proposal.path("tool").asText();
+        if (!name.equals("compare") && !name.equals("place") && !name.equals("reservation")) return null;
+        JsonNode refs = proposal.path("sourceIds");
+        if (!refs.isArray() || refs.isEmpty() || refs.size() > 6) return null;
+        var valid = new LinkedHashSet<Integer>();
+        for (var ref : refs) {
+            if (!ref.isIntegralNumber() || !ref.canConvertToInt() || !sectionIds.contains(ref.intValue())) return null;
+            Source source = sources.get(ref.intValue() - 1);
+            if (!"web".equals(source.kind()) || source.snippet() == null || source.snippet().isBlank()) return null;
+            if (!valid.add(source.id())) return null;
+        }
+        return new NextTool(name, List.copyOf(valid));
+    }
+
     record Query(String kind, String query) {}
     record Source(int id, String kind, String title, String url, String snippet, String imageUrl) {}
-    record Section(String text, List<Integer> sourceIds) {}
+    record NextTool(String tool, List<Integer> sourceIds) {}
+    record Section(String text, List<Integer> sourceIds,
+                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) NextTool nextTool) {}
     record Answer(String status, List<Section> sections, List<Source> sources) {}
 }

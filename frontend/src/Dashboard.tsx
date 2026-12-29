@@ -489,12 +489,13 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             }}
             onCancel={() => { setEditor(null); clearDraft(); }} onSignedOut={onSignedOut} />}
           {tab === 'campaigns' && <SearchAnswer onSignedOut={onSignedOut} />}
-          <CampaignSearch key={searchRevision} editingLocked={editor !== null || extracting || deleting || deleteId !== null}
+          {tab === 'campaigns' && <CampaignSearch key={searchRevision} editingLocked={editor !== null || extracting || deleting || deleteId !== null}
+            onPrepare={() => { clearDraft(); setNotice(''); setEditor('new'); }}
             onSignedOut={onSignedOut} onOpen={(campaign, button) => {
               editTrigger.current = button;
               setNotice('');
               setEditor(campaign);
-            }} />
+            }} />}
           {loading && <p role="status">체험단 불러오는 중…</p>}
           {error && <div className="panel"><p role="alert" className="error">{error}</p><button onClick={() => {
             setError('');

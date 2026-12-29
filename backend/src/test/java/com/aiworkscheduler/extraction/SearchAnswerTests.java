@@ -40,7 +40,11 @@ class SearchAnswerTests {
                     "https://example.test/" + query.kind(), "fixture", ""));
         });
         when(providers.answer(eq("사진 속 꽃의 관리법"), startsWith("data:image/png;base64,"), anyList())).thenReturn(json.readTree("""
-                [{"text":"확인된 관리법","sourceIds":[1,2]},{"text":"없는 출처","sourceIds":[99]}]
+                [{"text":"확인된 관리법","sourceIds":[1,2],"nextTool":{"tool":"reservation","sourceIds":[2]}},
+                         {"text":"다른 근거","sourceIds":[1],"nextTool":{"tool":"place","sourceIds":[2]}},
+                         {"text":"잘못된 도구","sourceIds":[1],"nextTool":{"tool":"book","sourceIds":[1]}},
+                         {"text":"URL 주입","sourceIds":[1],"nextTool":{"tool":"place","sourceIds":[1],"url":"https://example.test"}},
+                         {"text":"없는 출처","sourceIds":[99]}]
                 """));
         var endpoint = new SearchAnswer(providers, 1);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
@@ -52,7 +56,8 @@ class SearchAnswerTests {
                             .param("question", "사진 속 꽃의 관리법").param("consent", "true"))
                     .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(jsonPath("$.status").value("complete"))
-                    .andExpect(jsonPath("$.sections.length()").value(1))
+                    .andExpect(jsonPath("$.sections.length()").value(4))
+                    .andExpect(jsonPath("$.sections[*].nextTool").isEmpty())
                     .andExpect(jsonPath("$.sections[0].sourceIds[1]").value(2))
                     .andExpect(jsonPath("$.sources[1].kind").value("image"));
             mvc.perform(multipart("/api/campaigns/search-answer")
@@ -101,7 +106,7 @@ class SearchAnswerTests {
         when(providers.find(new SearchAnswer.Query("image", "꽃"))).thenReturn(List.of(
                 new SearchAnswerProviders.Hit("image", "합성 근거", "https://example.test/source", "", "https://example.test/photo")));
         when(providers.answer(anyString(), isNull(), anyList())).thenReturn(json.readTree("""
-                [{"text":"합성 관리법","sourceIds":[1]}]
+                [{"text":"합성 관리법","sourceIds":[1],"nextTool":{"tool":"compare","sourceIds":[1]}}]
                 """));
         String fixture = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "..", "frontend", "scripts", "fixtures", "search-answer-partial.json"));

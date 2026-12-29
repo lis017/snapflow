@@ -14,7 +14,8 @@ PR에는 앱 또는 HTTP 진입점, 정상 결과, 해당하는 실패·경계·
 | 기기 날짜 초안 / AI로 등록 → 기기에서 분석 | 화면 준비 후 오프라인 입력부터 초안까지 요청 0건, 모호·취소·충돌 날짜 기권, 사용자가 확인한 값 1건 저장·재조회, 직접 등록으로 전환 | `device-dates-acceptance.mjs`, `evaluate-device-dates.mjs`와 기존 사진·텍스트 분석 재생 |
 | 이메일 알림 / 일정 저장과 예약 발송 | 날짜별 하루 전 알림, 429 재시도 후 동일 발송 키, 만료된 실행 권한 복구, 수신 거부·재동의 시 중복 방지 | `ReminderLifecycleTests`와 기존 MySQL·브로커 검수 |
 | 통계 / 월별 통계 API | 서울 월 경계, 날짜 미확정 제외, 과부하 요청 거절 후 다음 요청 정상, DB 오류 후 처리 슬롯 반환 | `SchedulerApplicationTests`, `CampaignStatisticsAdmissionTests` |
-| 목록·검색·일정 추천 / 목록과 검색 화면, 월간 일정 | 계정 격리와 페이지 경계, 검색 전체·일부 실패 및 재시도, 명시적 저장, 추천 실패 중에도 일정 유지, 서울 날짜 전환 후 갱신 | 서버 검색·추천 테스트와 Chromium 검색·추천 fixture |
+| 목록·검색·일정 추천 / 목록과 검색 화면, 월간 일정 | 계정 격리와 페이지 경계, 검색 재시도·탭 변경·편집 태그 확인, 명시적 저장, 추천 실패 중에도 일정 유지, 서울 날짜 전환 후 갱신 | 서버 검색·추천 테스트와 Chromium 검색·추천 fixture |
+| 출처 검색 후 탐색 / 웹·이미지 질문과 비교·장소·예약 확인 | 출처가 있는 도구 제안만 표시, 입력 자료 비교와 지도 링크, 공급자 미설정·실패·빈 응답·슬롯 만료 구분, 로그인·CSRF 확인 | SearchAnswerTests, SearchFollowUpTests, SchedulerApplicationTests, search-answer-acceptance.mjs |
 
 `node scripts/verify.mjs`는 Maven을 깨끗한 상태에서 실행한 뒤
 [`CoreTestEvidence.java`](../scripts/ci/CoreTestEvidence.java)에 등록된 필수 메서드의 Surefire 증거를 확인한다.

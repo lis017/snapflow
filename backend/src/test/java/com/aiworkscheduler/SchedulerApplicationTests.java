@@ -145,6 +145,23 @@ class SchedulerApplicationTests {
     }
 
     @Test
+    void searchFollowUpRequiresSessionAndCsrfAndDoesNotCreateCampaigns() throws Exception {
+        String path = "/api/campaigns/search-answer/follow-up";
+        String payload = """
+                {"tool":"place","arguments":{"name":"합성 카페","address":"합성 주소"}}
+                """;
+        mvc.perform(write(post(path), new MockHttpSession()).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isUnauthorized());
+        MockHttpSession account = signUpAndLogin("follow-up@example.test");
+        mvc.perform(post(path).session(account).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+        mvc.perform(write(post(path), account).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.tool").value("place"));
+        mvc.perform(get("/api/campaigns").session(account))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void savesDatesAndStatusAndIsolatesEachUsersCampaigns() throws Exception {
         MockHttpSession owner = signUpAndLogin("owner@example.test");
         MockHttpSession other = signUpAndLogin("other@example.test");
