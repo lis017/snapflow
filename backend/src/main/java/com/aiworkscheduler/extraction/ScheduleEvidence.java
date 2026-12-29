@@ -43,17 +43,19 @@ record ScheduleEvidence(List<Claim> claims) {
         }
         for (Label label : labels) {
             var alternative = ALTERNATIVE.matcher(source).region(label.end(), source.length());
+            boolean commaInList = false;
             while (alternative.lookingAt() && !overlaps(claims, alternative.start(1), alternative.end(1))) {
                 int from = alternative.start(1);
                 int to = alternative.end(1);
-                // Only a separate, affirmative single visit request can end an announcement list.
-                if (label.announcement() && alternative.start() == label.end()
-                        && source.substring(alternative.start(), from).strip().equals(",")
+                boolean comma = source.substring(alternative.start(), from).strip().equals(",");
+                // A preceding comma can make the boundary between two date lists ambiguous.
+                if (label.announcement() && comma && !commaInList
                         && VISIT_INSTRUCTION.matcher(source).region(from, source.length()).lookingAt()) {
                     add(claims, source, Role.VISIT, from, to, reference);
                     break;
                 }
                 add(claims, source, label.role(), from, to, reference);
+                commaInList |= comma;
                 alternative.region(alternative.end(), source.length());
             }
         }

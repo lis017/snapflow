@@ -134,6 +134,7 @@ class ExtractionContractTests {
                 new Scenario("comma before emphatic visit", "선정 발표일: 2026-12-26, 2026-12-20에 꼭 방문해 주세요.", "", "2026-12-20"),
                 new Scenario("prohibited visit", "선정 발표일: 2026-12-26, 2026-12-20에 방문하시면 안 됩니다.", "", null),
                 new Scenario("multiple possible visits", "선정 발표일: 2026-12-26, 2026-12-24 또는 2026-12-20에 방문해 주세요.", "", null),
+                new Scenario("visit after explicit announcement list", "선정 발표일: 2026-12-26 또는 2026-12-24, 2026-12-20에 방문해 주세요.", "", "2026-12-20"),
                 new Scenario("comma before visit", "선정 발표일: 2026-12-26, 2026-12-20에 방문해 주세요.", "", "2026-12-20"),
                 new Scenario("shared date", "당첨발표일: 2026-12-20", "\n방문일: 2026-12-20", "2026-12-20"),
                 new Scenario("distinct date", "선정발표일: 2026-12-26", "\n방문일: 2026-12-20", "2026-12-20")
