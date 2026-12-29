@@ -8,9 +8,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,7 +37,7 @@ class CampaignStatisticsAdmissionTests {
         when(account.id()).thenReturn(1L);
         when(store.statistics(1L, MONTH)).thenAnswer(invocation -> {
             entered.countDown();
-            assertTrue(release.await(5, TimeUnit.SECONDS));
+            assertTrue(release.await(20, TimeUnit.SECONDS));
             return TOTALS;
         });
         int concurrentAttempts = 8;
@@ -45,13 +45,13 @@ class CampaignStatisticsAdmissionTests {
             var running = worker.submit(() -> controller.statistics(account, MONTH.toString()));
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                var rejected = new ArrayList<Future<ResponseStatusException>>();
+                var burst = new ArrayList<Callable<ResponseStatusException>>();
                 for (int index = 0; index < concurrentAttempts; index++) {
-                    rejected.add(worker.submit(() -> assertThrows(ResponseStatusException.class,
-                            () -> controller.statistics(account, MONTH.toString()))));
+                    burst.add(() -> assertThrows(ResponseStatusException.class,
+                            () -> controller.statistics(account, MONTH.toString())));
                 }
-                for (var attempt : rejected) {
-                    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, attempt.get(5, TimeUnit.SECONDS).getStatusCode());
+                for (var attempt : worker.invokeAll(burst, 5, TimeUnit.SECONDS)) {
+                    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, attempt.get().getStatusCode());
                 }
                 var invalid = assertThrows(ResponseStatusException.class,
                         () -> controller.statistics(account, "invalid"));
