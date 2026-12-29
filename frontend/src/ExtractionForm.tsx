@@ -113,11 +113,12 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
   });
 }
 
-export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photoConnection }: {
+export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRouterDisconnected, photoConnection }: {
   onDraft: (draft: Draft, source: 'cloud' | 'device') => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
+  onRouterDisconnected: () => void;
   photoConnection?: 'connected' | 'failed' | null;
 }) {
   const [mode, setMode] = useState<'photo' | 'text' | 'image' | 'device'>('photo');
@@ -181,8 +182,9 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
       setRouter(current => ({ ...current, connected: false }));
       setUseRouter(false);
       setRetryImage(null);
-      setImageReady(false);
+      if (availability !== 'ready') setImageReady(false);
       setError('');
+      onRouterDisconnected();
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
@@ -241,7 +243,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
   );
 
   async function extract(data: FormData, photo?: File | HTMLCanvasElement) {
-    if (pending.current) return;
+    if (pending.current || connectionRequest.current) return;
     const request = new AbortController();
     pending.current = request;
     setRetryImage(null);
@@ -443,7 +445,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photo
           {error && <p role="alert" className="error">{error}</p>}
         </div>
         <div className="actions">
-          {retryImage && <button type="button" className="primary" disabled={busy} onClick={() => {
+          {retryImage && <button type="button" className="primary" disabled={busy || connecting} onClick={() => {
             const data = new FormData();
             data.set('image', retryImage);
             void extract(data);

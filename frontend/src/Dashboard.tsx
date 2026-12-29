@@ -223,9 +223,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const blogDraftEnabled = blogAvailability?.enabled;
   const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
-  const [photoConnection, setPhotoConnection] = useState(() => oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'
-    ? oauthResult : null);
-  const blogOAuthResult = photoConnection ? null : oauthResult;
+  const [returnedToPhoto] = useState(() => Boolean(oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'));
+  const [photoConnection, setPhotoConnection] = useState(returnedToPhoto ? oauthResult : null);
+  const blogOAuthResult = returnedToPhoto ? null : oauthResult;
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
@@ -420,7 +420,9 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm photoConnection={photoConnection} onDraft={(next, source) => {
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm photoConnection={photoConnection}
+            onRouterDisconnected={() => setBlogAvailability(current => current && { ...current, connected: false })}
+            onDraft={(next, source) => {
             setDraft({ ...next, source });
             setHistoricalMatches(null);
             setExtracting(false);
