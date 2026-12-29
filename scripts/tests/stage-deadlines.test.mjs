@@ -38,6 +38,7 @@ function fixture(t) {
   writeFileSync(join(repo, 'docs', 'measurements', 'fresh.md'), 'baseline\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'baseline');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   return { root, repo, base: git(repo, 'rev-parse', 'HEAD') };
 }
 
