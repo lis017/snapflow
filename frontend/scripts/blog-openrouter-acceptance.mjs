@@ -55,7 +55,14 @@ try {
   const notes = page.getByLabel('이번 체험 메모');
   const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
 
+  const availabilityEndpoint = base + '/api/campaigns/blog-draft/availability';
+  await page.route(availabilityEndpoint, (route) => route.fulfill({ status: 503 }));
   await openDraft();
+  const initialRetry = page.getByRole('button', { name: 'OpenRouter 연결 상태 다시 확인', exact: true });
+  await initialRetry.waitFor();
+  await page.unroute(availabilityEndpoint);
+  await initialRetry.click();
+  await prepare.waitFor();
   async function holdConnectionResponse(method) {
     // Let the real server handle the request, then control when application code sees the response.
     await page.evaluate(({ endpoint, method }) => {
@@ -133,7 +140,6 @@ try {
   const delayedDisconnect = await holdConnectionResponse('DELETE');
   await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
   await delayedDisconnect.waitUntilReady();
-  const availabilityEndpoint = base + '/api/campaigns/blog-draft/availability';
   await page.route(availabilityEndpoint, (route) => route.fulfill({ status: 503 }));
   await closeDraft();
   const failedAvailability = page.waitForResponse((response) =>
