@@ -204,7 +204,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
     setConnectionError('');
     setConnecting(true);
     try {
-      const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', {
+      const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter?photo=true', {
         method: 'POST', signal: request.signal,
       });
       if (request.signal.aborted) return;
@@ -212,7 +212,6 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
       if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
         throw new Error('Invalid authorization URL');
       }
-      sessionStorage.setItem('snapflow-photo-openrouter', 'pending');
       location.assign(authorization.href);
     } catch (cause) {
       if (request.signal.aborted) return;
@@ -309,6 +308,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
       else if (accountPhoto && cause instanceof ApiError && cause.status === 412) {
         setRouter(current => ({ ...current, connected: false }));
         setImageReady(false);
+        onRouterDisconnected();
         setConnectionError('OpenRouter 연결이 만료되었습니다. 다시 연결해 주세요.');
       } else if (cause instanceof ApiError && cause.status === 429) {
         setError(accountPhoto ? 'OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.'

@@ -261,9 +261,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const blogAvailabilityRequest = useRef<AbortController | null>(null);
   const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
-  const [returnedToPhoto] = useState(() => Boolean(oauthResult && sessionStorage.getItem('snapflow-photo-openrouter') === 'pending'));
-  const [photoConnection, setPhotoConnection] = useState(returnedToPhoto ? oauthResult : null);
-  const blogOAuthResult = returnedToPhoto ? null : oauthResult;
+  const [photoResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#photo-openrouter-connected' ? 'connected'
+    : location.hash === '#photo-openrouter-error' ? 'failed' : null);
+  const [photoConnection, setPhotoConnection] = useState(photoResult);
+  const blogOAuthResult = oauthResult;
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
@@ -289,11 +290,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const hasCampaigns = campaigns.length > 0;
 
   useEffect(() => {
-    if (location.hash === '#blog-openrouter-connected' || location.hash === '#blog-openrouter-error') {
-      sessionStorage.removeItem('snapflow-photo-openrouter');
+    if (oauthResult || photoResult) {
       history.replaceState(history.state, '', location.pathname + location.search);
     }
-  }, []);
+  }, [oauthResult, photoResult]);
 
   useEffect(() => {
     if (!hasCampaigns) return;

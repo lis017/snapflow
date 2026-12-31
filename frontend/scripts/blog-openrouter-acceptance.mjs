@@ -164,7 +164,7 @@ try {
   let connectionStarted;
   const delayedConnection = new Promise(resolve => { releaseConnection = resolve; });
   const startedConnection = new Promise(resolve => { connectionStarted = resolve; });
-  const connectPath = base + '/api/campaigns/blog-draft/openrouter';
+  const connectPath = base + '/api/campaigns/blog-draft/openrouter?photo=true';
   await page.route(connectPath, async (route) => {
     connectionStarted();
     await delayedConnection;
