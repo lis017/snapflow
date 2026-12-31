@@ -200,7 +200,7 @@ async function verifyPublicSignup() {
   const sessionRequest = page.waitForResponse(response => response.url().endsWith('/api/auth/me') && response.status() === 200);
   await page.getByRole('button', { name: '가입하고 시작하기' }).click();
   await sessionRequest;
-  assert.equal(new URL(page.url()).hash, '');
+  await page.waitForFunction(() => location.hash === '');
   assert.equal(signupRequests, 2);
   console.log(JSON.stringify({ mode, viewport: 390, conflictRecovered: true, sessionOpened: true }));
 }
