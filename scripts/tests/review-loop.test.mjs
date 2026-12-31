@@ -1318,7 +1318,7 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'commit.gpgsign', 'false');
   const put = (path, value) => writeFileSync(join(cwd, path), value);
-  put('README.md', '# SnapFlow\n');
+  put('README.md', '# SnapFlow\n\nRead the guide.\n');
   put('guide.md', '# Guide\n');
   put('a&amp;b.md', '# Literal filename\n');
   put('app.ts', 'export const limit = 5;\n');
@@ -1400,5 +1400,12 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   git('commit', '-qm', 'fixture with an existing HTML link');
   base = git('rev-parse', 'HEAD');
   put('README.md', '# SnapFlow\n\n<a\nhref="missing.md"\n>Guide</a>\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Intro\n\n    [Guide](missing.md)\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with link surrounded by code-block context');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Intro\n    [Guide](missing.md)\n');
   assert.equal(await run(), 'human-review-required');
 });

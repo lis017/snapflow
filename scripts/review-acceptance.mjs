@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const reviewDocs = new Set(['README.md', 'docs/portfolio-ai-native.md']);
 const inlineLink = /!?\[[^[\]<>\\&\x60\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
+const literalPath = target => /^[a-z\d._/-]+$/i.test(target) && !target.startsWith('/') && !target.endsWith('/');
 export const lowRiskStep = 'Verify independent low-risk acceptance';
 
 export function reviewRisk(files, isProtected) {
@@ -46,9 +47,21 @@ export function independentAcceptance(cwd, base, head) {
     const lines = diff.split('\n');
     const hunk = lines.findIndex(line => line.startsWith('@@ '));
     if (hunk < 0) return { status: 'human-review-required', filename };
-    for (const change of lines.slice(hunk + 1)) {
+    for (const change of lines.slice(hunk)) {
+      if (change.startsWith('@@ ')) {
+        const ranges = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(change);
+        if (!ranges || (ranges[1] ?? '1') !== '1' || (ranges[2] ?? '1') !== '1') {
+          return { status: 'human-review-required', filename };
+        }
+        continue;
+      }
+      if (change.startsWith('\\')) return { status: 'human-review-required', filename };
       if (!/^[+-]/.test(change)) continue;
       const line = change.slice(1);
+      // Require a single prose line without a block opener, indentation, or an empty separator.
+      if (!line.trim() || /^(?:\s|[-*+>|:#]|\d+[.)]\s)/.test(line)) {
+        return { status: 'human-review-required', filename };
+      }
       // Rich Markdown and anchors need a renderer or a human decision.
       const prose = line.replace(inlineLink, '');
       if (/!\[/.test(line)) return { status: 'human-review-required', filename };
@@ -57,10 +70,14 @@ export function independentAcceptance(cwd, base, head) {
       }
       for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
-        if (!/^[a-z\d._/-]+$/i.test(target) || target.startsWith('/') || target.endsWith('/')) {
-          return { status: 'human-review-required', filename };
-        }
-        if (change.startsWith('-')) continue;
+        if (!literalPath(target)) return { status: 'human-review-required', filename };
+      }
+    }
+    // A context edit can turn unchanged text into a rendered link.
+    for (const line of source.split('\n')) {
+      for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
+        const target = wrapped ?? bare;
+        if (!literalPath(target)) continue;
         const path = posix.normalize(posix.join(posix.dirname(filename), target));
         if (!paths.has(path)) return { status: 'independent-acceptance-failed', filename, target };
       }
