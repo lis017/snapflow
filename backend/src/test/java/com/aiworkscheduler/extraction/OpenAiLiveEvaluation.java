@@ -45,16 +45,18 @@ class OpenAiLiveEvaluation {
 
     @Test
     void blankModelUsesSolAndBaselineModelsAreRejected() {
-        assertEquals("gpt-6.2-sol", qualityCandidate(null, "fixture-primary"));
-        assertEquals("gpt-6.2-sol", qualityCandidate("  ", "fixture-primary"));
-        assertEquals("gpt-6.3-astra", qualityCandidate(" gpt-6.3-astra ", "fixture-primary"));
-        assertThrows(IllegalArgumentException.class, () -> qualityCandidate("fixture-primary", "fixture-primary"));
-        assertThrows(IllegalArgumentException.class, () -> qualityCandidate("gpt-6-luna", "fixture-primary"));
+        assertEquals("gpt-6.2-sol", qualityCandidate(null, "fixture-primary", "fixture-economy"));
+        assertEquals("gpt-6.2-sol", qualityCandidate("  ", "fixture-primary", "fixture-economy"));
+        assertEquals("gpt-6.3-astra", qualityCandidate(" gpt-6.3-astra ", "fixture-primary", "fixture-economy"));
+        assertThrows(IllegalArgumentException.class,
+                () -> qualityCandidate("fixture-primary", "fixture-primary", "fixture-economy"));
+        assertThrows(IllegalArgumentException.class,
+                () -> qualityCandidate("fixture-economy", "fixture-primary", "fixture-economy"));
     }
 
-    private static String qualityCandidate(String configured, String primary) {
+    private static String qualityCandidate(String configured, String primary, String economy) {
         String candidate = configured == null || configured.isBlank() ? "gpt-6.2-sol" : configured.strip();
-        if (candidate.equals(primary) || candidate.equals("gpt-6-luna")) {
+        if (candidate.equals(primary) || candidate.equals(economy)) {
             throw new IllegalArgumentException("Select a candidate distinct from both baseline models");
         }
         return candidate;
@@ -75,10 +77,11 @@ class OpenAiLiveEvaluation {
                 .connectTimeout(Duration.ofSeconds(5)).build());
         factory.setReadTimeout(Duration.ofSeconds(50));
         String primary = System.getenv().getOrDefault("OPENAI_MODEL", "gpt-5.4-mini-2026-03-17");
-        String candidate = qualityCandidate(System.getenv("OPENAI_EXTRACTION_PHOTO_REANALYSIS_MODEL"), primary);
-        var original = new OpenAiExtraction(RestClient.builder().requestFactory(factory), json, key, primary);
+        String economy = System.getenv().getOrDefault("OPENAI_EXTRACTION_PHOTO_ECONOMY_MODEL", "gpt-6-luna");
+        String candidate = qualityCandidate(System.getenv("OPENAI_EXTRACTION_PHOTO_REANALYSIS_MODEL"), primary, economy);
+        var original = new OpenAiExtraction(RestClient.builder().requestFactory(factory), json, key, primary, economy, "");
         var enhanced = new OpenAiExtraction(RestClient.builder().requestFactory(factory), json, key, primary,
-                "gpt-6-luna", candidate);
+                economy, candidate);
         var reference = LocalDate.parse("2027-01-10");
         int[] correct = new int[3];
         int[] wrongValues = new int[3];
@@ -101,8 +104,8 @@ class OpenAiLiveEvaluation {
                 }
             }
         }
-        System.out.printf("photo_eval fields=%d correct=%s wrong_non_null=%s (Luna, current, candidate)%n",
-                gold.size() * 5, Arrays.toString(correct), Arrays.toString(wrongValues));
+        System.out.printf("photo_eval models=[%s, %s, %s] fields=%d correct=%s wrong_non_null=%s%n",
+                economy, primary, candidate, gold.size() * 5, Arrays.toString(correct), Arrays.toString(wrongValues));
         assertTrue(correct[2] > Math.max(correct[0], correct[1]), "Candidate must improve exact field matches");
         assertTrue(wrongValues[2] <= Math.min(wrongValues[0], wrongValues[1]), "Candidate must not add wrong values");
     }
