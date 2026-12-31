@@ -85,3 +85,22 @@ cd backend
 cd backend
 ./mvnw -B --no-transfer-progress -Dtest=PairedRoutingEvaluationTests,ModelRoutingReplayTests,ExtractionContractTests,DraftDatesTests,DateRoleReplayTests test
 ```
+
+## 실제 텍스트 추출 모델 비교
+
+2026-12-31 KST, 동일한 합성 공지 13건을 두 경로에 한 번씩 보냈다. 기준 후보는 paired 평가의 커밋 `c339797`이며 정형 텍스트 직접 추출이 들어가기 전 제품 Java 코드다. 비교는 같은 순서로 입력별 기준군과 개선군을 연달아 실행하고, 이름·상태·방문일·리뷰 마감일·재지원 가능일 다섯 필드가 모두 일치할 때만 정확한 초안으로 셌다. 기준군은 GPT-5.4 mini 스냅샷, 라우팅군은 정형 텍스트에 GPT-6 Luna를 우선 호출하고 원문 근거 대조 실패 시 mini로 전환한다.
+
+| 합성 공지 13건 | 단일 mini | Luna 우선 |
+| --- | ---: | ---: |
+| 초안 완전 일치 | 1/13 | 0/13 |
+| 모델 생성 요청 | 13 | 19 |
+| 입력 토큰 | 6,081 | 8,905 |
+| 그중 캐시 입력 토큰 | 0 | 0 |
+| 출력 토큰 | 1,367 | 1,980 |
+| 생성 토큰 요율 환산 | USD 0.01071225 | USD 0.01124915 |
+
+라우팅군의 Luna 우선 시도 6건은 모두 mini로 전환했다. 총 토큰은 7,448→10,885(+46.1%), 생성 비용 환산값은 약 5.0% 늘었다. 공급자 HTTP 200은 응답을 받았다는 뜻이며, 이 실행은 두 모드의 정답 판정에 실패했다. 모든 생성 요청에서 사용량을 받았다. 공식 표준 요율로 환산했으며 실제 결제 명세 값은 확인하지 않았다. 테스트 실행에서는 요청별 입력량을 사전에 확인하고, 계량 확인분에 입력 요율을 한 번 더 더한 뒤 캐시 미적용 최대 출력을 합쳐 보수적으로 잡았다. 최종 상한 산정값은 USD 0.125401로 승인 범위 USD 0.25 이내였다. 샘플은 합성 텍스트이고, 운영 사진 추출과 현재 정형 텍스트 직접 추출은 이 A/B의 대상이 아니다.
+
+운영 적용을 보류했다. 낮은 단가의 모델을 먼저 호출하는 경로를 채택하려면 같은 평가에서 정확도 기준과 전체 비용 기준을 모두 충족해야 한다. 정형 입력은 별도로 검증된 서버 직접 추출 경로의 근거를 유지한다.
+
+재현 진입점은 동일 후보에서 `./mvnw -B --no-transfer-progress -Dtest=OpenAiLiveEvaluation#routingComparison -Drouting.live=true test`다. 이 명령은 공급자 실호출을 발생시키므로 승인된 테스트 키와 비용 제한을 먼저 설정해야 한다. [합성 비교 출력](evidence/live-text-model-routing.log) · [GPT-5.4 mini 표준 요율](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [GPT-6 Luna 표준 요율](https://developers.openai.com/api/docs/models/gpt-6-luna)

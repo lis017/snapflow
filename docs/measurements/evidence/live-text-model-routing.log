@@ -1,0 +1,64 @@
+MODEL_ROUTE_BUDGET call=1 model=gpt-5.4-mini-2026-03-17 input_preflight=461 output_limit=900 reserved_usd=0.004742 http=200
+MODEL_ROUTE_BUDGET call=2 model=gpt-6-luna input_preflight=461 output_limit=384 reserved_usd=0.005049 http=200
+MODEL_ROUTE_BUDGET call=3 model=gpt-5.4-mini-2026-03-17 input_preflight=461 output_limit=900 reserved_usd=0.009790 http=200
+MODEL_ROUTE_BUDGET call=4 model=gpt-5.4-mini-2026-03-17 input_preflight=463 output_limit=900 reserved_usd=0.014535 http=200
+MODEL_ROUTE_BUDGET call=5 model=gpt-6-luna input_preflight=463 output_limit=384 reserved_usd=0.014843 http=200
+MODEL_ROUTE_BUDGET call=6 model=gpt-5.4-mini-2026-03-17 input_preflight=463 output_limit=900 reserved_usd=0.019587 http=200
+MODEL_ROUTE_BUDGET call=7 model=gpt-5.4-mini-2026-03-17 input_preflight=462 output_limit=900 reserved_usd=0.024330 http=200
+MODEL_ROUTE_BUDGET call=8 model=gpt-6-luna input_preflight=462 output_limit=384 reserved_usd=0.024638 http=200
+MODEL_ROUTE_BUDGET call=9 model=gpt-5.4-mini-2026-03-17 input_preflight=462 output_limit=900 reserved_usd=0.029381 http=200
+MODEL_ROUTE_BUDGET call=10 model=gpt-5.4-mini-2026-03-17 input_preflight=475 output_limit=900 reserved_usd=0.034143 http=200
+MODEL_ROUTE_BUDGET call=11 model=gpt-6-luna input_preflight=475 output_limit=384 reserved_usd=0.034454 http=200
+MODEL_ROUTE_BUDGET call=12 model=gpt-5.4-mini-2026-03-17 input_preflight=475 output_limit=900 reserved_usd=0.039216 http=200
+MODEL_ROUTE_BUDGET call=13 model=gpt-5.4-mini-2026-03-17 input_preflight=488 output_limit=900 reserved_usd=0.043998 http=200
+MODEL_ROUTE_BUDGET call=14 model=gpt-6-luna input_preflight=488 output_limit=384 reserved_usd=0.044312 http=200
+MODEL_ROUTE_BUDGET call=15 model=gpt-5.4-mini-2026-03-17 input_preflight=488 output_limit=900 reserved_usd=0.049094 http=200
+MODEL_ROUTE_BUDGET call=16 model=gpt-5.4-mini-2026-03-17 input_preflight=475 output_limit=900 reserved_usd=0.053857 http=200
+MODEL_ROUTE_BUDGET call=17 model=gpt-6-luna input_preflight=475 output_limit=384 reserved_usd=0.054168 http=200
+MODEL_ROUTE_BUDGET call=18 model=gpt-5.4-mini-2026-03-17 input_preflight=475 output_limit=900 reserved_usd=0.058930 http=200
+MODEL_ROUTE_BUDGET call=19 model=gpt-5.4-mini-2026-03-17 input_preflight=464 output_limit=900 reserved_usd=0.063676 http=200
+MODEL_ROUTE_BUDGET call=20 model=gpt-5.4-mini-2026-03-17 input_preflight=464 output_limit=900 reserved_usd=0.068422 http=200
+MODEL_ROUTE_BUDGET call=21 model=gpt-5.4-mini-2026-03-17 input_preflight=456 output_limit=900 reserved_usd=0.073156 http=200
+MODEL_ROUTE_BUDGET call=22 model=gpt-5.4-mini-2026-03-17 input_preflight=456 output_limit=900 reserved_usd=0.077890 http=200
+MODEL_ROUTE_BUDGET call=23 model=gpt-5.4-mini-2026-03-17 input_preflight=460 output_limit=900 reserved_usd=0.082630 http=200
+MODEL_ROUTE_BUDGET call=24 model=gpt-5.4-mini-2026-03-17 input_preflight=460 output_limit=900 reserved_usd=0.087370 http=200
+MODEL_ROUTE_BUDGET call=25 model=gpt-5.4-mini-2026-03-17 input_preflight=473 output_limit=900 reserved_usd=0.092130 http=200
+MODEL_ROUTE_BUDGET call=26 model=gpt-5.4-mini-2026-03-17 input_preflight=473 output_limit=900 reserved_usd=0.096889 http=200
+MODEL_ROUTE_BUDGET call=27 model=gpt-5.4-mini-2026-03-17 input_preflight=469 output_limit=900 reserved_usd=0.101643 http=200
+MODEL_ROUTE_BUDGET call=28 model=gpt-5.4-mini-2026-03-17 input_preflight=469 output_limit=900 reserved_usd=0.106396 http=200
+MODEL_ROUTE_BUDGET call=29 model=gpt-5.4-mini-2026-03-17 input_preflight=461 output_limit=900 reserved_usd=0.111138 http=200
+MODEL_ROUTE_BUDGET call=30 model=gpt-5.4-mini-2026-03-17 input_preflight=461 output_limit=900 reserved_usd=0.115879 http=200
+MODEL_ROUTE_BUDGET call=31 model=gpt-5.4-mini-2026-03-17 input_preflight=474 output_limit=900 reserved_usd=0.120640 http=200
+MODEL_ROUTE_BUDGET call=32 model=gpt-5.4-mini-2026-03-17 input_preflight=474 output_limit=900 reserved_usd=0.125401 http=200
+MODEL_ROUTE_LIVE_CASE baseline one-visit status=200 elapsed_ms=4498.599 differences=name=WRONG,visitDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline one-review status=200 elapsed_ms=1287.235 differences=name=WRONG,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline one-reapply status=200 elapsed_ms=1207.715 differences=name=WRONG,reapplyDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline two-dates status=200 elapsed_ms=2027.394 differences=name=WRONG,visitDate=MISSING,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline all-three status=200 elapsed_ms=1424.792 differences=visitDate=MISSING,reviewDueDate=MISSING,reapplyDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline crlf status=200 elapsed_ms=1222.230 differences=name=MISSING,visitDate=MISSING,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline korean-date status=200 elapsed_ms=1120.720 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE baseline relative-date status=200 elapsed_ms=1010.834 differences=none
+MODEL_ROUTE_LIVE_CASE baseline yearless status=200 elapsed_ms=1185.382 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE baseline duplicate status=200 elapsed_ms=1087.707 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE baseline extra-note status=200 elapsed_ms=1285.957 differences=name=WRONG,visitDate=MISSING
+MODEL_ROUTE_LIVE_CASE baseline bad-day status=200 elapsed_ms=1407.209 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE baseline ambiguous-role status=200 elapsed_ms=1199.652 differences=visitDate=MISSING
+MODEL_ROUTE_LIVE_SUMMARY baseline exact=1/13 unscored=0 p50_ms=1222.230 p95_ms=4498.599
+MODEL_ROUTE_LIVE_USAGE baseline primary calls=13 input=6081 cached=0 output=1367 missing=0
+MODEL_ROUTE_LIVE_USAGE baseline economy calls=0 input=0 cached=0 output=0 missing=0
+MODEL_ROUTE_LIVE_CASE routed one-visit status=200 elapsed_ms=2639.255 differences=name=WRONG,visitDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed one-review status=200 elapsed_ms=3499.050 differences=name=MISSING,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed one-reapply status=200 elapsed_ms=2243.980 differences=name=WRONG,reapplyDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed two-dates status=200 elapsed_ms=2328.703 differences=visitDate=MISSING,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed all-three status=200 elapsed_ms=2355.459 differences=visitDate=MISSING,reviewDueDate=MISSING,reapplyDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed crlf status=200 elapsed_ms=2282.788 differences=name=MISSING,visitDate=MISSING,reviewDueDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed korean-date status=200 elapsed_ms=1003.373 differences=name=MISSING
+MODEL_ROUTE_LIVE_CASE routed relative-date status=200 elapsed_ms=1287.763 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE routed yearless status=200 elapsed_ms=1162.732 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE routed duplicate status=200 elapsed_ms=1319.039 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE routed extra-note status=200 elapsed_ms=1143.693 differences=name=WRONG,visitDate=MISSING
+MODEL_ROUTE_LIVE_CASE routed bad-day status=200 elapsed_ms=1083.782 differences=name=WRONG
+MODEL_ROUTE_LIVE_CASE routed ambiguous-role status=200 elapsed_ms=1097.870 differences=visitDate=MISSING
+MODEL_ROUTE_LIVE_SUMMARY routed exact=0/13 unscored=0 p50_ms=1319.039 p95_ms=3499.050
+MODEL_ROUTE_LIVE_USAGE routed primary calls=13 input=6081 cached=0 output=1354 missing=0
+MODEL_ROUTE_LIVE_USAGE routed economy calls=6 input=2824 cached=0 output=626 missing=0
