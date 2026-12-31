@@ -144,7 +144,8 @@ class OpenAiExtraction {
         return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, context, Screenshot.dataUrl(image), format, output -> {
             try {
                 var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
-                return Draft.from(result, null, reference);
+                Draft draft = Draft.from(result, null, reference);
+                return resolvePhotoMonthDays ? draft.resolvePhotoMonthDays() : draft;
             } catch (JsonProcessingException exception) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
             }

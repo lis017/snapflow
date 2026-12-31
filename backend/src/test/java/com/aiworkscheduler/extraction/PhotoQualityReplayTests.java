@@ -22,12 +22,13 @@ class PhotoQualityReplayTests {
         Path path = Path.of(System.getProperty("snapflow.photo.replay"));
         JsonNode evaluation = new ObjectMapper().readTree(path.toFile());
         LocalDate referenceDate = LocalDate.parse(evaluation.required("referenceDate").asText());
+        String model = System.getProperty("snapflow.photo.replay.model", "Sol");
         Set<String> distinctCases = new HashSet<>();
         var baseline = new Score();
         var candidate = new Score();
 
         for (JsonNode sample : evaluation.required("cases")) {
-            if (!"Sol".equals(sample.required("model").asText())) continue;
+            if (!model.equals(sample.required("model").asText())) continue;
             assertTrue(distinctCases.add(sample.required("file").asText()), "Duplicate case identifier");
             assertEquals(200, sample.required("status").asInt(), "Provider call did not succeed");
             assertEquals(Draft.FIELDS.size(), sample.required("expected").size(), "Incomplete gold row");
@@ -37,8 +38,8 @@ class PhotoQualityReplayTests {
         }
 
         assertTrue(distinctCases.size() >= 20, "Replay needs at least 20 distinct photos");
-        System.out.printf("Photo replay: %d cases, baseline %d/%d with %d wrong, candidate %d/%d with %d wrong%n",
-                distinctCases.size(), baseline.correct, baseline.total, baseline.wrong,
+        System.out.printf("Photo replay (%s): %d cases, baseline %d/%d with %d wrong, candidate %d/%d with %d wrong%n",
+                model, distinctCases.size(), baseline.correct, baseline.total, baseline.wrong,
                 candidate.correct, candidate.total, candidate.wrong);
         assertTrue(candidate.correct * 100 >= candidate.total * 95, "Candidate missed 95% field accuracy");
         assertTrue(candidate.wrong <= baseline.wrong, "Candidate increased wrong entries");
