@@ -369,7 +369,16 @@ function conflicts(left, right) {
     || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => inScope(a, b) || inScope(b, a))));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === source) {
+function isCliInvocation(entry) {
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === source;
+  } catch {
+    return false;
+  }
+}
+
+if (isCliInvocation(process.argv[1])) {
   const [action, where] = process.argv.slice(2);
   if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
     console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
