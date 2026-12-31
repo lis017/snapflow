@@ -34,14 +34,14 @@ export function independentAcceptance(cwd, base, head) {
   for (const { filename } of files) {
     const source = git('show', head + ':' + filename);
     if (!source.trim() || source.includes('\0')) return { status: 'independent-acceptance-failed', filename };
-    const setextHeading = /^.*\S.*\r?\n[ \t>]*(?:=+|-+)[\t ]*\r?$/m;
     const oldSource = git('show', base + ':' + filename);
     // Inspect both complete versions so editing a continuation cannot hide its link syntax.
     const hasUnsupportedMarkup = document => {
       const normalized = document.replaceAll('\r\n', '\n');
-      if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]|\x60{3}|~{3}/.test(normalized)
+      if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff$]|\x60{3}|~{3}/.test(normalized)
         || /^(?:---|\+\+\+)[ \t]*\n/.test(normalized)) return true;
-      return normalized.split('\n').some(line => {
+      return normalized.split('\n').some((line, index, lines) => {
+        if (/^[ \t>]*(?:=+|-+)[ \t]*$/.test(line) && lines[index - 1]?.trim()) return true;
         const unquoted = line.replace(/^ {0,3}(?:> ?)+/, '');
         const listContent = unquoted.replace(/^(?:(?:[-*+]|\d+[.)]) )+/, '');
         const delimiters = Array.from(unquoted.matchAll(/\x60+/g), match => match[0].length);
@@ -54,7 +54,7 @@ export function independentAcceptance(cwd, base, head) {
           || /^(?:[-*+]|\d+[.)])\t|\\\x60/.test(listContent);
       });
     };
-    if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {
+    if ([oldSource, source].some(hasUnsupportedMarkup)) {
       return { status: 'human-review-required', filename };
     }
     const diff = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename);

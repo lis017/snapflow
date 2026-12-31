@@ -1469,4 +1469,11 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   base = git('rev-parse', 'HEAD');
   put('README.md', 'Run ' + String.fromCharCode(96) + '\nnpm publish\n' + String.fromCharCode(96) + ' locally.\n');
   assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Intro\n\n$$\nx = 1\n$$\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with a math block');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Intro\n\n$$\nx = 2\n$$\n');
+  assert.equal(await run(), 'human-review-required');
 });
