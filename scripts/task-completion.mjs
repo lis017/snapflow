@@ -178,8 +178,9 @@ function context(directory) {
   const previous = optional(join(directory, 'pin.json'));
   if (previous && previous.policy !== pinned.policy
     && digest({ ...pinned, policy: previous.policy }) === digest(previous)
-    && !spec.roundDecision && supportsLegacyPin()
-    && ['81cf89769a111f0e5985002f43662ba8000bdbcd', 'cdc616237455815a982e581d5a5d4b4ae828297f']
+    && supportsLegacyPin()
+    && ['36e64c4f27ad2c6cd9328c20d8555e74e992ea2f',
+      ...(spec.roundDecision ? [] : ['81cf89769a111f0e5985002f43662ba8000bdbcd', 'cdc616237455815a982e581d5a5d4b4ae828297f'])]
       .some(revision => previous.policy === policy(worktree, spec.scope, revision))) pinned.policy = previous.policy;
   const binding = digest([pinned, head]);
   return { spec, worktree, repo, head, pinned, binding, level };
@@ -352,31 +353,41 @@ async function evaluate(directory, action) {
   }
 }
 
+export function readTaskStatus(directory) {
+  return evaluate(resolve(directory), 'status');
+}
+
+export function readTaskBrief(directory) {
+  const info = context(realpathSync(directory));
+  must(digest(read(join(directory, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
+  const { goal, requirements, criteria, scope, budget, baseline, steps } = info.spec;
+  return { goal, requirements, criteria, scope, budget, level: info.level, baseline, steps };
+}
+
 function conflicts(left, right) {
   return left.worktree === right.worktree || left.resources.some(resource => right.resources.includes(resource))
     || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => inScope(a, b) || inScope(b, a))));
 }
 
-const [action, where] = process.argv.slice(2);
-if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
-  console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
-  process.exitCode = 2;
-} else if (action === 'batch') {
-  const tasks = await Promise.all(readdirSync(where, { withFileTypes: true }).filter(item => item.isDirectory())
-    .map(item => evaluate(join(where, item.name), 'status')));
-  const next = [];
-  for (const task of tasks.filter(row => row.status === 'queued')) {
-    if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
+if (process.argv[1] && resolve(process.argv[1]) === source) {
+  const [action, where] = process.argv.slice(2);
+  if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
+    console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
+    process.exitCode = 2;
+  } else if (action === 'batch') {
+    const tasks = await Promise.all(readdirSync(where, { withFileTypes: true }).filter(item => item.isDirectory())
+      .map(item => evaluate(join(where, item.name), 'status')));
+    const next = [];
+    for (const task of tasks.filter(row => row.status === 'queued')) {
+      if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
+    }
+    console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
+      next: next.map(task => task.id) }));
+  } else if (action === 'spec') {
+    console.log(JSON.stringify(readTaskBrief(where), null, 2));
+  } else {
+    const result = await evaluate(resolve(where), action);
+    console.log(JSON.stringify(result));
+    if (!['ready', 'queued'].includes(result.status)) process.exitCode = 1;
   }
-  console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
-    next: next.map(task => task.id) }));
-} else if (action === 'spec') {
-  const info = context(realpathSync(where));
-  must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
-  const { goal, requirements, criteria, scope, budget, baseline, steps } = info.spec;
-  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline, steps }, null, 2));
-} else {
-  const result = await evaluate(resolve(where), action);
-  console.log(JSON.stringify(result));
-  if (!['ready', 'queued'].includes(result.status)) process.exitCode = 1;
 }
