@@ -110,6 +110,22 @@ class OpenAiExtraction {
         }
     }
 
+    Draft extractPhotoWithAccount(BlogOpenRouterSession openRouter, long accountId,
+                                  jakarta.servlet.http.HttpSession session, MultipartFile image, LocalDate reference) {
+        if (!openRouter.connected(accountId, session)) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        String context = "Message reference date: " + (reference == null ? "unknown" : reference);
+        var format = new LinkedHashMap<>(FORMAT);
+        format.remove("type");
+        return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, context, Screenshot.dataUrl(image), format, output -> {
+            try {
+                var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
+                return Draft.from(result, null, reference);
+            } catch (JsonProcessingException exception) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+            }
+        });
+    }
+
     private static void logPhotoUsage(JsonNode envelope, boolean economyPhoto) {
         if (envelope == null) return;
         JsonNode usage = envelope.path("usage");

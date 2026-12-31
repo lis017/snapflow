@@ -41,7 +41,9 @@ class ExtractionContractTests {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
         mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"))).build();
+                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"), null, false))
+                .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
+                .build();
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
     }
 

@@ -17,7 +17,7 @@ COPY --from=backend /build/target/backend-0.1.0-SNAPSHOT.jar /app/app.jar
 COPY --from=frontend --chown=10001:10001 /build/dist/ /app/public/
 COPY scripts/start-release.sh /app/start-release.sh
 RUN cp /app/public/index.html /app/index.template.html
-ENV SESSION_COOKIE_SECURE=true REMINDER_SCHEDULER_ENABLED=false
+ENV SESSION_COOKIE_SECURE=true REMINDER_SCHEDULER_ENABLED=false EXTRACTION_OPENROUTER_PHOTO_ENABLED=true
 EXPOSE 8080
 USER 10001:10001
 ENTRYPOINT ["sh", "/app/start-release.sh"]
