@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -186,6 +187,10 @@ class KakaoPilotLoginTests {
                 .param("password", "synthetic-first-password")).andExpect(status().isNoContent());
         mvc.perform(write(multipart("/api/campaigns/extract"), passwordSession).param("text", "synthetic"))
                 .andExpect(status().isForbidden());
+        var photo = new MockMultipartFile("image", "fixture.png", "image/png", new byte[]{1});
+        mvc.perform(write(multipart("/api/campaigns/extract").file(photo), passwordSession)
+                .param("provider", "openrouter").param("openRouterPhotoConsent", "true"))
+                .andExpect(status().isServiceUnavailable());
 
         var returned = new MockHttpSession();
         start(returned, false, null, 204);

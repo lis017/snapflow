@@ -45,7 +45,9 @@ class ExtractionContractTests {
     }
 
     private static MockMvc extractionMvc(OpenAiExtraction extraction) {
-        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, false))
+        var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
+        org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false))
                 .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .build();
     }
