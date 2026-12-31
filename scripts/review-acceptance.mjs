@@ -32,9 +32,9 @@ export function independentAcceptance(cwd, base, head) {
     const source = git('show', head + ':' + filename);
     if (!source.trim() || source.includes('\0')) return { status: 'independent-acceptance-failed', filename };
     const setextHeading = /^.*\S.*\r?\n {0,3}(?:=+|-+)[\t ]*\r?$/m;
-    const multilineLink = /\]\([^)\r\n]*\r?\n/;
+    const unsupportedLink = /\]\([^)\r\n]*\r?\n|\[[^\]\r\n]+\]:/;
     const oldSource = git('show', base + ':' + filename);
-    if ([oldSource, source].some(document => setextHeading.test(document) || multilineLink.test(document))) {
+    if ([oldSource, source].some(document => setextHeading.test(document) || unsupportedLink.test(document))) {
       return { status: 'human-review-required', filename };
     }
     const diff = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename);
@@ -47,7 +47,7 @@ export function independentAcceptance(cwd, base, head) {
       const link = /!?\[[^[\]]+\]\((?:<([^<>]+)>|([^\s()<>]+))\)/g;
       // Rich Markdown and anchors need a renderer or a human decision.
       const prose = line.replace(link, '');
-      if (/[[\]<>\\\x60]|^\s*(?:#+\s|~~~|[-=]{3,}\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
+      if (/[[\]<>\\#~\x60]|^\s*(?:[>=-]+\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
         return { status: 'human-review-required', filename };
       }
       for (const [, wrapped, bare] of line.matchAll(link)) {
