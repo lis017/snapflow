@@ -1369,6 +1369,8 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n- ## Nested title\n');
   assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n![Guide](guide.md)\n');
+  assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\nSee https://example.invalid/guide\n');
   assert.equal(await run(), 'human-review-required');
   put('app.ts', 'export const limit = 6;\n');
@@ -1381,10 +1383,17 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   put('README.md', '# SnapFlow\n\n[Guide](\nmissing.md\n)\n');
   assert.equal(await run(), 'human-review-required');
 
-  put('README.md', '# SnapFlow\n\n[Guide][help]\n\n[help]:\n  guide.md\n');
+  put('README.md', '# SnapFlow\n\n[Guide][user guide]\n\n[user\nguide]:\n  guide.md\n');
   git('add', 'README.md');
   git('commit', '-qm', 'fixture with an existing reference definition');
   base = git('rev-parse', 'HEAD');
-  put('README.md', '# SnapFlow\n\n[Guide][help]\n\n[help]:\n  missing.md\n');
+  put('README.md', '# SnapFlow\n\n[Guide][user guide]\n\n[user\nguide]:\n  missing.md\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', '# SnapFlow\n\n<a\nhref="guide.md"\n>Guide</a>\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with an existing HTML link');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', '# SnapFlow\n\n<a\nhref="missing.md"\n>Guide</a>\n');
   assert.equal(await run(), 'human-review-required');
 });

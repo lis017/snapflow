@@ -4,6 +4,7 @@ import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reviewDocs = new Set(['README.md', 'docs/portfolio-ai-native.md']);
+const inlineLink = /!?\[[^[\]\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
 export const lowRiskStep = 'Verify independent low-risk acceptance';
 
 export function reviewRisk(files, isProtected) {
@@ -32,9 +33,13 @@ export function independentAcceptance(cwd, base, head) {
     const source = git('show', head + ':' + filename);
     if (!source.trim() || source.includes('\0')) return { status: 'independent-acceptance-failed', filename };
     const setextHeading = /^.*\S.*\r?\n {0,3}(?:=+|-+)[\t ]*\r?$/m;
-    const unsupportedLink = /\]\([^)\r\n]*\r?\n|\[[^\]\r\n]+\]:/;
     const oldSource = git('show', base + ':' + filename);
-    if ([oldSource, source].some(document => setextHeading.test(document) || unsupportedLink.test(document))) {
+    // Inspect both complete versions so editing a continuation cannot hide its link syntax.
+    const hasUnsupportedMarkup = document => document.split('\n').some(line => {
+      const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
+      return /[[\]<>]/.test(prose);
+    });
+    if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {
       return { status: 'human-review-required', filename };
     }
     const diff = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename);
@@ -44,13 +49,13 @@ export function independentAcceptance(cwd, base, head) {
     for (const change of lines.slice(hunk + 1)) {
       if (!/^[+-]/.test(change)) continue;
       const line = change.slice(1);
-      const link = /!?\[[^[\]]+\]\((?:<([^<>]+)>|([^\s()<>]+))\)/g;
       // Rich Markdown and anchors need a renderer or a human decision.
-      const prose = line.replace(link, '');
+      const prose = line.replace(inlineLink, '');
+      if (/!\[/.test(line)) return { status: 'human-review-required', filename };
       if (/[[\]<>\\#~\x60]|^\s*(?:[>=-]+\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
         return { status: 'human-review-required', filename };
       }
-      for (const [, wrapped, bare] of line.matchAll(link)) {
+      for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
         if (/^\/|\/$|[:%?#\\]/.test(target)) return { status: 'human-review-required', filename };
         if (change.startsWith('-')) continue;
