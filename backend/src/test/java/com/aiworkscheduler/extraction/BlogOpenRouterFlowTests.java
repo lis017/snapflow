@@ -145,7 +145,7 @@ class BlogOpenRouterFlowTests {
         var photo = new org.springframework.mock.web.MockMultipartFile("image", "fixture.png",
                 "image/png", pixels.toByteArray());
 
-        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter"), owner, null))
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isPreconditionFailed());
         assertTrue(provider.calls.isEmpty());
         var authorization = authorize(owner);
@@ -155,8 +155,12 @@ class BlogOpenRouterFlowTests {
         mvc.perform(get(route + "/availability").session(owner))
                 .andExpect(jsonPath("$.openRouterConnected").value(true));
 
-        provider.responses.add(photoResponse());
         mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter"), owner, null))
+                .andExpect(status().isBadRequest());
+        assertTrue(provider.calls.isEmpty());
+
+        provider.responses.add(photoResponse());
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name.value").value("Synthetic campaign"));
         var call = provider.calls.remove();
         assertEquals("Bearer " + KEY, call.authorization());
@@ -166,19 +170,19 @@ class BlogOpenRouterFlowTests {
         assertEquals("image_url", call.body().at("/messages/1/content/1/type").asText());
 
         provider.responses.add(new Reply(403, "{}"));
-        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter"), owner, null))
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isUnprocessableEntity());
         provider.calls.remove();
         mvc.perform(get(route + "/availability").session(owner))
                 .andExpect(jsonPath("$.openRouterConnected").value(true));
 
         provider.responses.add(new Reply(429, "{}"));
-        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter"), owner, null))
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isTooManyRequests());
         assertEquals("Bearer " + KEY, provider.calls.remove().authorization());
         assertTrue(provider.calls.isEmpty());
         mvc.perform(get(route + "/availability").session(owner)).andExpect(jsonPath("$.state").value("ready"));
-        mvc.perform(write(multipart(route).param("text", "Synthetic campaign").param("provider", "openrouter"), owner, null))
+        mvc.perform(write(multipart(route).param("text", "Synthetic campaign").param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isBadRequest());
         assertTrue(provider.calls.isEmpty());
     }
@@ -259,6 +263,8 @@ class BlogOpenRouterFlowTests {
         provider.responses.add(successfulExchange());
         provider.responses.add(new Reply(200, SUCCESS));
         provider.responses.add(successfulExchange());
+        provider.responses.add(successfulExchange());
+        provider.responses.add(successfulExchange());
         provider.responses.add(new Reply(429, "{}"));
         provider.responses.add(photoResponse());
         var script = Path.of("../frontend/scripts/blog-openrouter-acceptance.mjs").toAbsolutePath();
@@ -273,7 +279,7 @@ class BlogOpenRouterFlowTests {
         } finally {
             browser.destroyForcibly();
         }
-        assertEquals(5, provider.calls.size());
+        assertEquals(7, provider.calls.size());
         assertTrue(provider.responses.isEmpty());
     }
 

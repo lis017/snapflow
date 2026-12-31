@@ -49,21 +49,24 @@ class ExtractionController {
     Draft extract(@AuthenticationPrincipal AccountPrincipal account,
                   HttpServletRequest request,
                   @RequestParam(required = false) String provider,
+                  @RequestParam(defaultValue = "false") boolean openRouterPhotoConsent,
                   @RequestParam(required = false) String text,
                   @RequestParam(required = false) MultipartFile image,
+                  @RequestParam(defaultValue = "false") boolean reanalyze,
                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate referenceDate) {
         boolean hasText = text != null && !text.isBlank();
         boolean hasImage = image != null && !image.isEmpty();
-        if (hasText == hasImage || (hasText && text.length() > 6000)
+        if (hasText == hasImage || (reanalyze && !hasImage) || (hasText && text.length() > 6000)
                 || (referenceDate != null && (referenceDate.getYear() < 1000 || referenceDate.getYear() > 9999))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         if (provider != null) {
             if (!"openrouter".equals(provider) || !hasImage) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             if (!openRouterPhotoEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            if (!openRouterPhotoConsent || reanalyze) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             return extraction.extractPhotoWithAccount(openRouter, account.id(), request.getSession(false), image, referenceDate);
         }
-        return extraction.extract(hasText ? text : null, image, referenceDate, () -> quota.reserve(account.id()));
+        return extraction.extract(hasText ? text : null, image, referenceDate, reanalyze, () -> quota.reserve(account.id()));
     }
 
     record Availability(String state, boolean openRouter, boolean openRouterConnected) {}

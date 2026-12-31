@@ -237,6 +237,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 80, bounds.y + 80);
   await page.mouse.up();
+  await page.getByLabel('메시지 작성일 (선택)').fill('2026-12-21');
   await page.getByRole('button', { name: '분석하고 검토하기' }).click();
   await page.getByRole('heading', { name: 'AI 초안 확인' }).waitFor();
   const pixels = await page.evaluate(async ({ contentType, base64 }) => {
@@ -252,6 +253,40 @@ try {
       Array.from(context.getImageData(10, 10, 1, 1).data)];
   }, submitted);
   assert.deepEqual(pixels, [[0, 0, 0, 255], [255, 255, 255, 255]]);
+  const maskedSubmission = submitted;
+  const attemptsBeforeReanalysis = extractionRequests;
+  const maskedName = page.getByRole('table', { name: '등록 초안' }).getByLabel('체험단 이름', { exact: true });
+  await maskedName.fill('사용자가 확인 중인 이름');
+  const reanalyze = page.getByRole('button', { name: '사진 재분석', exact: true });
+  const reanalyzedName = '재분석으로 확인한 가상 체험단';
+  let explicitAttempts = 0;
+  await page.route('**/api/campaigns/extract', async (route) => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    const original = await new Response(Buffer.from(maskedSubmission.base64, 'base64'), {
+      headers: { 'Content-Type': maskedSubmission.contentType },
+    }).formData();
+    assert.equal(form.get('reanalyze'), 'true');
+    assert.equal(original.has('reanalyze'), false);
+    assert.equal(form.get('referenceDate'), '2026-12-21');
+    assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()),
+      Buffer.from(await original.get('image').arrayBuffer()));
+    explicitAttempts++;
+    if (explicitAttempts === 1) await route.fulfill({ status: 502 });
+    else await route.fulfill({ json: { ...draft, name: { value: reanalyzedName, evidence: reanalyzedName } } });
+  }, { times: 2 });
+  await reanalyze.click();
+  await page.getByRole('alert').filter({ hasText: '사진을 재분석하지 못했습니다' }).waitFor();
+  assert.equal(await maskedName.inputValue(), '사용자가 확인 중인 이름');
+  await reanalyze.click();
+  await page.waitForFunction((name) => document.querySelector('#campaign-name')?.value === name, reanalyzedName);
+  assert.equal(await reanalyze.count(), 0);
+  assert.equal(await draftHeading.evaluate((heading) => heading === document.activeElement), true);
+  assert.equal(explicitAttempts, 2);
+  assert.equal(extractionRequests, attemptsBeforeReanalysis);
+  console.log('PHOTO_REANALYSIS_BROWSER originalMaskAndDatePreserved draftRetainedOnError=true draftUpdatedOnSuccess=true');
   await page.getByRole('button', { name: '취소', exact: true }).click();
 
   const beforePhoto = extractionRequests;

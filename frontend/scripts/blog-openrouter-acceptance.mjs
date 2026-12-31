@@ -48,16 +48,74 @@ try {
   const openDraft = () => page.getByRole('button', { name: '블로그 초안 만들기', exact: true }).click();
   const submit = page.getByRole('button', { name: '초안 생성', exact: true });
 
+  const prepare = page.getByRole('button', { name: 'OpenRouter 연결', exact: true });
+  const approvalLink = page.getByRole('link', { name: '새 탭에서 OpenRouter 승인' });
+  const checkConnection = page.getByRole('button', { name: '연결 확인', exact: true });
+  const example = page.getByLabel('내 글 문체 예시');
+  const notes = page.getByLabel('이번 체험 메모');
+  const startEndpoint = base + '/api/campaigns/blog-draft/openrouter';
+
   await openDraft();
-  assert.equal(await submit.isDisabled(), true);
-  await page.getByRole('button', { name: 'OpenRouter 연결', exact: true }).click();
-  await page.getByText('OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.').waitFor();
-  assert.equal(authorizationRequests, 1);
+  async function holdConnectionResponse(method) {
+    // Let the real server handle the request, then control when application code sees the response.
+    await page.evaluate(({ endpoint, method }) => {
+      const originalFetch = window.fetch;
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const held = { ready: false, finished: false, release };
+      window.heldBlogConnection = held;
+      window.fetch = async function (input, options) {
+        const response = await originalFetch.call(window, input, options);
+        if (options?.method === method && new URL(input, location.href).href === endpoint) {
+          window.fetch = originalFetch;
+          held.ready = true;
+          await gate;
+          held.finished = true;
+        }
+        return response;
+      };
+    }, { endpoint: startEndpoint, method });
+    return {
+      waitUntilReady: () => page.waitForFunction(() => window.heldBlogConnection.ready),
+      release: () => page.evaluate(() => window.heldBlogConnection.release()),
+      waitUntilFinished: () => page.waitForFunction(() => window.heldBlogConnection.finished),
+    };
+  }
+
+  const closeDraft = () => page.getByRole('button', { name: '블로그 초안 닫기', exact: true }).click();
+  const delayedStart = await holdConnectionResponse('POST');
+  await prepare.click();
+  await delayedStart.waitUntilReady();
+  await closeDraft();
+  await delayedStart.release();
+  await delayedStart.waitUntilFinished();
+  await openDraft();
+  assert.equal(await approvalLink.count(), 0);
+  assert.equal(authorizationRequests, 0);
   assert.equal(page.url(), base + '/');
-  await openDraft();
-  await page.getByText(/초안 생성을 위해 OpenRouter로 전송돼요/).waitFor();
-  await page.getByLabel('내 글 문체 예시').fill('합성 문체 예시');
-  await page.getByLabel('이번 체험 메모').fill('합성 방문 메모');
+
+  assert.equal(await submit.isDisabled(), true);
+  await page.getByText(/OpenRouter로 전송돼요/).waitFor();
+  await example.fill('합성 문체 예시');
+  await notes.fill('합성 방문 메모');
+  await prepare.click();
+  await approvalLink.waitFor();
+  await checkConnection.click();
+  await page.getByText(/아직 연결되지 않았어요/).waitFor();
+
+  async function approveInNewTab(expectedRequestCount) {
+    const [approval] = await Promise.all([context.waitForEvent('page'), approvalLink.click()]);
+    await approval.getByText('OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.').waitFor();
+    assert.equal(await approval.evaluate(() => window.opener), null);
+    await approval.close();
+    await checkConnection.click();
+    await page.getByText('OpenRouter에 연결했어요.', { exact: true }).waitFor();
+    assert.equal(authorizationRequests, expectedRequestCount);
+    assert.equal(page.url(), base + '/');
+    assert.equal(await example.inputValue(), '합성 문체 예시');
+    assert.equal(await notes.inputValue(), '합성 방문 메모');
+  }
+
+  await approveInNewTab(1);
   await submit.click();
   const title = page.getByLabel('초안 제목');
   await title.waitFor();
@@ -68,6 +126,40 @@ try {
   assert.equal(await page.getByRole('button', { name: '새 초안 만들기', exact: true }).isDisabled(), true);
   assert.equal(await title.inputValue(), '편집한 합성 제목');
 
+  await prepare.click();
+  await approveInNewTab(2);
+  assert.equal(await title.inputValue(), '편집한 합성 제목');
+
+  const delayedDisconnect = await holdConnectionResponse('DELETE');
+  await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
+  await delayedDisconnect.waitUntilReady();
+  const availabilityEndpoint = base + '/api/campaigns/blog-draft/availability';
+  await page.route(availabilityEndpoint, (route) => route.fulfill({ status: 503 }));
+  await closeDraft();
+  const failedAvailability = page.waitForResponse((response) =>
+    response.url() === availabilityEndpoint && response.status() === 503);
+  await openDraft();
+  await (await failedAvailability).finished();
+  const retryStatus = page.getByRole('button', { name: '연결 상태 다시 확인' });
+  await retryStatus.waitFor();
+  await notes.fill('합성 방문 메모');
+  assert.equal(await submit.isDisabled(), true);
+  await page.unroute(availabilityEndpoint);
+  await retryStatus.click();
+  await page.getByText('아직 연결되지 않았어요. OpenRouter 연결을 시작해 주세요.').waitFor();
+  await prepare.waitFor();
+  assert.equal(await checkConnection.isVisible(), true);
+  await prepare.click();
+  await approvalLink.waitFor();
+  await approveInNewTab(3);
+  await delayedDisconnect.release();
+  await delayedDisconnect.waitUntilFinished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await submit.isEnabled(), true);
+
+  await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
+  await page.getByText('OpenRouter 연결을 해제했어요.', { exact: true }).waitFor();
+  await closeDraft();
   let releaseConnection;
   let connectionStarted;
   const delayedConnection = new Promise(resolve => { releaseConnection = resolve; });
@@ -86,13 +178,16 @@ try {
   await abortedConnection;
   releaseConnection();
   await page.getByRole('button', { name: '취소', exact: true }).click();
-  assert.equal(authorizationRequests, 1);
+  assert.equal(authorizationRequests, 3);
 
   await page.getByRole('button', { name: '스크린샷으로 등록', exact: true }).click();
   await page.getByRole('button', { name: '내 OpenRouter 무료 계정 연결', exact: true }).click();
   await page.getByLabel('내 OpenRouter 무료 한도로 사진 분석').waitFor();
-  assert.equal(await page.getByLabel('내 OpenRouter 무료 한도로 사진 분석').isChecked(), true);
-  assert.equal(authorizationRequests, 2);
+  await page.getByText(/악용 방지 목적으로 보관될 수 있습니다/).waitFor();
+  const freePhoto = page.getByLabel('내 OpenRouter 무료 한도로 사진 분석');
+  assert.equal(await freePhoto.isChecked(), false);
+  await freePhoto.check();
+  assert.equal(authorizationRequests, 4);
   const photo = await page.evaluate(async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 100;

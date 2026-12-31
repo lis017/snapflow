@@ -8,6 +8,8 @@ const unavailableMessages = {
   quota_exhausted: 'AI 분석 요청 한도에 도달했습니다. 직접 등록할 수 있습니다.',
   failed: '지금은 AI 분석 가능 여부를 확인할 수 없습니다. 직접 등록할 수 있습니다.',
 };
+export type PhotoAnalysisInput = { image: File; referenceDate: string };
+
 type Availability = 'checking' | 'ready' | keyof typeof unavailableMessages;
 
 function drawScreenshot(canvas: HTMLCanvasElement, image: ImageBitmap) {
@@ -114,7 +116,7 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
 }
 
 export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRouterDisconnected, photoConnection }: {
-  onDraft: (draft: Draft, source: 'cloud' | 'device') => void;
+  onDraft: (draft: Draft, source: 'cloud' | 'device', photo?: PhotoAnalysisInput) => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
@@ -130,7 +132,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
   const [availability, setAvailability] = useState<Availability>('checking');
   const [attempt, setAttempt] = useState(0);
   const [router, setRouter] = useState({ enabled: false, connected: false });
-  const [useRouter, setUseRouter] = useState(photoConnection === 'connected');
+  const [useRouter, setUseRouter] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState(photoConnection === 'failed' ? 'OpenRouter 연결을 완료하지 못했습니다.' : '');
   const photoMode = mode === 'photo' || mode === 'image';
@@ -224,8 +226,10 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
 
   const accountControls = photoMode && router.enabled && (
     <div className="extraction-fields">
-      {router.connected ? <><label>
-        <input type="checkbox" checked={useRouter} disabled={busy || connecting} onChange={event => {
+      {router.connected ? <>
+      <p id="openrouter-photo-notice" className="muted">사진은 OpenRouter와 모델 제공사로 전송되며 악용 방지 목적으로 보관될 수 있습니다. 개인정보는 ‘사진 가리기’에서 가릴 수 있습니다.</p>
+      <label>
+        <input type="checkbox" aria-describedby="openrouter-photo-notice" checked={useRouter} disabled={busy || connecting} onChange={event => {
           setUseRouter(event.target.checked);
           setRetryImage(null);
           setError('');
@@ -284,14 +288,21 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
       if (request.signal.aborted) return;
-      if (accountPhoto) data.set('provider', 'openrouter');
+      if (accountPhoto) {
+        data.set('provider', 'openrouter');
+        data.set('openRouterPhotoConsent', 'true');
+      }
       const prepared = csrf ? await csrf : undefined;
       if (request.signal.aborted) return;
       if (prepared && 'error' in prepared) throw prepared.error;
       const draft = await api<Draft>('/campaigns/extract', {
         method: 'POST', body: data, signal: request.signal,
       }, prepared?.token);
-      if (!request.signal.aborted) onDraft(draft, 'cloud');
+      if (!request.signal.aborted) {
+        const image = data.get('image');
+        const photoInput = image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined;
+        onDraft(draft, 'cloud', accountPhoto ? undefined : photoInput);
+      }
     } catch (cause) {
       if (request.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
