@@ -12,7 +12,7 @@ export const lowRiskStep = 'Verify independent low-risk acceptance';
 export function reviewRisk(files, isProtected) {
   if (files.some(({ filename, previous_filename }) => isProtected(filename)
     || (previous_filename && isProtected(previous_filename)))) return 'high';
-  return files.length && files.every(({ filename, status }) => status === 'modified' && reviewDocs.has(filename))
+  return files.length === 1 && files.every(({ filename, status }) => status === 'modified' && reviewDocs.has(filename))
     ? 'low' : 'medium';
 }
 
@@ -42,9 +42,9 @@ export function independentAcceptance(cwd, base, head) {
       if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]|\x60{3}|~{3}/.test(normalized)
         || /^(?:---|\+\+\+)[ \t]*\n/.test(normalized)) return true;
       return normalized.split('\n').some(line => {
-        const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
-        const listContent = prose.replace(/^(?:(?:[-*+]|\d+[.)]) )+/, '');
-        return /[[\]<>]/.test(prose) || /^[ \t]+\S/.test(listContent)
+        const unquoted = line.replace(/^ {0,3}(?:> ?)+/, '');
+        const listContent = unquoted.replace(/^(?:(?:[-*+]|\d+[.)]) )+/, '');
+        return /[[\]<>]/.test(unquoted.replace(inlineLink, '')) || /^[ \t]+\S/.test(listContent)
           || /^(?:[-*+]|\d+[.)])\t/.test(listContent);
       });
     };
@@ -54,7 +54,9 @@ export function independentAcceptance(cwd, base, head) {
     const diff = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename);
     const lines = diff.split('\n');
     const hunk = lines.findIndex(line => line.startsWith('@@ '));
-    if (hunk < 0) return { status: 'human-review-required', filename };
+    if (hunk < 0 || lines.slice(hunk + 1).some(line => line.startsWith('@@ '))) {
+      return { status: 'human-review-required', filename };
+    }
     for (const change of lines.slice(hunk)) {
       if (change.startsWith('@@ ')) {
         const ranges = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(change);
@@ -73,7 +75,7 @@ export function independentAcceptance(cwd, base, head) {
       // Rich Markdown and anchors need a renderer or a human decision.
       const prose = line.replace(inlineLink, '');
       if (/!\[/.test(line)) return { status: 'human-review-required', filename };
-      if (/[[\]<>\\#~\x60]|^\s*(?:[>=-]+\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
+      if (/[[\]<>\\#~|\x60]|^\s*(?:[>=-]+\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
         return { status: 'human-review-required', filename };
       }
       for (const [, wrapped, bare] of line.matchAll(inlineLink)) {

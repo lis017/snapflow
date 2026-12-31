@@ -1442,4 +1442,18 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   base = git('rev-parse', 'HEAD');
   put('README.md', 'Read [Guide](missing%20guide.md).\n\nUpdated introduction.\n');
   assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Intro\n\n    [Guide](guide.md)\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with a link formatted as indented code');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Updated intro\n\n    [Guide](guide.md)\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', '[Guide](guide.md) explains usage.\n\nPlain introduction.\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with a leading prose link');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', '[Guide](guide.md) explains usage.\n\nUpdated introduction.\n');
+  assert.equal(await run(), 'verified');
 });
