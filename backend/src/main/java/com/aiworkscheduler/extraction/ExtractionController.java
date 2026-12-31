@@ -22,13 +22,16 @@ import java.time.LocalDate;
 class ExtractionController {
 
     private final OpenAiExtraction extraction;
+    private final SharedExtractionAccess sharedAccess;
 
     private final BlogOpenRouterSession openRouter;
     private final boolean photoEnabled;
 
     ExtractionController(OpenAiExtraction extraction, BlogOpenRouterSession openRouter,
+                         SharedExtractionAccess sharedAccess,
                          @Value("${app.extraction.openrouter-photo.enabled:false}") boolean photoEnabled) {
         this.extraction = extraction;
+        this.sharedAccess = sharedAccess;
         this.openRouter = openRouter;
         this.photoEnabled = photoEnabled;
     }
@@ -66,6 +69,7 @@ class ExtractionController {
             if (!openRouterPhotoConsent) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             return extraction.extractPhotoWithAccount(openRouter, account.id(), request.getSession(false), image, referenceDate);
         }
+        if (!sharedAccess.allows(account)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         return extraction.extract(hasText ? text : null, image, referenceDate, reanalyze);
     }
 }

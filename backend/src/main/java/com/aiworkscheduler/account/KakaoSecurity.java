@@ -2,6 +2,7 @@ package com.aiworkscheduler.account;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -26,7 +27,9 @@ class KakaoSecurity {
     @Bean
     @Order(1)
     SecurityFilterChain kakaoChain(HttpSecurity http, KakaoLoginSettings settings,
-                                  KakaoAccounts accounts, RememberedDevices devices) throws Exception {
+                                  KakaoAccounts accounts, RememberedDevices devices,
+                                  @Value("${account.kakao.signup.enabled:${account.registration.enabled:true}}")
+                                  boolean publicSignup) throws Exception {
         http.securityMatcher("/oauth2/authorization/kakao", "/login/oauth2/code/kakao")
                 .requestCache(cache -> cache.disable())
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
@@ -52,7 +55,18 @@ class KakaoSecurity {
                     try {
                         intent = KakaoAuthorizationFlow.callback(request);
                         var user = (OAuth2User) external.getPrincipal();
-                        account = accounts.signIn(user.getName(), intent.linkCode() != null, intent.linkCode());
+                        var linked = accounts.signIn(user.getName(), intent.linkCode() != null, intent.linkCode());
+                        if (linked.isEmpty()) {
+                            SecurityContextHolder.clearContext();
+                            if (!publicSignup || intent.linkCode() != null) {
+                                fail(response);
+                            } else {
+                                String nonce = KakaoAuthorizationFlow.prepareSignup(request, user.getName(), intent);
+                                response.sendRedirect("/#kakao-signup=" + nonce);
+                            }
+                            return;
+                        }
+                        account = linked.get();
                     } catch (ResponseStatusException | OAuth2AuthenticationException denied) {
                         SecurityContextHolder.clearContext();
                         fail(response);

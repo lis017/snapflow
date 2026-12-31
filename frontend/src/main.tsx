@@ -4,33 +4,54 @@ import { ApiError, api, errorMessage } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import './style.css';
 
+const KakaoSignup = lazy(() => import('./KakaoSignup'));
+const KakaoInvite = lazy(() => import('./KakaoSignup').then(({ KakaoInvite }) => ({ default: KakaoInvite })));
 const Dashboard = lazy(() => import('./Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
+
+type LoginOptions = { registrationEnabled: boolean; kakaoEnabled: boolean };
+type LoginOptionsResult = { state: 'loading' | 'failed' } | { state: 'ready'; options: LoginOptions };
 
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [claimCode, setClaimCode] = useState(landingClaim);
-  const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const [kakaoEnabled, setKakaoEnabled] = useState(false);
-  const [optionsPending, setOptionsPending] = useState(true);
+  const [loginOptions, setLoginOptions] = useState<LoginOptionsResult>({ state: 'loading' });
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [rememberDevice, setRememberDevice] = useState(false);
   const [kakaoLink, setKakaoLink] = useState(landingKakao);
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(() => location.hash === '#kakao-error'
-    ? '카카오 로그인 또는 연결을 완료하지 못했어요. 처음 연결한다면 받은 링크에서 다시 시작해 주세요.' : '');
+    ? '카카오 로그인 또는 연결을 완료하지 못했어요. 다시 시도하거나 받은 연결 링크를 확인해 주세요.' : '');
   const claiming = claimCode !== null;
   const creating = claiming || register;
 
   useEffect(() => {
     const request = new AbortController();
-    api<{ registrationEnabled: boolean; kakaoEnabled: boolean }>('/auth/options', { signal: request.signal })
+    api<LoginOptions | null>('/auth/options', { signal: request.signal })
       .then((options) => {
-        setRegistrationEnabled(options.registrationEnabled);
-        setKakaoEnabled(options.kakaoEnabled);
+        if (request.signal.aborted) return;
+        if (typeof options?.registrationEnabled !== 'boolean' || typeof options.kakaoEnabled !== 'boolean') {
+          setLoginOptions({ state: 'failed' });
+          return;
+        }
+        setLoginOptions({ state: 'ready', options });
       })
-      .catch(() => {})
-      .finally(() => { if (!request.signal.aborted) setOptionsPending(false); });
+      .catch(() => {
+        if (!request.signal.aborted) setLoginOptions({ state: 'failed' });
+      });
     return () => request.abort();
-  }, []);
+  }, [optionsAttempt]);
+
+  const kakaoEnabled = loginOptions.state === 'ready' && loginOptions.options.kakaoEnabled;
+  const registrationEnabled = loginOptions.state === 'ready' && loginOptions.options.registrationEnabled;
+  const optionsError = loginOptions.state === 'failed' && (
+    <div>
+      <p className="error" role="alert">로그인 설정을 불러오지 못했어요.</p>
+      <button className="text-button" type="button" disabled={busy} onClick={() => {
+        setLoginOptions({ state: 'loading' });
+        setOptionsAttempt((attempt) => attempt + 1);
+      }}>로그인 설정 다시 시도</button>
+    </div>
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,28 +120,17 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
   );
 
   if (kakaoLink) {
-    return (
-      <main className="auth-page">
-        <section className="panel auth-panel">
-          <span className="brand">체험단 일정</span>
-          <h1>카카오 계정 연결</h1>
-          <p className="muted">본인 카카오 계정을 연결하면 기존 일정을 그대로 볼 수 있어요.</p>
-          {optionsPending ? <p role="status">로그인 설정 확인 중…</p> : !kakaoEnabled
-            ? <p className="error" role="alert">현재 카카오 로그인 연결을 사용할 수 없어요.</p> : (
-              <div className="kakao-controls">
-                {rememberOption}
-                <KakaoButton disabled={busy} onClick={startKakao} />
-              </div>
-            )}
-          {error && <p role="alert" className="error">{error}</p>}
-          <button className="text-button" type="button" disabled={busy} onClick={() => {
-            discardClaim();
-            setKakaoLink(null);
-            setError('');
-          }}>일반 로그인으로 돌아가기</button>
-        </section>
-      </main>
-    );
+    return <DeferredScreen screen="account">
+      <KakaoInvite loading={loginOptions.state === 'loading'} ready={loginOptions.state === 'ready'}
+        enabled={kakaoEnabled} optionsError={optionsError} error={error} busy={busy} onCancel={() => {
+          discardClaim();
+          setKakaoLink(null);
+          setError('');
+        }}>
+        {rememberOption}
+        <KakaoButton disabled={busy} onClick={startKakao} />
+      </KakaoInvite>
+    </DeferredScreen>;
   }
 
   return (
@@ -129,6 +139,15 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
         <span className="brand">체험단 일정</span>
         <h1>{claiming ? '내 계정 설정' : register ? '계정 만들기' : '로그인'}</h1>
         {claiming && <p className="muted">본인 이메일과 새 비밀번호를 정해 주세요. 기존 일정은 유지됩니다.</p>}
+        {!creating && (
+          <div className="kakao-controls">
+            {loginOptions.state === 'loading' && <p role="status">카카오 로그인 설정 확인 중…</p>}
+            {optionsError}
+            {loginOptions.state === 'ready' && (kakaoEnabled
+              ? <KakaoButton disabled={busy} onClick={startKakao} />
+              : <p className="muted" role="status">현재 카카오 로그인을 사용할 수 없어요.</p>)}
+          </div>
+        )}
         <form onSubmit={submit}>
           <label>이메일<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
           <label>
@@ -145,9 +164,6 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
             {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : register ? '가입하고 시작하기' : '로그인'}
           </button>
         </form>
-        {!creating && kakaoEnabled && <div className="kakao-controls">
-          <KakaoButton disabled={busy} onClick={startKakao} />
-        </div>}
         {claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
           discardClaim();
           setClaimCode(null);
@@ -185,7 +201,10 @@ function discardClaim() {
   history.replaceState(history.state, '', location.pathname + location.search);
 }
 
+const initialSignup = new URLSearchParams(location.hash.slice(1)).get('kakao-signup');
+
 function App() {
+  const [signup, setSignup] = useState(initialSignup);
   const [email, setEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -194,7 +213,7 @@ function App() {
 
   useEffect(() => {
     const request = new AbortController();
-    if (landingClaim() || landingKakao()) {
+    if (initialSignup || landingClaim() || landingKakao()) {
       setLoading(false);
       return;
     }
@@ -209,6 +228,12 @@ function App() {
     return () => request.abort();
   }, [attempt]);
 
+  if (signup) {
+    const leave = () => { discardClaim(); setSignup(null); };
+    return <DeferredScreen screen="account">
+      <KakaoSignup nonce={signup} onCancel={leave} onLogin={(address) => { setEmail(address); leave(); }} />
+    </DeferredScreen>;
+  }
   if (loading || error) {
     return (
       <main className="auth-page">
