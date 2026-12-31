@@ -46,18 +46,22 @@ class BlogDraftController {
 
     @PostMapping("/blog-draft/openrouter")
     ResponseEntity<Authorization> connect(@AuthenticationPrincipal AccountPrincipal account,
-                                          HttpServletRequest request) {
-        var url = openRouter.start(account.id(), request.getSession());
+                                          HttpServletRequest request,
+                                          @RequestParam(defaultValue = "false") boolean photo) {
+        var url = openRouter.start(account.id(), request.getSession(), photo);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Authorization(url.toASCIIString()));
     }
 
     @GetMapping("/blog-draft/openrouter/callback")
     ResponseEntity<Void> callback(@AuthenticationPrincipal AccountPrincipal account, HttpServletRequest request,
                                   @RequestParam MultiValueMap<String, String> parameters) {
-        boolean connected = openRouter.complete(account.id(), request.getSession(false),
-                single(parameters, "state"), single(parameters, "code"));
+        var session = request.getSession(false);
+        var state = single(parameters, "state");
+        boolean photo = openRouter.photoReturn(account.id(), session, state);
+        boolean connected = openRouter.complete(account.id(), session, state, single(parameters, "code"));
+        String fragment = photo ? "photo-openrouter-" : "blog-openrouter-";
         return ResponseEntity.status(HttpStatus.SEE_OTHER)
-                .location(URI.create(connected ? "/#blog-openrouter-connected" : "/#blog-openrouter-error"))
+                .location(URI.create("/#" + fragment + (connected ? "connected" : "error")))
                 .header("Referrer-Policy", "no-referrer").cacheControl(CacheControl.noStore()).build();
     }
 

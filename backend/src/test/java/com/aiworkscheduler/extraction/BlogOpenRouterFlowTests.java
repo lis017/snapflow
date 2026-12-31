@@ -51,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "account.registration.enabled=true",
         "app.blog-draft.enabled=true",
         "app.blog-draft.openrouter.enabled=true",
+        "app.extraction.openrouter-photo.enabled=true",
         "app.blog-draft.openrouter.callback-url=https://snapflow.example.test" + BlogOpenRouterSession.CALLBACK,
         "app.extraction.api-key=fixture-openai",
         "app.extraction.daily-provider-calls-per-account=1",
@@ -135,6 +136,70 @@ class BlogOpenRouterFlowTests {
     }
 
     @Test
+    void photoUsesConnectedAccountAndNeverFallsBackAfterProviderFailure() throws Exception {
+        var owner = login("router-photo@example.test");
+        var route = "/api/campaigns/extract";
+        var pixels = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(30, 15,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", pixels);
+        var photo = new org.springframework.mock.web.MockMultipartFile("image", "fixture.png",
+                "image/png", pixels.toByteArray());
+
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
+                .andExpect(status().isPreconditionFailed());
+        assertTrue(provider.calls.isEmpty());
+        var authorization = authorize(owner);
+        provider.responses.add(successfulExchange());
+        finish(owner, authorization.get("state"), CONNECTED);
+        provider.calls.remove();
+        mvc.perform(get(route + "/availability").session(owner))
+                .andExpect(jsonPath("$.openRouterConnected").value(true));
+
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter"), owner, null))
+                .andExpect(status().isBadRequest());
+        assertTrue(provider.calls.isEmpty());
+
+        provider.responses.add(photoResponse());
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name.value").value("Synthetic campaign"));
+        var call = provider.calls.remove();
+        assertEquals("Bearer " + KEY, call.authorization());
+        assertEquals("openrouter/free", call.body().path("model").asText());
+        assertEquals(0, call.body().at("/provider/max_price/image").asInt(-1));
+        assertTrue(call.body().at("/provider/zdr").asBoolean());
+        assertEquals("image_url", call.body().at("/messages/1/content/1/type").asText());
+
+        provider.responses.add(new Reply(403, "{}"));
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
+                .andExpect(status().isUnprocessableEntity());
+        provider.calls.remove();
+        mvc.perform(get(route + "/availability").session(owner))
+                .andExpect(jsonPath("$.openRouterConnected").value(true));
+
+        provider.responses.add(new Reply(429, "{}"));
+        mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
+                .andExpect(status().isTooManyRequests());
+        assertEquals("Bearer " + KEY, provider.calls.remove().authorization());
+        assertTrue(provider.calls.isEmpty());
+        mvc.perform(get(route + "/availability").session(owner)).andExpect(jsonPath("$.state").value("ready"));
+        mvc.perform(write(multipart(route).param("text", "Synthetic campaign").param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
+                .andExpect(status().isBadRequest());
+        assertTrue(provider.calls.isEmpty());
+    }
+
+    @Test
+    void expiredPhotoApprovalReturnsToPhotoWithoutExchangingCode() throws Exception {
+        var owner = login("router-photo-expired@example.test");
+        var response = mvc.perform(write(post(CONNECTION).param("photo", "true"), owner, null))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var url = URI.create(json.readTree(response.getContentAsString()).path("url").asText());
+        String state = UriComponentsBuilder.fromUri(url).build(true).getQueryParams().getFirst("state");
+        clock.now = clock.now.plus(Duration.ofMinutes(6));
+        finish(owner, state, "/#photo-openrouter-error");
+        assertTrue(provider.calls.isEmpty());
+    }
+
+    @Test
     void stateIsAccountBoundExpiringAndSingleUseAndWritesRequireCsrf() throws Exception {
         var owner = login("router-state@example.test");
         var stranger = login("router-other@example.test");
@@ -211,6 +276,9 @@ class BlogOpenRouterFlowTests {
         provider.responses.add(new Reply(200, SUCCESS));
         provider.responses.add(successfulExchange());
         provider.responses.add(successfulExchange());
+        provider.responses.add(successfulExchange());
+        provider.responses.add(new Reply(429, "{}"));
+        provider.responses.add(photoResponse());
         var script = Path.of("../frontend/scripts/blog-openrouter-acceptance.mjs").toAbsolutePath();
         var log = Path.of("target/blog-openrouter-mobile.log");
         var browser = new ProcessBuilder("node", script.toString(), "http://127.0.0.1:" + port)
@@ -223,8 +291,18 @@ class BlogOpenRouterFlowTests {
         } finally {
             browser.destroyForcibly();
         }
-        assertEquals(4, provider.calls.size());
+        assertEquals(7, provider.calls.size());
         assertTrue(provider.responses.isEmpty());
+    }
+
+    private Reply photoResponse() {
+        var output = json.createObjectNode();
+        for (String field : Draft.FIELDS) output.putObject(field).putNull("value").putNull("evidence");
+        output.putObject("name").put("value", "Synthetic campaign").put("evidence", "Synthetic campaign");
+        var envelope = json.createObjectNode();
+        envelope.putArray("choices").addObject().put("finish_reason", "stop")
+                .putObject("message").put("content", output.toString());
+        return new Reply(200, envelope.toString());
     }
 
     private Map<String, String> authorize(MockHttpSession session) throws Exception {
