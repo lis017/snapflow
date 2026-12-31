@@ -1323,7 +1323,7 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   put('app.ts', 'export const limit = 5;\n');
   git('add', '.');
   git('commit', '-qm', 'baseline');
-  const base = git('rev-parse', 'HEAD');
+  let base = git('rev-parse', 'HEAD');
 
   const run = async (firstBotFindings = []) => {
     git('add', '.');
@@ -1367,6 +1367,15 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', 'Guide\n=====\n\nPlain introduction.\n');
   assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\nSee https://example.invalid/guide\n');
+  assert.equal(await run(), 'human-review-required');
   put('app.ts', 'export const limit = 6;\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', '# SnapFlow\n\n[Guide](\nguide.md\n)\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with an existing multiline link');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', '# SnapFlow\n\n[Guide](\nmissing.md\n)\n');
   assert.equal(await run(), 'human-review-required');
 });
