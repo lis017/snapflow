@@ -1,6 +1,7 @@
 package com.aiworkscheduler.extraction;
 
 import com.aiworkscheduler.campaign.Campaign;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -28,20 +29,20 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         );
     }
 
-    Draft resolvePhotoMonthDays() {
+    Draft suggestPhotoMonthDays() {
         var anchors = List.of(visitDate, reviewDueDate, reapplyDate).stream()
                 .filter(field -> field.value() != null)
                 .map(field -> DraftDates.explicitDate(field.evidence()))
                 .filter(Objects::nonNull)
                 .toList();
-        return new Draft(name, status, resolveMonthDay(visitDate, anchors),
-                resolveMonthDay(reviewDueDate, anchors), resolveMonthDay(reapplyDate, anchors));
+        return new Draft(name, status, suggestMonthDay(visitDate, anchors),
+                suggestMonthDay(reviewDueDate, anchors), suggestMonthDay(reapplyDate, anchors));
     }
 
-    private static Field resolveMonthDay(Field field, List<LocalDate> anchors) {
+    private static Field suggestMonthDay(Field field, List<LocalDate> anchors) {
         if (field.value() != null) return field;
         LocalDate date = DraftDates.anchoredMonthDay(field.evidence(), anchors);
-        return date == null ? field : new Field(date.toString(), field.evidence());
+        return date == null ? field : new Field(null, field.evidence(), date.toString());
     }
 
     private static boolean knownStatus(Field status) {
@@ -76,7 +77,12 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         return text.isEmpty() ? null : text;
     }
 
-    record Field(String value, String evidence) {
+    record Field(String value, String evidence,
+                 @JsonInclude(JsonInclude.Include.NON_NULL) String suggestedValue) {
+        Field(String value, String evidence) {
+            this(value, evidence, null);
+        }
+
         private static final Field EMPTY = new Field(null, null);
     }
 }

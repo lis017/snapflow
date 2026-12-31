@@ -128,7 +128,7 @@ class OpenAiExtraction {
             String output = outputText(envelope);
             JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
             Draft draft = Draft.from(result, text, reference);
-            return enhancedPhoto && resolvePhotoMonthDays ? draft.resolvePhotoMonthDays() : draft;
+            return enhancedPhoto && resolvePhotoMonthDays ? draft.suggestPhotoMonthDays() : draft;
         } catch (RestClientException | JsonProcessingException exception) {
             // Provider failures can include input fragments. Return only our status.
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
@@ -145,7 +145,7 @@ class OpenAiExtraction {
             try {
                 var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
                 Draft draft = Draft.from(result, null, reference);
-                return resolvePhotoMonthDays ? draft.resolvePhotoMonthDays() : draft;
+                return resolvePhotoMonthDays ? draft.suggestPhotoMonthDays() : draft;
             } catch (JsonProcessingException exception) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
             }

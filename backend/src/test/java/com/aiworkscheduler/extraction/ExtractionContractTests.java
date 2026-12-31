@@ -160,9 +160,11 @@ class ExtractionContractTests {
         }
         var image = sampleImage();
         mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk())
-                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.suggestedValue").value("2026-12-22"));
         mvc.perform(multipart(ROUTE).file(image).param("reanalyze", "true")).andExpect(status().isOk())
-                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.suggestedValue").value("2026-12-22"));
     }
 
     @Test

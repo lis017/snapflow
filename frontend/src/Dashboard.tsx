@@ -18,6 +18,18 @@ function Evidence({ field }: { field?: DraftField }) {
   return <span className="field-evidence">{field.value ? '근거' : '확인 필요'} · {field.evidence}</span>;
 }
 
+function DateSuggestion({ field, name }: { field?: DraftField; name: keyof Draft }) {
+  const value = field?.suggestedValue;
+  if (!value || field?.value) return null;
+  return <button type="button" className="secondary" onClick={event => {
+    const input = event.currentTarget.form?.elements.namedItem(name);
+    if (input instanceof HTMLInputElement) {
+      input.value = value;
+      input.focus();
+    }
+  }}>연도 확인 후 {value} 입력</button>;
+}
+
 type ReviewedDraft = Draft & { photo?: SubmittedPhoto };
 
 function CampaignForm({ campaign, draft, onSuccess, onReanalyzed, onCancel, onSignedOut }: {
@@ -127,16 +139,19 @@ function CampaignForm({ campaign, draft, onSuccess, onReanalyzed, onCancel, onSi
             <label htmlFor="campaign-visit">방문일</label>
             <input id="campaign-visit" name="visitDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.visitDate.value ?? campaign?.visitDate ?? ''} />
             <Evidence field={draft?.visitDate} />
+            <DateSuggestion field={draft?.visitDate} name="visitDate" />
           </div>
           <div className="field">
             <label htmlFor="campaign-review">리뷰 마감일</label>
             <input id="campaign-review" name="reviewDueDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reviewDueDate.value ?? campaign?.reviewDueDate ?? ''} />
             <Evidence field={draft?.reviewDueDate} />
+            <DateSuggestion field={draft?.reviewDueDate} name="reviewDueDate" />
           </div>
           <div className="field">
             <label htmlFor="campaign-reapply">재지원 가능일</label>
             <input id="campaign-reapply" name="reapplyDate" type="date" min="1000-01-01" max="9999-12-31" defaultValue={draft?.reapplyDate.value ?? campaign?.reapplyDate ?? ''} />
             <Evidence field={draft?.reapplyDate} />
+            <DateSuggestion field={draft?.reapplyDate} name="reapplyDate" />
           </div>
         </div>
         {error && <p role="alert" className="error">{error}</p>}

@@ -160,7 +160,8 @@ class BlogOpenRouterFlowTests {
         provider.responses.add(photoResponse());
         mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name.value").value("Synthetic campaign"))
-                .andExpect(jsonPath("$.reviewDueDate.value").value("2027-01-20"));
+                .andExpect(jsonPath("$.reviewDueDate.value").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.reviewDueDate.suggestedValue").value("2027-01-20"));
         var call = provider.calls.remove();
         assertEquals("Bearer " + KEY, call.authorization());
         assertEquals("openrouter/free", call.body().path("model").asText());
