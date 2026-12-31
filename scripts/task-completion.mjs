@@ -179,7 +179,8 @@ function context(directory) {
   if (previous && previous.policy !== pinned.policy
     && digest({ ...pinned, policy: previous.policy }) === digest(previous)
     && !spec.roundDecision && supportsLegacyPin()
-    && ['81cf89769a111f0e5985002f43662ba8000bdbcd', 'cdc616237455815a982e581d5a5d4b4ae828297f']
+    && ['8f193cdc5378c5a2e20e538da142833517762ad0', '81cf89769a111f0e5985002f43662ba8000bdbcd',
+      'cdc616237455815a982e581d5a5d4b4ae828297f']
       .some(revision => previous.policy === policy(worktree, spec.scope, revision))) pinned.policy = previous.policy;
   const binding = digest([pinned, head]);
   return { spec, worktree, repo, head, pinned, binding, level };
@@ -218,7 +219,7 @@ async function assess(directory, action = 'status') {
   const pin = optional(join(directory, 'pin.json'));
   must(pin && digest(pin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
   if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
-  const current = optional(join(directory, 'verification.json'));
+  const receiptPath = join(directory, 'verification.json');
   if (existsSync(join(directory, 'worker-recovery.json'))) {
     return report('blocked', 'Worker cleanup unconfirmed; inspect the worktree and processes');
   }
@@ -238,10 +239,8 @@ async function assess(directory, action = 'status') {
   const selected = [...new Set(['diff', ...requested, ...checksForChange(paths, requested),
     ...(paths.includes(vueStyle) ? Object.keys(vueChecks) : []),
   ])];
-  let receipt = current;
+  let receipt;
   if (action === 'verify') {
-    const attempts = (current?.attempts ?? 0) + 1;
-    if (attempts > spec.budget.verificationRuns) return report('blocked', 'Verification retry budget exhausted');
     const batchRemaining = Number(process.env.SNAPFLOW_VERIFY_UNTIL ?? Infinity) - Date.now();
     const budgetMs = spec.budget.verificationSeconds * 1000;
     const batchLimited = batchRemaining <= budgetMs;
@@ -250,6 +249,9 @@ async function assess(directory, action = 'status') {
     writeFileSync(recovery, JSON.stringify({ head, pid: process.pid }) + '\n', { flag: 'wx' });
     let cleanupKnown = true;
     try {
+      // Read the budget after acquiring the marker so a completed verifier cannot leave a stale count.
+      const attempts = (optional(receiptPath)?.attempts ?? 0) + 1;
+      if (attempts > spec.budget.verificationRuns) return report('blocked', 'Verification retry budget exhausted');
       const observations = [];
       for (const name of selected) {
         const countTests = spec.roundDecision && name === 'node-test';
@@ -283,10 +285,12 @@ async function assess(directory, action = 'status') {
       candidate(info);
       must(context(directory).binding === binding, 'Candidate or policy moved during verification');
       receipt = { binding, head, attempts, observations };
-      atomic(join(directory, 'verification.json'), receipt);
+      atomic(receiptPath, receipt);
     } finally {
       if (cleanupKnown) rmSync(recovery);
     }
+  } else {
+    receipt = optional(receiptPath);
   }
   if (receipt?.binding !== binding) return report('verification-needed', 'Current candidate has no matching verification receipt');
   if (existsSync(recovery)) return report('blocked', 'Verification cleanup unconfirmed; inspect the worktree and processes');

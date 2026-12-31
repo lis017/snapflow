@@ -382,3 +382,68 @@ test('verification budget, batch deferral and independent review use distinct ou
   assert.equal(git(repo, 'status', '--porcelain'), '');
 
 });
+
+test('overlapping verifiers cannot reuse the same remaining attempt', async t => {
+  const { root, repo, base } = fixture(t);
+  git(repo, 'switch', '-qc', 'task/attempt-race');
+  const task = join(root, 'task');
+  const recovery = join(task, 'verification-recovery.json');
+  const count = join(root, 'checks');
+  const paused = join(root, 'before-lock');
+  const release = join(root, 'release-lock');
+  const preload = join(root, 'pause-verifier.cjs');
+  const gate = script('task-completion');
+  mkdirSync(task);
+  writeFileSync(join(task, 'task.json'), JSON.stringify({
+    id: 'attempt-race', goal: 'Count verifier starts', worktree: repo, base, level: 'feature', author: 'fixture',
+    requirements: [{ id: 'result', text: 'Preserve a one-attempt budget' }],
+    criteria: ['normal', 'failure', 'boundary'].map(kind => ({
+      id: kind, requirement: 'result', kind, check: 'node-test', expected: 'Check completes',
+    })),
+    scope: ['count.test.mjs'], resources: [], dependencies: [],
+    budget: { verificationSeconds: 30, verificationRuns: 1 },
+  }));
+  const pin = run(repo, [gate, 'pin', task]);
+  assert.equal(pin.status, 0, pin.stdout + pin.stderr);
+  writeFileSync(join(repo, 'count.test.mjs'),
+    'import { appendFileSync } from "node:fs";\nappendFileSync(' + JSON.stringify(count) + ', "start\\n");\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'count test starts');
+  writeFileSync(preload, `
+    const fs = require('node:fs');
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (path, ...args) => {
+      if (path === ${JSON.stringify(recovery)}) {
+        write(${JSON.stringify(paused)}, 'before marker creation');
+        const limit = Date.now() + 30000;
+        const wake = new Int32Array(new SharedArrayBuffer(4));
+        while (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < limit) Atomics.wait(wake, 0, 0, 20);
+        if (!fs.existsSync(${JSON.stringify(release)})) throw new Error('Fixture release timed out');
+      }
+      return write(path, ...args);
+    };
+    require('node:module').syncBuiltinESMExports();
+  `);
+  const first = spawn(process.execPath, ['--require', preload, gate, 'verify', task], {
+    cwd: repo, env: fixtureEnv(repo, process.env), stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+  });
+  let stdout = '';
+  first.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  const closed = once(first, 'close');
+  try {
+    const deadline = Date.now() + 20000;
+    while (!existsSync(paused) && first.exitCode === null && Date.now() < deadline) await setTimeout(25);
+    assert.equal(existsSync(paused), true, 'Fixture did not reach marker creation');
+    t.diagnostic('Prepared two CLI verifiers with one permitted attempt');
+    const competing = run(repo, [gate, 'verify', task]);
+    assert.equal(JSON.parse(competing.stdout).status, 'review-needed', competing.stdout + competing.stderr);
+  } finally {
+    writeFileSync(release, 'continue');
+    await closed;
+  }
+  const starts = readFileSync(count, 'utf8').trim().split('\n').length;
+  t.diagnostic('Selected verifier starts: ' + starts);
+  assert.equal(starts, 1);
+  assert.match(JSON.parse(stdout).reason, /Verification retry budget exhausted/);
+  assert.equal(existsSync(recovery), false);
+});
