@@ -58,10 +58,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
-          node --test scripts/tests/review-loop.test.mjs scripts/tests/review-quality.test.mjs
+          node --test scripts/tests/review-loop.test.mjs scripts/tests/review-quality.test.mjs scripts/tests/review-criteria.test.mjs
           if ! git diff --quiet "$merge_base" "$HEAD_SHA" -- scripts/ .github/workflows/pr-review.yml; then
             node scripts/benchmarks/team-review-replay.mjs guarded
           fi
+      - name: Run acceptance for changed review criteria
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          node scripts/review-criteria.mjs "$merge_base" "$HEAD_SHA"
       - name: Review team transaction policy
         id: team
         env:

@@ -52,3 +52,12 @@ SnapFlow 후보의 알려진 결함 중 발견한 비율(재현율)과 판정한
 - 종료 코드 `0`은 모든 실행·판정 완료, `2`는 누락된 캡처나 미판정이 포함된 중간 결과, `1`은 잘못된 입력입니다. 캡처 실패는 빈 결과로 입력하지 말고 같은 후보에서 다시 수집하세요. 후보나 지적이 바뀌면 이전 지적 ID의 판정은 재사용할 수 없습니다.
 
 합성 후보의 검수 성능은 제품 운영 PR의 정확도와 검수 시간 절감을 측정하지 않습니다. 보고서를 비교할 때 평가 사례와 판정 기준을 고정하고 코드 버전·모델을 함께 기록하세요.
+
+## 변경 경로에 따른 검수 기준
+
+반복 누락이 실제 후보에서 재현되고 수용 테스트로 확인할 수 있는 경우에만 별도 검수 기준을 추가합니다. [PR #100](https://github.com/lis017/snapflow/pull/100)에서 확인한 발표일 대안, 명시적 방문 요청, 방문 금지가 첫 기준입니다. 추출 날짜 판정과 계약 테스트 변경에만 두 봇에 해당 기준을 제공하고, PR 검수 CI에서 같은 후보의 DateRoleReplayTests를 실행합니다 (GitHub·Meta).
+
+- 리뷰 지침과 테스트 선택은 [review-criteria.mjs](../../scripts/review-criteria.mjs)에 함께 둡니다. 관련 파일의 삭제와 이름 변경도 검수 대상입니다.
+- node scripts/review-criteria.mjs BASE HEAD --plan은 선택한 범위를 확인합니다. --plan을 빼면 깨끗한 후보 체크아웃에서 선택한 수용 테스트를 실행합니다.
+- 일반 검수와 보호 변경 승인 절차는 기존 경로를 사용합니다. 관련 없는 PR에는 이 기준을 전달하지 않고 추가 수용 테스트를 생략합니다.
+- [GitHub의 경로별 리뷰 지침](https://docs.github.com/en/copilot/tutorials/customize-code-review)과 [Meta의 반복 오류 교정 사례](https://engineering.fb.com/2026/10/15/ml-applications/how-meta-built-forum-ai-native-engineering/)를 참고했습니다.
