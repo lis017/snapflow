@@ -115,7 +115,9 @@ class ExtractionContractTests {
         provider = MockRestServiceServer.bindTo(builder).build();
         mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
                 new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model",
-                        "gpt-6-luna", " gpt-6.2-sol "))).build();
+                        "gpt-6-luna", " gpt-6.2-sol "), null, false))
+                .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
+                .build();
         var success = withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON);
         provider.expect(requestTo(PROVIDER))
                 .andExpect(jsonPath("$.model").value("gpt-6-luna"))
