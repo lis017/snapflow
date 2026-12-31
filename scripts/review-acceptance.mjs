@@ -43,7 +43,9 @@ export function independentAcceptance(cwd, base, head) {
         || /^(?:---|\+\+\+)[ \t]*\n/.test(normalized)) return true;
       return normalized.split('\n').some(line => {
         const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
-        return /[[\]<>]|^(?:(?:[-*+]|\d+[.)]) )?(?: {4}|\t| {1,3}\t)/.test(prose);
+        const listContent = prose.replace(/^(?:(?:[-*+]|\d+[.)]) )+/, '');
+        return /[[\]<>]/.test(prose) || /^[ \t]+\S/.test(listContent)
+          || /^(?:[-*+]|\d+[.)])\t/.test(listContent);
       });
     };
     if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {

@@ -1429,6 +1429,13 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   put('README.md', 'Updated intro\n\n    example command\n');
   assert.equal(await run(), 'human-review-required');
 
+  put('README.md', 'Intro\n\n  -     example command\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with code nested in an indented list');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Updated intro\n\n  -     example command\n');
+  assert.equal(await run(), 'human-review-required');
+
   put('README.md', 'Read [Guide](missing%20guide.md).\n\nPlain introduction.\n');
   git('add', 'README.md');
   git('commit', '-qm', 'fixture with an existing unverifiable path');
