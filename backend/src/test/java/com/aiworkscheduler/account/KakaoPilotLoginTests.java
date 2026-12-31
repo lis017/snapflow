@@ -11,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -24,6 +25,7 @@ import org.springframework.web.util.UriUtils;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -205,6 +207,22 @@ class KakaoPilotLoginTests {
         return mvc.perform(write(post("/api/auth/kakao/signup"), session).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("nonce", nonce, "email", email,
                         "password", "synthetic-first-password"))));
+    }
+
+    @Test
+    void delayedSignupFailureDoesNotChangeNewerAuthorizationInTheSameSession() {
+        var request = new MockHttpServletRequest();
+        var intent = new KakaoAuthorizationFlow.Intent(false, null, Instant.now().plusSeconds(60));
+        String first = KakaoAuthorizationFlow.prepareSignup(request, "111", intent);
+        var reserved = KakaoAuthorizationFlow.claimSignup(request, first);
+        assertNotNull(reserved);
+        assertNull(KakaoAuthorizationFlow.claimSignup(request, first));
+        String newer = KakaoAuthorizationFlow.prepareSignup(request, "222", intent);
+        reserved.release();
+        assertNull(KakaoAuthorizationFlow.claimSignup(request, first));
+        var latest = KakaoAuthorizationFlow.claimSignup(request, newer);
+        assertNotNull(latest);
+        assertEquals("222", latest.subject());
     }
 
     private void seed(long id, String email) {

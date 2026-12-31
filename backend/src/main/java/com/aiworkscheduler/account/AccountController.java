@@ -93,13 +93,14 @@ class AccountController {
     @PostMapping("/kakao/signup")
     @ResponseStatus(HttpStatus.CREATED)
     KakaoSignup registerKakao(@Valid @RequestBody KakaoRegistration input, HttpServletRequest request) {
-        var signup = KakaoAuthorizationFlow.pendingSignup(request, input.nonce());
-        if (!kakao.enabled() || !publicKakaoSignup || signup == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        }
-        kakaoAccounts.register(signup.subject(), input.email(), input.password());
-        if (KakaoAuthorizationFlow.pendingSignup(request, input.nonce()) != null) {
-            KakaoAuthorizationFlow.clearSignup(request);
+        if (!kakao.enabled() || !publicKakaoSignup) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var signup = KakaoAuthorizationFlow.claimSignup(request, input.nonce());
+        if (signup == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        try {
+            kakaoAccounts.register(signup.subject(), input.email(), input.password());
+        } catch (RuntimeException failure) {
+            signup.release();
+            throw failure;
         }
         return new KakaoSignup(signup.remember());
     }
