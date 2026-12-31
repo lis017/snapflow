@@ -34,7 +34,11 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
     }
 
     Draft suggestPhotoMonthDays() {
-        var anchors = List.of(visitDate, reviewDueDate, reapplyDate).stream()
+        var dateFields = List.of(visitDate, reviewDueDate, reapplyDate);
+        long explicitYears = dateFields.stream().map(field -> DraftDates.explicitDate(field.evidence()))
+                .filter(Objects::nonNull).mapToInt(LocalDate::getYear).distinct().count();
+        if (explicitYears > 1) return this;
+        var anchors = dateFields.stream()
                 .filter(field -> field.value() != null)
                 .map(field -> DraftDates.explicitDate(field.evidence()))
                 .filter(Objects::nonNull)

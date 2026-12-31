@@ -162,6 +162,10 @@ class ExtractionContractTests {
         draft.putObject("reviewDueDate").putNull("value").put("evidence", "리뷰 마감: 12월 15일");
         body.put("text", json.writeValueAsString(draft));
         provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(json.writeValueAsString(response), MediaType.APPLICATION_JSON));
+        draft.putObject("reviewDueDate").putNull("value").put("evidence", "리뷰 마감: 12월 22일");
+        draft.putObject("reapplyDate").put("value", "2026-12-24").put("evidence", "2027-12-24");
+        body.put("text", json.writeValueAsString(draft));
+        provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(json.writeValueAsString(response), MediaType.APPLICATION_JSON));
         var image = sampleImage();
         mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk())
                 .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value(org.hamcrest.Matchers.nullValue()))
@@ -172,6 +176,9 @@ class ExtractionContractTests {
                 .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.suggestedValue").value("2026-12-22"));
         mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk())
                 .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.suggestedValue").doesNotExist());
+        mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.suggestedValue").doesNotExist())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reapplyDate.value").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test

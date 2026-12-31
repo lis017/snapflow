@@ -7,12 +7,15 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,6 +29,8 @@ class PhotoQualityReplayTests {
         boolean postprocessOnly = Boolean.getBoolean("snapflow.photo.replay.postprocessOnly");
         assertTrue(postprocessOnly || beforePath != null, "Model comparison requires a separate baseline response file");
         JsonNode baselineEvaluation = postprocessOnly ? candidateEvaluation : json.readTree(Path.of(beforePath).toFile());
+        if (!postprocessOnly) assertNotEquals(baselineEvaluation, candidateEvaluation,
+                "Use postprocessOnly to replay the same capture");
         LocalDate referenceDate = LocalDate.parse(candidateEvaluation.required("referenceDate").asText());
         assertEquals(candidateEvaluation.required("referenceDate"), baselineEvaluation.required("referenceDate"));
         String model = System.getProperty("snapflow.photo.replay.model", "Sol");
@@ -35,6 +40,7 @@ class PhotoQualityReplayTests {
         assertEquals(previousCases.keySet(), candidateCases.keySet(), "Paired response files must contain the same cases");
         assertTrue(candidateCases.size() >= 20, "Replay needs at least 20 distinct photos");
 
+        var imageDigests = new HashSet<String>();
         var baseline = new Score();
         var automatic = new Score();
         var assisted = new Score();
@@ -42,9 +48,10 @@ class PhotoQualityReplayTests {
             JsonNode previous = previousCases.get(entry.getKey());
             JsonNode sample = entry.getValue();
             if (!postprocessOnly) {
-                String digest = sample.required("sha256").asText();
-                assertTrue(digest.matches("(?i)[a-f0-9]{64}"), "Image digest is required for live model comparison");
-                assertEquals(digest, previous.required("sha256").asText(), "Paired image content differs");
+                String digest = sample.required("sha256").asText().toLowerCase(Locale.ROOT);
+                assertTrue(digest.matches("[a-f0-9]{64}"), "Image digest is required for live model comparison");
+                assertEquals(digest, previous.required("sha256").asText().toLowerCase(Locale.ROOT), "Paired image content differs");
+                assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
             }
             JsonNode gold = sample.required("expected");
             assertEquals(gold, previous.required("expected"), "Paired gold differs");
