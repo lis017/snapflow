@@ -46,6 +46,7 @@ test('reports known recall, critical recall, new defects, duplicates, false and 
   assert.equal(policy.recall.value, null);
   assert.throws(() => scoreReviewQuality(suite, grades, [{ ...capture, findings: [] }]), /absent/);
   assert.throws(() => scoreReviewQuality(suite, {}, [{ ...capture, head: 'c'.repeat(40) }]), /outside/);
+  assert.throws(() => scoreReviewQuality(suite, grades, [{ ...capture, base: [base], head: [head] }]), /candidate SHA/);
   assert.throws(() => scoreReviewQuality(suite, {}, [capture, capture]), /Multiple captures/);
   const retry = scoreReviewQuality(suite, {}, [{ ...capture, reviewer: 'policy', findings: [] }]).reports[1];
   assert.equal(retry.complete, true);

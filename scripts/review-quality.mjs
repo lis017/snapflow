@@ -37,6 +37,7 @@ export function scoreReviewQuality(suite, grades, captures) {
 
   const runs = new Map();
   for (const capture of captures) {
+    if (!sha(capture?.base) || !sha(capture?.head)) throw new Error('Invalid capture candidate SHA');
     const key = candidateKey(capture);
     if (!cases.has(key) || !suite.reviewers.includes(capture.reviewer) ||
         !Array.isArray(capture.findings) || (capture.reviewer === 'team' ? capture.model !== null : !text(capture.model)) ||
