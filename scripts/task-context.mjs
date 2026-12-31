@@ -24,7 +24,7 @@ const tasks = {
     files: [
       [java + 'reminder/ReminderDelivery.java', null],
       [java + 'reminder/ReminderJobs.java', [['    Optional<Job> lock(', '    private record Existing('], ['    record Job(', '}']]],
-      [java + 'reminder/ResendMail.java', [['    Result send(', '    enum Result ']]],
+      [java + 'reminder/ResendMail.java', [['    Result send(', '    enum ']]],
       [tests + 'reminder/ReminderReliabilityTests.java', [['    void twoWorkersCannotSendTheSameRowTwice(', '    private Map<String, String> reapply(']]],
       [tests + 'reminder/ResendMailTests.java', []],
     ],
