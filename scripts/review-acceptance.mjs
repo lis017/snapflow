@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const reviewDocs = new Set(['README.md', 'docs/portfolio-ai-native.md']);
 const inlineLink = /!?\[[^[\]<>\\&\x60\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
-const literalPath = target => /^[a-z\d._/-]+$/i.test(target) && !target.startsWith('/') && !target.endsWith('/');
+const literalPath = target => /^[a-z\d._/-]+$/i.test(target)
+  && !target.startsWith('/') && !target.endsWith('/') && !/(?:^|\/)\.{1,2}$/.test(target);
 export const lowRiskStep = 'Verify independent low-risk acceptance';
 
 export function reviewRisk(files, isProtected) {
@@ -82,7 +83,8 @@ export function independentAcceptance(cwd, base, head) {
     for (const line of source.split('\n')) {
       for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
-        if (!literalPath(target)) continue;
+        if (/^(?:https?:\/\/|mailto:|#)/i.test(target)) continue;
+        if (!literalPath(target)) return { status: 'human-review-required', filename };
         const path = posix.normalize(posix.join(posix.dirname(filename), target));
         if (!paths.has(path)) return { status: 'independent-acceptance-failed', filename, target };
       }

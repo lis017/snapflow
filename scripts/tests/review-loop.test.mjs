@@ -1364,7 +1364,9 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n[Guide](guide.md#missing-heading)\n');
   assert.equal(await run(), 'human-review-required');
-  put('README.md', '# SnapFlow\n\n[Guide](guide.md/)\n');
+  put('README.md', '# SnapFlow\n\nRead [Guide](guide.md/).\n');
+  assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\nRead [Guide](guide.md/.).\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '1.   Guide\n     =====\n\nPlain introduction.\n');
   assert.equal(await run(), 'human-review-required');
@@ -1425,5 +1427,12 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   git('commit', '-qm', 'fixture with indented code');
   base = git('rev-parse', 'HEAD');
   put('README.md', 'Updated intro\n\n    example command\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Read [Guide](missing%20guide.md).\n\nPlain introduction.\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with an existing unverifiable path');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Read [Guide](missing%20guide.md).\n\nUpdated introduction.\n');
   assert.equal(await run(), 'human-review-required');
 });
