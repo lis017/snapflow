@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,7 +29,7 @@ class PhotoQualityReplayTests {
         boolean postprocessOnly = Boolean.getBoolean("snapflow.photo.replay.postprocessOnly");
         assertTrue(postprocessOnly || beforePath != null, "Model comparison requires a separate baseline response file");
         JsonNode baselineEvaluation = postprocessOnly ? candidateEvaluation : json.readTree(Path.of(beforePath).toFile());
-        if (!postprocessOnly) assertNotEquals(baselineEvaluation, candidateEvaluation,
+        if (!postprocessOnly) assertFalse(baselineEvaluation.equals(candidateEvaluation),
                 "Use postprocessOnly to replay the same capture");
         LocalDate referenceDate = LocalDate.parse(candidateEvaluation.required("referenceDate").asText());
         assertEquals(candidateEvaluation.required("referenceDate"), baselineEvaluation.required("referenceDate"));
