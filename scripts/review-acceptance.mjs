@@ -75,7 +75,7 @@ export function independentAcceptance(cwd, base, head) {
       // Rich Markdown and anchors need a renderer or a human decision.
       const prose = line.replace(inlineLink, '');
       if (/!\[/.test(line)) return { status: 'human-review-required', filename };
-      if (/[[\]<>\\#~|\x60]|^\s*(?:[>=-]+\s*$)|(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(prose)) {
+      if (/[[\]<>\\#~|*_&@\x60]|\/\/|www\./i.test(prose)) {
         return { status: 'human-review-required', filename };
       }
       for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
