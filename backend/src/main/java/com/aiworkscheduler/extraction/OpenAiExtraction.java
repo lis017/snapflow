@@ -131,6 +131,16 @@ class OpenAiExtraction {
         return decode(request(content, model, "primary", reserveCall), text, reference);
     }
 
+    Draft extractPhotoWithAccount(BlogOpenRouterSession openRouter, long accountId,
+                                  jakarta.servlet.http.HttpSession session, MultipartFile image, LocalDate reference) {
+        if (!openRouter.connected(accountId, session)) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
+        var format = new LinkedHashMap<>(FORMAT);
+        format.remove("type");
+        return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, referenceLine, Screenshot.dataUrl(image),
+                format, output -> decodeResult(output, null, reference));
+    }
+
     private static boolean retryableResult(JsonNode envelope) {
         if (envelope == null) return false;
         String status = envelope.path("status").asText();
@@ -178,10 +188,12 @@ class OpenAiExtraction {
     }
 
     private Draft decode(JsonNode envelope, String text, LocalDate reference) {
+        return decodeResult(outputText(envelope), text, reference);
+    }
+
+    private Draft decodeResult(String output, String text, LocalDate reference) {
         try {
-            String output = outputText(envelope);
-            JsonNode result = readResult(output);
-            return Draft.from(result, text, reference);
+            return Draft.from(readResult(output), text, reference);
         } catch (JsonProcessingException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
