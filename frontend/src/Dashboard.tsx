@@ -164,15 +164,19 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
-  const [extracting, setExtracting] = useState(false);
+  const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
+    : location.hash === '#blog-openrouter-error' ? 'failed' : null);
+  const [photoResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#photo-openrouter-connected' ? 'connected'
+    : location.hash === '#photo-openrouter-error' ? 'failed' : null);
+  const [photoConnection, setPhotoConnection] = useState(photoResult);
+  const [extracting, setExtracting] = useState(Boolean(photoConnection));
   const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [draftRevision, setDraftRevision] = useState(0);
   const [blogAvailability, setBlogAvailability] = useState<BlogDraftAvailability | null>(null);
   const blogAvailabilityRequest = useRef<AbortController | null>(null);
   const [blogStatusFailed, setBlogStatusFailed] = useState(false);
   const [blogStatusRetry, setBlogStatusRetry] = useState(0);
-  const [blogOAuthResult, setBlogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
-    : location.hash === '#blog-openrouter-error' ? 'failed' : null);
+  const [blogOAuthResult, setBlogOAuthResult] = useState(oauthResult);
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [loading, setLoading] = useState(true);
@@ -203,8 +207,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   }, [onSignedOut, retry]);
 
   useEffect(() => {
-    if (blogOAuthResult) history.replaceState(history.state, '', location.pathname + location.search);
-  }, [blogOAuthResult]);
+    if (oauthResult || photoResult) {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+  }, [oauthResult, photoResult]);
 
   useEffect(() => {
     if (blogCampaignId === null) return;
@@ -292,13 +298,17 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
               <button disabled={loading || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
               <button className="primary" disabled={loading || Boolean(error)}
-                onClick={() => { setNotice(''); setExtracting(true); }}>AI로 등록</button>
+                onClick={() => { setNotice(''); setPhotoConnection(null); setExtracting(true); }}>AI로 등록</button>
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
           {blogOAuthResult === 'connected' && <p role="status">OpenRouter에 연결했어요. 체험단 카드에서 블로그 초안을 만들 수 있어요.</p>}
           {blogOAuthResult === 'failed' && <p role="alert">OpenRouter에 연결하지 못했어요. 원래 탭에서 다시 연결해 주세요.</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, photo) => {
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm photoConnection={photoConnection}
+            onRouterDisconnected={() => {
+              blogAvailabilityRequest.current?.abort();
+              setBlogAvailability(current => current && { ...current, connected: false });
+            }} onDraft={(next, photo) => {
             setDraft({ ...next, photo });
             setExtracting(false);
             setEditor('new');

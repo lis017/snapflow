@@ -53,15 +53,27 @@ class OpenRouterBlogClient {
     }
 
     String generate(String key, String instructions, String input, Map<String, Object> format) {
+        return generate(key, instructions, input, format, false);
+    }
+
+    String generatePhoto(String key, String instructions, String reference, String image, Map<String, Object> format) {
+        var input = List.of(Map.of("type", "text", "text", reference),
+                Map.of("type", "image_url", "image_url", Map.of("url", image)));
+        return generate(key, instructions, input, format, true);
+    }
+
+    private String generate(String key, String instructions, Object input, Map<String, Object> format, boolean photo) {
+        var routing = photo ? Map.of("require_parameters", true, "zdr", true,
+                "data_collection", "deny", "max_price", Map.of("prompt", 0, "completion", 0, "request", 0, "image", 0))
+                : Map.of("require_parameters", true, "max_price", Map.of("prompt", 0, "completion", 0, "request", 0));
         var response = post(completionUrl, key, Map.of(
                 "model", "openrouter/free",
-                "provider", Map.of("require_parameters", true,
-                        "max_price", Map.of("prompt", 0, "completion", 0, "request", 0)),
+                "provider", routing,
                 "messages", List.of(Map.of("role", "system", "content", instructions),
                         Map.of("role", "user", "content", input)),
                 "response_format", Map.of("type", "json_schema", "json_schema", format),
                 "max_completion_tokens", 900,
-                "stream", false));
+                "stream", false), photo);
         var choice = response.path("choices").path(0);
         var message = choice.path("message");
         if (message.path("refusal").isTextual() || "content_filter".equals(choice.path("finish_reason").asText())) {
@@ -73,11 +85,17 @@ class OpenRouterBlogClient {
     }
 
     private JsonNode post(URI url, String key, Map<String, Object> body) {
+        return post(url, key, body, false);
+    }
+
+    private JsonNode post(URI url, String key, Map<String, Object> body, boolean photo) {
         try {
             return http.post().uri(url).contentType(MediaType.APPLICATION_JSON)
                     .headers(headers -> { if (key != null) headers.setBearerAuth(key); })
                     .body(body).exchange((request, response) -> {
                         int status = response.getStatusCode().value();
+                        // Photo policy denials must not invalidate the shared OAuth connection.
+                        if (photo && status == 403) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY);
                         if (key != null && (status == 401 || status == 403)) {
                             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
                         }

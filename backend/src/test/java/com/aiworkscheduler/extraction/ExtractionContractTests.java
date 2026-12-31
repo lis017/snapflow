@@ -40,9 +40,14 @@ class ExtractionContractTests {
     void setup() throws IOException {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
-        mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"))).build();
+        mvc = extractionMvc(new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"));
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
+    }
+
+    private static MockMvc extractionMvc(OpenAiExtraction extraction) {
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, false))
+                .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
+                .build();
     }
 
     @AfterEach
@@ -105,6 +110,32 @@ class ExtractionContractTests {
         mvc.perform(multipart(ROUTE).file(image).param("referenceDate", "2026-12-21").param("reanalyze", "true"))
                 .andExpect(status().isOk())
                 .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+    }
+
+    @Test
+    void configuredModelOnlyChangesExplicitPhotoReanalysis() throws Exception {
+        var builder = RestClient.builder();
+        provider = MockRestServiceServer.bindTo(builder).build();
+        mvc = extractionMvc(new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model",
+                "gpt-6-luna", " gpt-6.2-sol "));
+        var success = withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON);
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("gpt-6-luna"))
+                .andExpect(jsonPath("$.reasoning.effort").value("none"))
+                .andRespond(success);
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("gpt-6.2-sol"))
+                .andExpect(jsonPath("$.reasoning.effort").value("low"))
+                .andExpect(jsonPath("$.instructions").value(org.hamcrest.Matchers.containsString("quote exactly")))
+                .andRespond(success);
+        provider.expect(requestTo(PROVIDER))
+                .andExpect(jsonPath("$.model").value("fixture-model"))
+                .andExpect(jsonPath("$.reasoning").doesNotExist())
+                .andRespond(success);
+        var image = sampleImage();
+        mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk());
+        mvc.perform(multipart(ROUTE).file(image).param("reanalyze", "true")).andExpect(status().isOk());
+        mvc.perform(multipart(ROUTE).param("text", source)).andExpect(status().isOk());
     }
 
     @Test

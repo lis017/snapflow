@@ -43,6 +43,14 @@ class OpenAiExtraction {
             values. Keep a short quote for a missing value only when it explains the ambiguity.
             """;
 
+    private static final String REANALYSIS_INSTRUCTIONS = """
+            Inspect the screenshot line by line and check each date against the adjacent label.
+            For "방문일 2027-01-08", quote exactly "2027-01-08" as visitDate evidence.
+            For "리뷰 마감 2027년 1월 12일", quote exactly "2027년 1월 12일" as reviewDueDate evidence.
+            Normalize the value but preserve the source date characters in evidence.
+            Check the campaign name character by character. Keep ambiguous or yearless dates null.
+            """;
+
     private static final Logger log = LoggerFactory.getLogger(OpenAiExtraction.class);
     private static final String PROVIDER_URL = "https://api.openai.com/v1";
     private static final Map<String, Object> FORMAT = format();
@@ -52,21 +60,24 @@ class OpenAiExtraction {
     private final String apiKey;
     private final String model;
     private final String photoEconomyModel;
+    private final String photoReanalysisModel;
 
     @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
-                     @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel) {
+                     @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel,
+                     @Value("${app.extraction.photo-reanalysis-model:}") String photoReanalysisModel) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
         this.photoEconomyModel = photoEconomyModel;
+        this.photoReanalysisModel = photoReanalysisModel.strip();
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
-        this(builder, json, apiKey, model, "gpt-6-luna");
+        this(builder, json, apiKey, model, "gpt-6-luna", "");
     }
 
     Draft extract(String text, MultipartFile image, LocalDate reference) {
@@ -84,15 +95,20 @@ class OpenAiExtraction {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
         }
         boolean economyPhoto = text == null && !reanalyze;
+        boolean enhancedReanalysis = text == null && reanalyze && !photoReanalysisModel.isBlank();
+        String requestedModel = model;
+        if (economyPhoto) requestedModel = photoEconomyModel;
+        if (enhancedReanalysis) requestedModel = photoReanalysisModel;
         var request = new LinkedHashMap<String, Object>(Map.of(
-                "model", economyPhoto ? photoEconomyModel : model,
+                "model", requestedModel,
                 "store", false,
-                "instructions", INSTRUCTIONS,
+                "instructions", enhancedReanalysis ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS,
                 "max_output_tokens", 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
         ));
         if (economyPhoto) request.put("reasoning", Map.of("effort", "none"));
+        if (enhancedReanalysis) request.put("reasoning", Map.of("effort", "low"));
 
         try {
             JsonNode envelope = client.post().uri("/responses")
@@ -108,6 +124,22 @@ class OpenAiExtraction {
             // Provider failures can include input fragments. Return only our status.
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
+    }
+
+    Draft extractPhotoWithAccount(BlogOpenRouterSession openRouter, long accountId,
+                                  jakarta.servlet.http.HttpSession session, MultipartFile image, LocalDate reference) {
+        if (!openRouter.connected(accountId, session)) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        String context = "Message reference date: " + (reference == null ? "unknown" : reference);
+        var format = new LinkedHashMap<>(FORMAT);
+        format.remove("type");
+        return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, context, Screenshot.dataUrl(image), format, output -> {
+            try {
+                var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
+                return Draft.from(result, null, reference);
+            } catch (JsonProcessingException exception) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+            }
+        });
     }
 
     private static void logPhotoUsage(JsonNode envelope, boolean economyPhoto) {

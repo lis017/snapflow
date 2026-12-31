@@ -163,6 +163,42 @@ try {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await submit.isEnabled(), true);
 
+  await closeDraft();
+  await page.getByRole('button', { name: 'AI로 등록', exact: true }).click();
+  await page.getByRole('button', { name: '스크린샷', exact: true }).click();
+  await page.getByRole('button', { name: 'OpenRouter 연결 해제', exact: true }).click();
+  await page.getByRole('button', { name: '내 OpenRouter 무료 계정 연결', exact: true }).click();
+  const notice = page.getByText(/악용 방지 목적으로 보관될 수 있습니다/);
+  await notice.waitFor();
+  const freePhoto = page.getByLabel('내 OpenRouter 무료 한도로 사진 분석');
+  assert.equal(await freePhoto.isChecked(), false);
+  await freePhoto.check();
+  const photo = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 100;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  await page.getByLabel('스크린샷', { exact: true }).setInputFiles({
+    name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(photo),
+  });
+  const analyze = page.getByRole('button', { name: '분석하고 검토하기', exact: true });
+  await analyze.click();
+  await page.getByText('OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.').waitFor();
+  await analyze.click();
+  const name = page.getByLabel('체험단 이름', { exact: true });
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Synthetic campaign');
+  const before = await (await context.request.get(base + '/api/campaigns')).json();
+  assert.equal(JSON.stringify(before).includes('Synthetic campaign'), false);
+  await page.getByLabel('상태', { exact: true }).selectOption('APPLIED');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByText('저장했습니다.', { exact: true }).waitFor();
+  const saved = await (await context.request.get(base + '/api/campaigns')).json();
+  assert.equal(JSON.stringify(saved).includes('Synthetic campaign'), true);
+  console.log('PILOT_FREE_PHOTO consent=true quota_recovery=true confirmation_before_save=true');
+
   const state = await page.evaluate(() => ({
     width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
     containsCredential: [document.documentElement.outerHTML, ...Object.values(localStorage),

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react';
 import { ApiError, api, errorMessage, type Draft } from './api';
 
 import { deviceDraft, MAX_DEVICE_SOURCE_LENGTH } from './device-dates';
@@ -102,20 +102,73 @@ function encodeImage(canvas: HTMLCanvasElement, type: string) {
 
 export type SubmittedPhoto = {image: File; referenceDate: string};
 
-export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
+export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, photoConnection, onRouterDisconnected }: {
   onDraft: (draft: Draft, photo?: SubmittedPhoto) => void;
   onManual: () => void;
   onCancel: () => void;
   onSignedOut: () => void;
+  photoConnection: 'connected' | 'failed' | null;
+  onRouterDisconnected: () => void;
 }) {
-  const [mode, setMode] = useState<'text' | 'image' | 'device'>('text');
+  const [mode, setMode] = useState<'text' | 'image' | 'device'>(photoConnection ? 'image' : 'text');
   const [imageReady, setImageReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
 
+  const [photoAccount, setPhotoAccount] = useState({ enabled: false, connected: false });
+  const [useRouter, setUseRouter] = useState(false);
+  const [changingAccount, setChangingAccount] = useState(false);
+  const accountRequest = useRef<AbortController | null>(null);
+  const accountPhoto = mode === 'image' && useRouter;
+  const unavailableAccount = accountPhoto && !photoAccount.connected;
+
+  useEffect(() => {
+    const request = new AbortController();
+    api<{ enabled: boolean; connected: boolean }>('/campaigns/extract/openrouter', { signal: request.signal })
+      .then(value => { if (!request.signal.aborted) setPhotoAccount(value); })
+      .catch((cause: unknown) => {
+        if (!request.signal.aborted && cause instanceof ApiError && cause.status === 401) onSignedOut();
+      });
+    return () => { request.abort(); accountRequest.current?.abort(); };
+  }, [onSignedOut]);
+
+  async function changePhotoAccount(disconnect: boolean) {
+    if (accountRequest.current) return;
+    const request = new AbortController();
+    accountRequest.current = request;
+    setChangingAccount(true);
+    setError('');
+    try {
+      const endpoint = '/campaigns/blog-draft/openrouter';
+      if (disconnect) {
+        await api(endpoint, { method: 'DELETE', signal: request.signal });
+        if (request.signal.aborted) return;
+        setPhotoAccount(current => ({ ...current, connected: false }));
+        setUseRouter(false);
+        onRouterDisconnected();
+      } else {
+        const { url } = await api<{ url: string }>(endpoint + '?photo=true', { method: 'POST', signal: request.signal });
+        if (request.signal.aborted) return;
+        const authorization = new URL(url);
+        if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
+          throw new Error('Unexpected OpenRouter authorization location');
+        }
+          location.assign(authorization.href);
+      }
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onSignedOut();
+      else setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      accountRequest.current = null;
+      if (!request.signal.aborted) setChangingAccount(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || changingAccount || unavailableAccount) return;
     const data = new FormData(event.currentTarget);
     if (mode === 'device') {
       const source = String(data.get('text') ?? '');
@@ -145,12 +198,22 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
         }
         data.set('image', blob, blob.type === 'image/png' ? 'screenshot.png' : 'screenshot.jpg');
       }
+      if (accountPhoto) {
+        data.set('provider', 'openrouter');
+        data.set('openRouterPhotoConsent', 'true');
+      }
       const draft = await api<Draft>('/campaigns/extract', { method: 'POST', body: data });
       const image = data.get('image');
-      onDraft(draft, image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined);
+      onDraft(draft, !accountPhoto && image instanceof File ? { image, referenceDate: String(data.get('referenceDate') ?? '') } : undefined);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else setError(errorMessage(cause));
+      else if (accountPhoto && cause instanceof ApiError && cause.status === 412) {
+        setPhotoAccount(current => ({ ...current, connected: false }));
+        onRouterDisconnected();
+        setError('OpenRouter 연결이 만료됐어요. 다시 연결하거나 기본 분석을 선택해 주세요.');
+      } else if (accountPhoto && cause instanceof ApiError && cause.status === 429) {
+        setError('OpenRouter 무료 사용 한도에 도달했습니다. 나중에 다시 시도해 주세요.');
+      } else setError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -174,6 +237,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
           setError('');
         }}>기기에서 분석</button>
       </div>
+      {mode === 'image' && photoConnection === 'failed' && <p role="alert">OpenRouter 연결을 완료하지 못했어요.</p>}
       <form onSubmit={submit}>
         <div className="extraction-fields">
           {mode === 'device' ? <label>문자 내용
@@ -183,16 +247,31 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut }: {
             <textarea key="cloud" name="text" rows={5} maxLength={6000} required readOnly={busy}
               placeholder="체험단 안내를 붙여넣고 개인정보를 지워 주세요." />
           </label> : <ScreenshotEditor canvasRef={canvas} ready={imageReady} onReady={setImageReady} busy={busy} />}
+          {mode === 'image' && photoAccount.enabled && <div>
+            {photoAccount.connected ? <>
+              <p id="openrouter-photo-notice" className="muted">사진은 OpenRouter와 모델 제공사로 전송되며 악용 방지 목적으로 보관될 수 있습니다. 개인정보는 위 사진에서 가릴 수 있습니다.</p>
+              <label><input type="checkbox" aria-describedby="openrouter-photo-notice" checked={useRouter}
+                disabled={busy || changingAccount} onChange={event => { setUseRouter(event.target.checked); setError(''); }} />
+                내 OpenRouter 무료 한도로 사진 분석
+              </label>
+              <button type="button" disabled={busy || changingAccount} onClick={() => void changePhotoAccount(true)}>OpenRouter 연결 해제</button>
+            </> : <>
+              <button type="button" disabled={busy || changingAccount} onClick={() => void changePhotoAccount(false)}>내 OpenRouter 무료 계정 연결</button>
+              {useRouter && <button type="button" disabled={busy || changingAccount} onClick={() => { setUseRouter(false); setError(''); }}>
+                기본 분석 선택
+              </button>}
+            </>}
+          </div>}
           {mode === 'device' ? <p className="muted">기기에서 연도가 있는 날짜를 찾아요. 입력한 문자는 전송하지 않아요.</p> : <>
           <label>메시지 작성일 (선택)
             <input name="referenceDate" type="date" min="1000-01-01" max="9999-12-31" readOnly={busy} />
           </label>
-          <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 OpenAI로 전송됩니다.</p>
+          <p className="muted">작성일은 ‘내일’ 같은 표현의 기준으로 사용합니다. 입력한 내용은 분석을 위해 {accountPhoto ? 'OpenRouter' : 'OpenAI'}로 전송됩니다.</p>
           </>}
           {error && <p role="alert" className="error">{error}</p>}
         </div>
         <div className="actions">
-          <button className="primary" disabled={busy || (mode === 'image' && !imageReady)}>
+          <button className="primary" disabled={busy || changingAccount || unavailableAccount || (mode === 'image' && !imageReady)}>
             {mode === 'device' ? '기기에서 초안 만들기' : (busy ? '분석 중…' : '분석하고 검토하기')}
           </button>
           <button type="button" disabled={busy} onClick={onManual}>직접 등록</button>
