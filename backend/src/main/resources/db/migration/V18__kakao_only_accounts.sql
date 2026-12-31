@@ -1,0 +1,1 @@
+ALTER TABLE account_kakao_identity ADD COLUMN kakao_only BOOLEAN NOT NULL DEFAULT FALSE;

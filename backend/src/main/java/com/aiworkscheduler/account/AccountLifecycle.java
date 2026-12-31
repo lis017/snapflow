@@ -22,6 +22,7 @@ class AccountLifecycle {
 
     @Transactional
     public void changePassword(AccountPrincipal account, String current, String next) {
+        if (account.kakaoOnly()) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         validatePasswordBytes(next);
         verifyAndLock(account, current);
         jdbc.sql("""
@@ -35,24 +36,36 @@ class AccountLifecycle {
     @Transactional
     public void delete(AccountPrincipal account, String current) {
         verifyAndLock(account, current);
+        deleteOwnedData(account.id());
+    }
+
+    @Transactional
+    public void deleteKakao(AccountPrincipal account) {
+        if (!account.kakaoOnly()) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        var credential = lockCredential(account);
+        if (credential.version() != account.credentialVersion()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        deleteOwnedData(account.id());
+    }
+
+    private void deleteOwnedData(long owner) {
         jdbc.sql("DELETE FROM email_reminder WHERE campaign_id IN (SELECT id FROM campaign WHERE owner_id = :id)")
-                .param("id", account.id()).update();
-        jdbc.sql("DELETE FROM campaign WHERE owner_id = :id").param("id", account.id()).update();
-        jdbc.sql("DELETE FROM app_user WHERE id = :id").param("id", account.id()).update();
+                .param("id", owner).update();
+        jdbc.sql("DELETE FROM campaign WHERE owner_id = :id").param("id", owner).update();
+        jdbc.sql("DELETE FROM app_user WHERE id = :id").param("id", owner).update();
     }
 
     private void verifyAndLock(AccountPrincipal account, String current) {
         validatePasswordBytes(current);
-        var credential = jdbc.sql("SELECT password_hash, credential_version FROM app_user WHERE id = :id FOR UPDATE")
+        var credential = lockCredential(account);
+        if (credential.version() != account.credentialVersion()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        if (!passwords.matches(current, credential.hash())) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
+
+    private Credential lockCredential(AccountPrincipal account) {
+        return jdbc.sql("SELECT password_hash, credential_version FROM app_user WHERE id = :id FOR UPDATE")
                 .param("id", account.id()).query((row, index) -> new Credential(
                         row.getString("password_hash"), row.getLong("credential_version")))
                 .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-        if (credential.version() != account.credentialVersion()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
-        }
-        if (!passwords.matches(current, credential.hash())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        }
     }
 
     static void validatePasswordBytes(String password) {

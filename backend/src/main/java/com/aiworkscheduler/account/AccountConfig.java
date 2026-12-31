@@ -30,7 +30,7 @@ class AccountConfig {
                                 && request.getRequestURI().equals("/actuator/prometheus")).permitAll()
                         .requestMatchers("/api/auth/register").access(
                                 (authentication, context) -> new AuthorizationDecision(registrationEnabled))
-                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/api/auth/kakao/start", "/api/auth/kakao/signup", "/error")
+                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/api/auth/kakao/start", "/error")
                         .permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()
@@ -59,10 +59,14 @@ class AccountConfig {
 
     @Bean
     UserDetailsService accounts(JdbcClient jdbc) {
-        return email -> jdbc.sql("SELECT id, email, password_hash, credential_version FROM app_user WHERE email = :email")
+        return email -> jdbc.sql("""
+                        SELECT u.id, u.email, u.password_hash, u.credential_version, COALESCE(k.kakao_only, FALSE) AS kakao_only
+                        FROM app_user u LEFT JOIN account_kakao_identity k ON k.account_id = u.id
+                        WHERE u.email = :email
+                        """)
                 .param("email", normalizeEmail(email))
                 .query((row, index) -> new AccountPrincipal(row.getLong("id"), row.getString("email"),
-                        row.getString("password_hash"), row.getLong("credential_version")))
+                        row.getString("password_hash"), row.getLong("credential_version"), row.getBoolean("kakao_only")))
                 .optional()
                 .orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
@@ -70,6 +74,14 @@ class AccountConfig {
     @Bean
     PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(12);
+    }
+
+    static String registrationEmail(String email) {
+        var normalized = normalizeEmail(email);
+        if (normalized.endsWith(AccountPrincipal.INTERNAL_DOMAIN)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
     }
 
     static String normalizeEmail(String email) {

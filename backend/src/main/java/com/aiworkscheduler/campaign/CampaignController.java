@@ -160,6 +160,7 @@ class CampaignController {
     @PutMapping("/email-reminders")
     @Transactional
     ReminderPreference updateReminderPreference(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody ReminderPreference preference) {
+        if (user.kakaoOnly() && preference.enabled()) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         long owner = user.id();
         boolean previous = reminders.lockPreference(owner);
         if (previous != preference.enabled()) {

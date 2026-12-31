@@ -159,7 +159,7 @@ function compareName(name: string) {
   return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
+export function Dashboard({ email, kakaoOnly, onSignedOut }: { email: string; kakaoOnly: boolean; onSignedOut: () => void }) {
   const [tab, setTab] = useState<'campaigns' | 'schedule' | 'stats' | 'account'>('campaigns');
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [editor, setEditor] = useState<Editor>(null);
@@ -394,7 +394,7 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
         </div>
         {tab !== 'campaigns' && <DeferredScreen key={tab} screen={tab}>
           {tab === 'stats' && <Statistics onSignedOut={onSignedOut} />}
-          {tab === 'account' && <AccountSettings email={email} onSignedOut={onSignedOut} />}
+          {tab === 'account' && <AccountSettings email={email} kakaoOnly={kakaoOnly} onSignedOut={onSignedOut} />}
           {tab === 'schedule' && <SchedulePanel onSignedOut={onSignedOut} />}
         </DeferredScreen>}
       </main>
