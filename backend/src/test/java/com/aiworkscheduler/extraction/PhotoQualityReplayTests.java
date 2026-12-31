@@ -37,7 +37,7 @@ class PhotoQualityReplayTests {
         String baselineModel = System.getProperty("snapflow.photo.replay.baselineModel", model);
         var previousCases = samples(baselineEvaluation, baselineModel);
         var candidateCases = samples(candidateEvaluation, model);
-        assertEquals(previousCases.keySet(), candidateCases.keySet(), "Paired response files must contain the same cases");
+        assertTrue(previousCases.keySet().equals(candidateCases.keySet()), "Paired response files must contain the same cases");
         assertTrue(candidateCases.size() >= 20, "Replay needs at least 20 distinct photos");
 
         var imageDigests = new HashSet<String>();
@@ -54,7 +54,7 @@ class PhotoQualityReplayTests {
                 assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
             }
             JsonNode gold = sample.required("expected");
-            assertEquals(gold, previous.required("expected"), "Paired gold differs");
+            assertTrue(gold.equals(previous.required("expected")), "Paired gold differs");
             assertEquals(Draft.FIELDS.size(), gold.size(), "Incomplete gold row");
             Draft original = Draft.from(previous.required("draft"), null, referenceDate);
             Draft candidate = Draft.from(sample.required("draft"), null, referenceDate).suggestPhotoMonthDays();
@@ -77,7 +77,7 @@ class PhotoQualityReplayTests {
         for (JsonNode sample : evaluation.required("cases")) {
             if (!model.equals(sample.required("model").asText())) continue;
             assertEquals(200, sample.required("status").asInt(), "Provider call did not succeed");
-            assertNull(cases.put(sample.required("file").asText(), sample), "Duplicate case identifier");
+            assertTrue(cases.putIfAbsent(sample.required("file").asText(), sample) == null, "Duplicate case identifier");
         }
         return cases;
     }
