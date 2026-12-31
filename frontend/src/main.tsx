@@ -11,6 +11,7 @@ type LoginOptionsResult = { state: 'loading' | 'failed' } | { state: 'ready'; op
 
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [claimCode, setClaimCode] = useState(landingClaim);
+  const [kakaoSignup, setKakaoSignup] = useState(landingKakaoSignup);
   const [loginOptions, setLoginOptions] = useState<LoginOptionsResult>({ state: 'loading' });
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [rememberDevice, setRememberDevice] = useState(false);
@@ -18,9 +19,9 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(() => location.hash === '#kakao-error'
-    ? '카카오 로그인 또는 연결을 완료하지 못했어요. 처음 연결한다면 받은 링크에서 다시 시작해 주세요.' : '');
+    ? '카카오 로그인 또는 연결을 완료하지 못했어요. 카카오 로그인을 다시 시도해 주세요. 연결 초대를 받았다면 해당 링크에서 다시 시작해 주세요.' : '');
   const claiming = claimCode !== null;
-  const creating = claiming || register;
+  const creating = claiming || register || kakaoSignup !== null;
 
   useEffect(() => {
     const request = new AbortController();
@@ -56,12 +57,12 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     const fields = new FormData(event.currentTarget);
     const email = String(fields.get('email')).trim();
     const password = String(fields.get('password'));
-    const remember = rememberDevice;
+    let remember = rememberDevice;
     if (creating && new TextEncoder().encode(password).length > 72) {
       setError('비밀번호는 UTF-8 기준 72바이트 이하로 입력해 주세요.');
       return;
     }
-    if (claiming && password !== fields.get('confirm-password')) {
+    if ((claiming || kakaoSignup) && password !== fields.get('confirm-password')) {
       setError('비밀번호 확인이 일치하지 않습니다.');
       return;
     }
@@ -73,6 +74,13 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
         await api('/auth/claim', { method: 'POST', body: JSON.stringify({ code: claimCode, email, password }) });
         discardClaim();
         setClaimCode(null);
+      } else if (kakaoSignup) {
+        const signup = await api<{ remember: boolean }>('/auth/kakao/signup', {
+          method: 'POST', body: JSON.stringify({ nonce: kakaoSignup, email, password }),
+        });
+        remember = signup.remember;
+        discardClaim();
+        setKakaoSignup(null);
       } else if (register) {
         await api('/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) });
       }
@@ -84,6 +92,10 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     } catch (cause) {
       if (claiming && cause instanceof ApiError && cause.status === 404) {
         setError('이미 사용했거나 만료된 초대 링크입니다. 계정을 설정했다면 로그인해 주세요.');
+      } else if (kakaoSignup && cause instanceof ApiError && cause.status === 404) {
+        setError('카카오 인증 시간이 지났어요. 로그인 화면으로 돌아가 다시 시작해 주세요.');
+      } else if (kakaoSignup && cause instanceof ApiError && cause.status === 409) {
+        setError('이미 사용 중인 이메일 또는 연결된 카카오 계정이에요. 다른 이메일을 쓰거나 로그인 화면으로 돌아가 주세요.');
       } else if (cause instanceof ApiError && cause.status === 401) {
         setError('이메일 또는 비밀번호를 확인해 주세요.');
       } else {
@@ -147,8 +159,9 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     <main className="auth-page">
       <section className="panel auth-panel">
         <span className="brand">체험단 일정</span>
-        <h1>{claiming ? '내 계정 설정' : register ? '계정 만들기' : '로그인'}</h1>
+        <h1>{claiming ? '내 계정 설정' : kakaoSignup ? '카카오 첫 계정 설정' : register ? '계정 만들기' : '로그인'}</h1>
         {claiming && <p className="muted">본인 이메일과 새 비밀번호를 정해 주세요. 기존 일정은 유지됩니다.</p>}
+        {kakaoSignup && <p className="muted">처음 한 번 이메일과 비밀번호를 정해 주세요. 다음부터 카카오로 바로 로그인할 수 있어요.</p>}
         {!creating && (
           <div className="kakao-controls">
             {loginOptions.state === 'loading' && <p role="status">카카오 로그인 설정 확인 중…</p>}
@@ -166,15 +179,19 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
               minLength={creating ? 12 : undefined} maxLength={72} required aria-describedby={creating ? 'password-hint' : undefined} />
           </label>
           {creating && <p className="muted" id="password-hint">12자 이상 입력해 주세요.</p>}
-          {claiming && <label>비밀번호 확인<input name="confirm-password" type="password" autoComplete="new-password"
+          {(claiming || kakaoSignup) && <label>비밀번호 확인<input name="confirm-password" type="password" autoComplete="new-password"
             minLength={12} maxLength={72} required /></label>}
-          {rememberOption}
+          {!kakaoSignup && rememberOption}
           {error && <p role="alert" className="error">{error}</p>}
           <button className="primary" disabled={busy}>
-            {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : register ? '가입하고 시작하기' : '로그인'}
+            {busy ? '처리 중…' : claiming ? '내 계정으로 시작하기' : creating ? '가입하고 시작하기' : '로그인'}
           </button>
         </form>
-        {claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
+        {kakaoSignup ? <button type="button" className="text-button" disabled={busy} onClick={() => {
+          discardClaim();
+          setKakaoSignup(null);
+          setError('');
+        }}>로그인으로 돌아가기</button> : claiming ? <button type="button" className="text-button" disabled={busy} onClick={() => {
           discardClaim();
           setClaimCode(null);
           setError('');
@@ -195,6 +212,10 @@ function KakaoButton({ disabled, onClick }: { disabled: boolean; onClick: () => 
       <img src="/icons/kakao-login-ko.svg" alt="카카오 로그인" width="224" height="46" />
     </button>
   );
+}
+
+function landingKakaoSignup() {
+  return /^#kakao-signup=([a-f0-9-]{36})$/.exec(location.hash)?.[1] ?? null;
 }
 
 function landingKakao() {
@@ -220,7 +241,7 @@ function App() {
 
   useEffect(() => {
     const request = new AbortController();
-    if (landingClaim() || landingKakao()) {
+    if (landingClaim() || landingKakao() || landingKakaoSignup()) {
       setLoading(false);
       return;
     }

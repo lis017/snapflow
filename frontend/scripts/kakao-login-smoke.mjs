@@ -5,7 +5,7 @@ const base = new URL(process.env.SMOKE_BASE_URL);
 assert.equal(base.protocol, 'http:');
 assert.equal(base.hostname, '127.0.0.1');
 const mode = process.argv[2] ?? 'candidate';
-assert.ok(['baseline', 'candidate', 'options-baseline', 'options-recovery'].includes(mode));
+assert.ok(['baseline', 'candidate', 'options-baseline', 'options-recovery', 'public-signup'].includes(mode));
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
 
 async function fixture(enabled, firstOptionsFailure = null, optionsReady = Promise.resolve()) {
@@ -156,8 +156,58 @@ async function verifyOptionsRecovery() {
     recoveredWithoutReload: mode === 'options-recovery' ? scenarios.length : 0 }));
 }
 
+async function verifyPublicSignup() {
+  const nonce = '12345678-1234-1234-1234-123456789abc';
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: 'block' });
+  let signupRequests = 0;
+  let signedIn = false;
+  await page.route('**/api/**', async route => {
+    const { pathname } = new URL(route.request().url());
+    switch (pathname) {
+      case '/api/auth/options': return route.fulfill({ json: { registrationEnabled: false, kakaoEnabled: true } });
+      case '/api/auth/csrf': return route.fulfill({ json: { headerName: 'X-Fixture-Csrf', token: 'synthetic' } });
+      case '/api/auth/me': return signedIn ? route.fulfill({ json: { email: 'newcomer@example.test' } }) : route.fulfill({ status: 401 });
+      case '/api/auth/kakao/start': return route.fulfill({ status: 204 });
+      case '/api/auth/kakao/signup': {
+        assert.equal(route.request().headers()['x-fixture-csrf'], 'synthetic');
+        const body = route.request().postDataJSON();
+        assert.equal(body.nonce, nonce);
+        signupRequests++;
+        if (signupRequests === 1) return route.fulfill({ status: 409 });
+        assert.equal(body.email, 'newcomer@example.test');
+        return route.fulfill({ status: 201, json: { remember: true } });
+      }
+      case '/api/auth/login':
+        assert.equal(signupRequests, 2);
+        assert.equal(new URLSearchParams(route.request().postData()).get('remember-device'), 'true');
+        signedIn = true;
+        return route.fulfill({ status: 204 });
+      default: return route.fulfill({ json: [] });
+    }
+  });
+  await page.route('**/oauth2/authorization/kakao', route => route.fulfill({
+    status: 302, headers: { location: base.href + '#kakao-signup=' + nonce },
+  }));
+  await page.goto(base.href);
+  await page.getByRole('button', { name: '카카오 로그인', exact: true }).click();
+  await page.getByRole('heading', { name: '카카오 첫 계정 설정' }).waitFor();
+  await page.getByRole('textbox', { name: '이메일' }).fill('existing@example.test');
+  await page.locator('input[name=password]').fill('synthetic-new-password');
+  await page.locator('input[name=confirm-password]').fill('synthetic-new-password');
+  await page.getByRole('button', { name: '가입하고 시작하기' }).click();
+  await page.getByRole('alert').getByText(/이미 사용 중인 이메일/).waitFor();
+  await page.getByRole('textbox', { name: '이메일' }).fill('newcomer@example.test');
+  const sessionRequest = page.waitForResponse(response => response.url().endsWith('/api/auth/me') && response.status() === 200);
+  await page.getByRole('button', { name: '가입하고 시작하기' }).click();
+  await sessionRequest;
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(signupRequests, 2);
+  console.log(JSON.stringify({ mode, viewport: 390, conflictRecovered: true, sessionOpened: true }));
+}
+
 try {
-  if (mode.startsWith('options-')) await verifyOptionsRecovery();
+  if (mode === 'public-signup') await verifyPublicSignup();
+  else if (mode.startsWith('options-')) await verifyOptionsRecovery();
   else await verifyExistingEntry();
 } finally {
   await browser.close();

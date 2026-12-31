@@ -3,22 +3,28 @@ package com.aiworkscheduler.account;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Optional;
 
 @Service
 class KakaoAccounts {
     private final JdbcClient jdbc;
     private final AccountInvitation invitation;
+    private final PasswordEncoder passwords;
 
-    KakaoAccounts(JdbcClient jdbc, AccountInvitation invitation) {
+    KakaoAccounts(JdbcClient jdbc, AccountInvitation invitation, PasswordEncoder passwords) {
         this.jdbc = jdbc;
         this.invitation = invitation;
+        this.passwords = passwords;
     }
 
     @Transactional
-    public AccountPrincipal signIn(String kakaoUserId, boolean connect, String code) {
+    public Optional<AccountPrincipal> signIn(String kakaoUserId, boolean connect, String code) {
         if (kakaoUserId == null || !kakaoUserId.matches("[1-9][0-9]{0,31}")) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
@@ -38,6 +44,23 @@ class KakaoAccounts {
                 """).param("subject", kakaoUserId)
                 .query((row, i) -> new AccountPrincipal(row.getLong("id"), row.getString("email"),
                         row.getString("password_hash"), row.getLong("credential_version")))
-                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+                .optional();
+    }
+
+    @Transactional
+    public void register(String subject, String email, String password) {
+        AccountLifecycle.validatePasswordBytes(password);
+        var key = new GeneratedKeyHolder();
+        try {
+            jdbc.sql("INSERT INTO app_user (email, password_hash) VALUES (:email, :password)")
+                    .param("email", AccountConfig.normalizeEmail(email))
+                    .param("password", passwords.encode(password)).update(key, "id");
+            jdbc.sql("""
+                    INSERT INTO account_kakao_identity (account_id, kakao_user_id, public_signup)
+                    VALUES (:id, :subject, TRUE)
+                    """).param("id", key.getKey().longValue()).param("subject", subject).update();
+        } catch (DuplicateKeyException conflict) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
     }
 }

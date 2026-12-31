@@ -30,8 +30,17 @@ class AccountConfig {
                                 && request.getRequestURI().equals("/actuator/prometheus")).permitAll()
                         .requestMatchers("/api/auth/register").access(
                                 (authentication, context) -> new AuthorizationDecision(registrationEnabled))
-                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/api/auth/kakao/start", "/error")
+                        .requestMatchers("/api/auth/csrf", "/api/auth/options", "/api/auth/claim", "/api/auth/login", "/api/auth/kakao/start", "/api/auth/kakao/signup", "/error")
                         .permitAll()
+                        .requestMatchers("/api/campaigns/extract").access((authentication, context) -> {
+                            var principal = authentication.get().getPrincipal();
+                            boolean allowed = principal instanceof AccountPrincipal account
+                                    && jdbc.sql("""
+                                            SELECT COUNT(*) FROM account_kakao_identity
+                                            WHERE account_id = :account AND public_signup = TRUE
+                                            """).param("account", account.id()).query(Integer.class).single() == 0;
+                            return new AuthorizationDecision(allowed);
+                        })
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()
                         .anyRequest().authenticated())
