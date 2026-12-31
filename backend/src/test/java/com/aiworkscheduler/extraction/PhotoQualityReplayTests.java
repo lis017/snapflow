@@ -65,7 +65,7 @@ class PhotoQualityReplayTests {
         System.out.printf("Photo replay (%s), %d cases: baseline %d/%d wrong %d; automatic %d/%d wrong %d; assisted %d/%d wrong %d%n",
                 model, candidateCases.size(), baseline.correct, baseline.total, baseline.wrong,
                 automatic.correct, automatic.total, automatic.wrong, assisted.correct, assisted.total, assisted.wrong);
-        assertTrue(assisted.wrong <= baseline.wrong, "Candidate introduced wrong date suggestions");
+        assertTrue(assisted.wrong <= automatic.wrong, "Candidate introduced wrong date suggestions");
         Score candidate = Boolean.getBoolean("snapflow.photo.replay.automatic") ? automatic : assisted;
         assertTrue(candidate.correct * 100 >= candidate.total * 95, "Candidate missed 95% field accuracy");
         assertTrue(candidate.wrong <= baseline.wrong, "Candidate increased wrong entries");

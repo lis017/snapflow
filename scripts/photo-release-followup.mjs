@@ -8,13 +8,14 @@ const [log] = process.argv.slice(2);
 if (!log) throw new Error('Pass a completed photo candidate comparison log');
 
 const decisions = readFileSync(log, 'utf8').split(/\r?\n/u).filter(line =>
-  /^NEXT (confirmation-required|stop-for-incomplete-baseline|selected-for-independent-validation \S+)$/u.test(line));
+  /^NEXT (confirmation-required(?:-after-cost-limit)?|stop-for-incomplete-baseline|selected-for-independent-validation \S+)$/u.test(line));
 if (decisions.length !== 1) throw new Error('The comparison must contain one final decision');
-if (decisions[0] !== 'NEXT confirmation-required') {
+if (!decisions[0].startsWith('NEXT confirmation-required')) {
   console.log(decisions[0]);
   process.exit(0);
 }
 
+console.log(decisions[0]);
 const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const tempRoot = realpathSync(tmpdir());
 const buildDir = mkdtempSync(join(tempRoot, 'snapflow-confirmed-'));

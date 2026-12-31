@@ -43,6 +43,7 @@ final class PhotoCandidateExperiment {
         String key = System.getenv("OPENAI_API_KEY");
         if (key == null || key.isBlank()) throw new IllegalStateException("An existing OpenAI project credential is required");
         var usage = new AtomicReference<JsonNode>();
+        var unavailableModel = new java.util.concurrent.atomic.AtomicBoolean();
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
         factory.setReadTimeout(Duration.ofSeconds(35));
         var client = RestClient.builder().requestFactory(new BufferingClientHttpRequestFactory(factory))
@@ -50,22 +51,30 @@ final class PhotoCandidateExperiment {
                     var response = execution.execute(request, body);
                     if (response.getStatusCode().is2xxSuccessful()) {
                         usage.set(json.readTree(response.getBody()).path("usage"));
+                    } else if (response.getStatusCode().value() == 404) {
+                        unavailableModel.set("model_not_found".equals(json.readTree(response.getBody()).path("error").path("code").asText()));
                     }
                     return response;
                 });
-        double[] spent = {0};
-        Result baseline = measure(SOL, fixtures, client, json, key, usage, spent);
+        var budget = new Budget();
+        Result baseline = measure(SOL, fixtures, client, json, key, usage, unavailableModel, budget);
         if (baseline.completed() != fixtures.size()) {
             System.out.println("NEXT stop-for-incomplete-baseline");
             return;
         }
         for (var model : CANDIDATES) {
-            Result result = measure(model, fixtures, client, json, key, usage, spent);
+            Result result = measure(model, fixtures, client, json, key, usage, unavailableModel, budget);
             if (qualifies(result, baseline, fixtures.size())) {
                 System.out.println("NEXT selected-for-independent-validation " + model.id());
                 return;
             }
-            System.out.println("NEXT reject-and-continue " + model.id());
+            if (budget.stopped) {
+                System.out.println("NEXT confirmation-required-after-cost-limit");
+                return;
+            }
+            System.out.println(result.completed() == fixtures.size()
+                    ? "NEXT reject-and-continue " + model.id()
+                    : "NEXT incomplete-and-continue " + model.id());
         }
         System.out.println("NEXT confirmation-required");
     }
@@ -110,22 +119,25 @@ final class PhotoCandidateExperiment {
     }
 
     private static Result measure(Model model, List<Fixture> fixtures, RestClient.Builder client, ObjectMapper json,
-                                  String key, AtomicReference<JsonNode> usage, double[] spent) {
+                                  String key, AtomicReference<JsonNode> usage,
+                                  java.util.concurrent.atomic.AtomicBoolean unavailableModel, Budget budget) {
         int correct = 0, wrong = 0, completed = 0;
         long input = 0, cached = 0, output = 0;
         var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(), model.id(), false);
         for (var fixture : fixtures) {
-            if (spent[0] + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
-                System.out.println("NEXT stop-for-cost-limit");
+            if (budget.spent + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
+                budget.stopped = true;
                 break;
             }
             usage.set(null);
+            unavailableModel.set(false);
             Draft draft = null;
             try {
                 draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), true);
             } catch (RuntimeException error) {
                 System.out.printf("UNAVAILABLE %s %s%n", model.id(), error.getClass().getSimpleName());
             }
+            if (unavailableModel.get()) break;
             JsonNode tokens = usage.get();
             if (tokens == null || !tokens.path("input_tokens").isIntegralNumber()
                     || !tokens.path("output_tokens").isIntegralNumber()) {
@@ -134,7 +146,7 @@ final class PhotoCandidateExperiment {
             long in = tokens.path("input_tokens").asLong();
             long cache = tokens.path("input_tokens_details").path("cached_tokens").asLong();
             long out = tokens.path("output_tokens").asLong();
-            spent[0] += model.cost(in, cache, out);
+            budget.spent += model.cost(in, cache, out);
             input += in;
             cached += cache;
             output += out;
@@ -152,6 +164,11 @@ final class PhotoCandidateExperiment {
                 "RESULT %s completed=%d correct=%d wrong=%d input=%d cached=%d output=%d estimatedUSD=%.8f%n",
                 model.id(), completed, correct, wrong, input, cached, output, cost);
         return new Result(completed, correct, wrong, cost);
+    }
+
+    private static final class Budget {
+        private double spent;
+        private boolean stopped;
     }
 
     record Result(int completed, int correct, int wrong, double cost) {}
