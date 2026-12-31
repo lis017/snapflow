@@ -75,7 +75,7 @@ class AccountInvitation {
                     UPDATE app_user SET email = :email, password_hash = :hash,
                                         credential_version = credential_version + 1
                     WHERE id = :id
-                    """).param("email", AccountConfig.normalizeEmail(email)).param("hash", hash).param("id", accountId).update();
+                    """).param("email", AccountConfig.registrationEmail(email)).param("hash", hash).param("id", accountId).update();
         } catch (DuplicateKeyException conflict) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }

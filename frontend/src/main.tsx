@@ -4,14 +4,15 @@ import { ApiError, api, errorMessage } from './api';
 import { DeferredScreen } from './DeferredScreen';
 import './style.css';
 
-const KakaoSignup = lazy(() => import('./KakaoSignup'));
-const KakaoInvite = lazy(() => import('./KakaoSignup').then(({ KakaoInvite }) => ({ default: KakaoInvite })));
+const KakaoInvite = lazy(() => import('./KakaoInvite').then(({ KakaoInvite }) => ({ default: KakaoInvite })));
 const Dashboard = lazy(() => import('./Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
+
+type SessionUser = { email: string; kakaoOnly?: boolean };
 
 type LoginOptions = { registrationEnabled: boolean; kakaoEnabled: boolean };
 type LoginOptionsResult = { state: 'loading' | 'failed' } | { state: 'ready'; options: LoginOptions };
 
-function Login({ onLogin }: { onLogin: (email: string) => void }) {
+function Login({ onLogin }: { onLogin: (user: SessionUser) => void }) {
   const [claimCode, setClaimCode] = useState(landingClaim);
   const [loginOptions, setLoginOptions] = useState<LoginOptionsResult>({ state: 'loading' });
   const [optionsAttempt, setOptionsAttempt] = useState(0);
@@ -81,8 +82,8 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
       const login = new URLSearchParams({ email, password });
       if (remember) login.set('remember-device', 'true');
       await api('/auth/login', { method: 'POST', body: login });
-      const session = await api<{ email: string }>('/auth/me');
-      onLogin(session.email);
+      const session = await api<SessionUser>('/auth/me');
+      onLogin(session);
     } catch (cause) {
       if (claiming && cause instanceof ApiError && cause.status === 404) {
         setError('이미 사용했거나 만료된 초대 링크입니다. 계정을 설정했다면 로그인해 주세요.');
@@ -201,24 +202,21 @@ function discardClaim() {
   history.replaceState(history.state, '', location.pathname + location.search);
 }
 
-const initialSignup = new URLSearchParams(location.hash.slice(1)).get('kakao-signup');
-
 function App() {
-  const [signup, setSignup] = useState(initialSignup);
-  const [email, setEmail] = useState<string | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const onSignedOut = useCallback(() => setEmail(null), []);
+  const onSignedOut = useCallback(() => setUser(null), []);
 
   useEffect(() => {
     const request = new AbortController();
-    if (initialSignup || landingClaim() || landingKakao()) {
+    if (landingClaim() || landingKakao()) {
       setLoading(false);
       return;
     }
-    api<{ email: string }>('/auth/me', { signal: request.signal })
-      .then((user) => { if (!request.signal.aborted) setEmail(user.email); })
+    api<SessionUser>('/auth/me', { signal: request.signal })
+      .then((user) => { if (!request.signal.aborted) setUser(user); })
       .catch((cause: unknown) => {
         if (!request.signal.aborted && !(cause instanceof ApiError && cause.status === 401)) {
           setError(errorMessage(cause));
@@ -228,12 +226,6 @@ function App() {
     return () => request.abort();
   }, [attempt]);
 
-  if (signup) {
-    const leave = () => { discardClaim(); setSignup(null); };
-    return <DeferredScreen screen="account">
-      <KakaoSignup nonce={signup} onCancel={leave} onLogin={(address) => { setEmail(address); leave(); }} />
-    </DeferredScreen>;
-  }
   if (loading || error) {
     return (
       <main className="auth-page">
@@ -251,8 +243,8 @@ function App() {
       </main>
     );
   }
-  if (!email) return <Login onLogin={setEmail} />;
-  return <DeferredScreen screen="dashboard"><Dashboard email={email} onSignedOut={onSignedOut} /></DeferredScreen>;
+  if (!user) return <Login onLogin={setUser} />;
+  return <DeferredScreen screen="dashboard"><Dashboard email={user.email} kakaoOnly={user.kakaoOnly ?? false} onSignedOut={onSignedOut} /></DeferredScreen>;
 }
 
 const container = document.getElementById('root');

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from './api';
 import { EmailReminderSettings } from './EmailReminderSettings';
 
-export function AccountSettings({ email, onSignedOut }: { email: string; onSignedOut: () => void }) {
+export function AccountSettings({ email, kakaoOnly, onSignedOut }: { email: string; kakaoOnly: boolean; onSignedOut: () => void }) {
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ action: 'password' | 'delete'; message: string } | null>(null);
@@ -22,7 +22,7 @@ export function AccountSettings({ email, onSignedOut }: { email: string; onSigne
       if (action === 'password') {
         await api('/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
       } else {
-        await api('/auth/me', { method: 'DELETE', body: JSON.stringify({ currentPassword }) });
+        await api('/auth/me', { method: 'DELETE', body: JSON.stringify(kakaoOnly ? { confirmKakao: true } : { currentPassword }) });
       }
       onSignedOut();
     } catch (cause) {
@@ -30,7 +30,7 @@ export function AccountSettings({ email, onSignedOut }: { email: string; onSigne
       else setFeedback({
         action,
         message: cause instanceof ApiError && cause.status === 403
-          ? '현재 비밀번호를 확인해 주세요.' : errorMessage(cause),
+          ? (kakaoOnly ? '카카오로 다시 로그인한 다음 계정 삭제를 진행해 주세요.' : '현재 비밀번호를 확인해 주세요.') : errorMessage(cause),
       });
     } finally {
       setBusy(false);
@@ -41,8 +41,9 @@ export function AccountSettings({ email, onSignedOut }: { email: string; onSigne
     <section aria-labelledby="account-title">
       <h1 id="account-title">계정 관리</h1>
       <div className="panel account-settings">
-        <h2>로그인 이메일</h2><p>{email}</p>
+        <h2>{kakaoOnly ? '로그인 방식' : '로그인 이메일'}</h2><p>{email}</p>
       </div>
+      {!kakaoOnly && <>
       <EmailReminderSettings onSignedOut={onSignedOut} />
       <section className="panel account-settings" aria-labelledby="change-password-title">
         <h2 id="change-password-title">비밀번호 변경</h2>
@@ -55,13 +56,15 @@ export function AccountSettings({ email, onSignedOut }: { email: string; onSigne
           <button className="primary" disabled={busy}>비밀번호 변경</button>
         </form>
       </section>
+      </>}
       <section className="panel account-settings" aria-labelledby="delete-account-title">
         <h2 id="delete-account-title">계정 삭제</h2>
         <p className="muted">계정, 체험단, 알림 기록이 삭제됩니다.</p>
         {!deleteOpen ? <button type="button" className="danger" disabled={busy}
           onClick={() => setDeleteOpen(true)}>계정 삭제 진행</button> :
           <form onSubmit={(event) => { void submit(event, 'delete'); }}>
-            <label>삭제 확인 비밀번호<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={72} /></label>
+            {kakaoOnly ? <p>최근 카카오 로그인으로 본인 확인을 한 경우에 삭제할 수 있어요.</p>
+              : <label>삭제 확인 비밀번호<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={72} /></label>}
             {feedback?.action === 'delete' && <p className="error" role="alert">{feedback.message}</p>}
             <div className="actions">
               <button className="danger" disabled={busy}>계정 영구 삭제</button>

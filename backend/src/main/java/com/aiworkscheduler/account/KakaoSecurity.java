@@ -21,9 +21,20 @@ import org.springframework.security.web.context.NullSecurityContextRepository;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.Duration;
 
 @Configuration
 class KakaoSecurity {
+    private static final String RECENT_KAKAO = KakaoSecurity.class.getName() + ".recent";
+
+    static boolean recentlyAuthenticated(HttpServletRequest request, AccountPrincipal account) {
+        var session = request.getSession(false);
+        return session != null && session.getAttribute(RECENT_KAKAO) instanceof RecentLogin login
+                && login.accountId() == account.id() && Instant.now().isBefore(login.expiresAt());
+    }
+
+    private record RecentLogin(long accountId, Instant expiresAt) implements java.io.Serializable {}
     @Bean
     @Order(1)
     SecurityFilterChain kakaoChain(HttpSecurity http, KakaoLoginSettings settings,
@@ -56,17 +67,18 @@ class KakaoSecurity {
                         intent = KakaoAuthorizationFlow.callback(request);
                         var user = (OAuth2User) external.getPrincipal();
                         var linked = accounts.signIn(user.getName(), intent.linkCode() != null, intent.linkCode());
-                        if (linked.isEmpty()) {
-                            SecurityContextHolder.clearContext();
-                            if (!publicSignup || intent.linkCode() != null) {
-                                fail(response);
-                            } else {
-                                String nonce = KakaoAuthorizationFlow.prepareSignup(request, user.getName(), intent);
-                                response.sendRedirect("/#kakao-signup=" + nonce);
+                        if (linked.isPresent()) account = linked.get();
+                        else if (publicSignup && intent.linkCode() == null) {
+                            try {
+                                account = accounts.provision(user.getName());
+                            } catch (ResponseStatusException conflict) {
+                                account = accounts.signIn(user.getName(), false, null).orElseThrow(() -> conflict);
                             }
+                        } else {
+                            SecurityContextHolder.clearContext();
+                            fail(response);
                             return;
                         }
-                        account = linked.get();
                     } catch (ResponseStatusException | OAuth2AuthenticationException denied) {
                         SecurityContextHolder.clearContext();
                         fail(response);
@@ -78,6 +90,8 @@ class KakaoSecurity {
                     context.setAuthentication(local);
                     SecurityContextHolder.setContext(context);
                     localSessions.saveContext(context, request, response);
+                    request.getSession().setAttribute(RECENT_KAKAO,
+                            new RecentLogin(account.id(), Instant.now().plus(Duration.ofMinutes(5))));
                     devices.completeLogin(request, response, local, intent.remember());
                     response.sendRedirect("/");
                 })).build();

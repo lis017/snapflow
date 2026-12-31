@@ -11,7 +11,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -26,7 +25,6 @@ import org.springframework.web.util.UriUtils;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -56,6 +54,7 @@ class KakaoPilotLoginTests {
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder passwords;
+    @Autowired KakaoAccounts kakaoAccounts;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry config) {
@@ -93,11 +92,7 @@ class KakaoPilotLoginTests {
                 .andExpect(redirectedUrl("/#kakao-error"));
         assertEquals(before, TOKEN_CALLS.get());
 
-        var unknown = new MockHttpSession();
-        start(unknown, false, null, 204);
-        redirect(unknown, authorize(unknown), "unlinked").andExpect(redirectedUrlPattern("/#kakao-signup=*"));
-        mvc.perform(get("/api/auth/me").session(unknown)).andExpect(status().isUnauthorized());
-        assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM account_kakao_identity WHERE kakao_user_id = '111'").query(Integer.class).single());
+
     }
 
     @Test
@@ -151,83 +146,41 @@ class KakaoPilotLoginTests {
     }
 
     @Test
-    void publicFirstLoginRequiresAccountSetupAndKeepsExistingOwnershipAndSharedAiSeparate() throws Exception {
-        seed(88, "existing@example.test");
+    void firstKakaoLoginCreatesOneAccountAndImmediatelyOpensItsSchedule() throws Exception {
         var first = new MockHttpSession();
         start(first, true, null, 204);
-        var callback = redirect(first, authorize(first), "new").andReturn().getResponse();
-        String location = callback.getRedirectedUrl();
-        assertNotNull(location);
-        assertTrue(location.startsWith("/#kakao-signup="));
-        String nonce = location.substring("/#kakao-signup=".length());
-        mvc.perform(get("/api/auth/me").session(first)).andExpect(status().isUnauthorized());
-        signup(new MockHttpSession(), nonce, "someone@example.test").andExpect(status().isNotFound());
-        signup(first, "0".repeat(36), "someone@example.test").andExpect(status().isNotFound());
-        signup(first, nonce, "existing@example.test").andExpect(status().isConflict());
-        assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM account_kakao_identity WHERE kakao_user_id = '444'")
-                .query(Integer.class).single());
-
-        var concurrent = new MockHttpSession();
-        start(concurrent, false, null, 204);
-        var otherCallback = redirect(concurrent, authorize(concurrent), "new").andReturn().getResponse();
-        assertNotNull(otherCallback.getRedirectedUrl());
-        String concurrentNonce = otherCallback.getRedirectedUrl().substring("/#kakao-signup=".length());
-
-        signup(first, nonce, "newcomer@example.test").andExpect(status().isCreated())
-                .andExpect(jsonPath("$.remember").value(true));
-        signup(first, nonce, "replay@example.test").andExpect(status().isNotFound());
-        signup(concurrent, concurrentNonce, "duplicate@example.test").andExpect(status().isConflict());
-        assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM app_user WHERE email = 'duplicate@example.test'")
-                .query(Integer.class).single());
-        assertEquals(1, jdbc.sql("SELECT COUNT(*) FROM account_kakao_identity WHERE kakao_user_id = '444'")
-                .query(Integer.class).single());
-
-        var passwordSession = new MockHttpSession();
-        mvc.perform(write(post("/api/auth/login"), passwordSession).param("email", "newcomer@example.test")
-                .param("password", "synthetic-first-password")).andExpect(status().isNoContent());
-        mvc.perform(write(multipart("/api/campaigns/extract"), passwordSession).param("text", "synthetic"))
-                .andExpect(status().isForbidden());
-        var photo = new MockMultipartFile("image", "fixture.png", "image/png", new byte[]{1});
-        mvc.perform(write(multipart("/api/campaigns/extract").file(photo), passwordSession)
-                .param("provider", "openrouter").param("openRouterPhotoConsent", "true"))
-                .andExpect(status().isServiceUnavailable());
-
-        var returned = new MockHttpSession();
-        start(returned, false, null, 204);
-        var loggedIn = redirect(returned, authorize(returned), "new").andExpect(redirectedUrl("/")).andReturn();
-        var session = (MockHttpSession) loggedIn.getRequest().getSession(false);
+        var result = redirect(first, authorize(first), "new").andExpect(redirectedUrl("/")).andReturn();
+        var session = (MockHttpSession) result.getRequest().getSession(false);
         assertNotNull(session);
-        mvc.perform(get("/api/auth/me").session(session)).andExpect(jsonPath("$.email").value("newcomer@example.test"));
+        var remembered = result.getResponse().getCookie(COOKIE);
+        assertNotNull(remembered);
+        mvc.perform(get("/api/auth/me").session(session))
+                .andExpect(jsonPath("$.email").value("카카오 계정")).andExpect(jsonPath("$.kakaoOnly").value(true));
         mvc.perform(get("/api/campaigns/schedule").session(session).param("month", "2026-12"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        String lookup = "SELECT account_id FROM account_kakao_identity WHERE kakao_user_id = '444'";
+        long id = jdbc.sql(lookup).query(Long.class).single();
+        mvc.perform(write(put("/api/campaigns/email-reminders"), session).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("enabled", true)))).andExpect(status().isForbidden());
+        mvc.perform(write(multipart("/api/campaigns/extract"), session).param("text", "synthetic"))
+                .andExpect(status().isForbidden());
+        var photo = new MockMultipartFile("image", "fixture.png", "image/png", new byte[]{1});
+        mvc.perform(write(multipart("/api/campaigns/extract").file(photo), session)
+                .param("provider", "openrouter").param("openRouterPhotoConsent", "true"))
+                .andExpect(status().isServiceUnavailable());
+        var fresh = new MockHttpSession();
+        start(fresh, false, null, 204);
+        redirect(fresh, authorize(fresh), "new").andExpect(redirectedUrl("/"));
+        assertEquals(id, jdbc.sql(lookup).query(Long.class).single());
+        int count = jdbc.sql("SELECT COUNT(*) FROM app_user").query(Integer.class).single();
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> kakaoAccounts.provision("444"));
+        assertEquals(count, jdbc.sql("SELECT COUNT(*) FROM app_user").query(Integer.class).single());
+        String confirmation = json.writeValueAsString(Map.of("confirmKakao", true));
+        mvc.perform(write(delete("/api/auth/me"), new MockHttpSession(), remembered)
+                .contentType(MediaType.APPLICATION_JSON).content(confirmation)).andExpect(status().isForbidden());
         mvc.perform(write(delete("/api/auth/me"), session).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("currentPassword", "synthetic-first-password"))))
-                .andExpect(status().isNoContent());
-        assertEquals(0, jdbc.sql("SELECT COUNT(*) FROM account_kakao_identity WHERE kakao_user_id = '444'")
-                .query(Integer.class).single());
-    }
-
-    private org.springframework.test.web.servlet.ResultActions signup(MockHttpSession session, String nonce, String email)
-            throws Exception {
-        return mvc.perform(write(post("/api/auth/kakao/signup"), session).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("nonce", nonce, "email", email,
-                        "password", "synthetic-first-password"))));
-    }
-
-    @Test
-    void delayedSignupFailureDoesNotChangeNewerAuthorizationInTheSameSession() {
-        var request = new MockHttpServletRequest();
-        var intent = new KakaoAuthorizationFlow.Intent(false, null, Instant.now().plusSeconds(60));
-        String first = KakaoAuthorizationFlow.prepareSignup(request, "111", intent);
-        var reserved = KakaoAuthorizationFlow.claimSignup(request, first);
-        assertNotNull(reserved);
-        assertNull(KakaoAuthorizationFlow.claimSignup(request, first));
-        String newer = KakaoAuthorizationFlow.prepareSignup(request, "222", intent);
-        reserved.release();
-        assertNull(KakaoAuthorizationFlow.claimSignup(request, first));
-        var latest = KakaoAuthorizationFlow.claimSignup(request, newer);
-        assertNotNull(latest);
-        assertEquals("222", latest.subject());
+                .content(confirmation)).andExpect(status().isNoContent());
+        assertTrue(jdbc.sql(lookup).query(Long.class).optional().isEmpty());
     }
 
     private void seed(long id, String email) {

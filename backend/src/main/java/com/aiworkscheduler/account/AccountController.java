@@ -24,7 +24,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.security.Principal;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -37,15 +36,10 @@ class AccountController {
     private final RememberedDevices rememberedDevices;
     private final boolean registrationEnabled;
     private final KakaoLoginSettings kakao;
-    private final KakaoAccounts kakaoAccounts;
-    private final boolean publicKakaoSignup;
 
     AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle,
                       AccountInvitation invitation, RememberedDevices rememberedDevices, KakaoLoginSettings kakao,
-                      KakaoAccounts kakaoAccounts,
-                      @Value("${account.registration.enabled:true}") boolean registrationEnabled,
-                      @Value("${account.kakao.signup.enabled:${account.registration.enabled:true}}")
-                      boolean publicKakaoSignup) {
+                      @Value("${account.registration.enabled:true}") boolean registrationEnabled) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.lifecycle = lifecycle;
@@ -53,8 +47,6 @@ class AccountController {
         this.rememberedDevices = rememberedDevices;
         this.registrationEnabled = registrationEnabled;
         this.kakao = kakao;
-        this.kakaoAccounts = kakaoAccounts;
-        this.publicKakaoSignup = publicKakaoSignup;
     }
 
     @GetMapping("/csrf")
@@ -66,7 +58,7 @@ class AccountController {
     @ResponseStatus(HttpStatus.CREATED)
     void register(@Valid @RequestBody Registration request) {
         AccountLifecycle.validatePasswordBytes(request.password());
-        String email = AccountConfig.normalizeEmail(request.email());
+        String email = AccountConfig.registrationEmail(request.email());
         try {
             jdbc.sql("INSERT INTO app_user (email, password_hash) VALUES (:email, :hash)")
                     .param("email", email)
@@ -90,21 +82,6 @@ class AccountController {
         KakaoAuthorizationFlow.begin(request, input.remember(), input.linkCode());
     }
 
-    @PostMapping("/kakao/signup")
-    @ResponseStatus(HttpStatus.CREATED)
-    KakaoSignup registerKakao(@Valid @RequestBody KakaoRegistration input, HttpServletRequest request) {
-        if (!kakao.enabled() || !publicKakaoSignup) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        var signup = KakaoAuthorizationFlow.claimSignup(request, input.nonce());
-        if (signup == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        try {
-            kakaoAccounts.register(signup.subject(), input.email(), input.password());
-        } catch (RuntimeException failure) {
-            signup.release();
-            throw failure;
-        }
-        return new KakaoSignup(signup.remember());
-    }
-
     @PostMapping("/claim")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void claim(@Valid @RequestBody ClaimAccount input) {
@@ -112,8 +89,8 @@ class AccountController {
     }
 
     @GetMapping("/me")
-    SessionUser me(Principal principal) {
-        return new SessionUser(principal.getName());
+    SessionUser me(@AuthenticationPrincipal AccountPrincipal principal) {
+        return new SessionUser(principal.kakaoOnly() ? "카카오 계정" : principal.getUsername(), principal.kakaoOnly());
     }
 
     @PostMapping("/password")
@@ -128,7 +105,17 @@ class AccountController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody DeleteAccount input,
                 HttpServletRequest request, HttpServletResponse response) {
-        lifecycle.delete(account, input.currentPassword());
+        if (account.kakaoOnly()) {
+            if (!input.confirmKakao() || !KakaoSecurity.recentlyAuthenticated(request, account)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+            lifecycle.deleteKakao(account);
+        } else {
+            if (input.currentPassword() == null || input.currentPassword().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            lifecycle.delete(account, input.currentPassword());
+        }
         logout(request, response);
     }
 
@@ -148,15 +135,11 @@ class AccountController {
                         @NotBlank @Size(min = 12, max = 72) String password) {}
 
     record KakaoStart(boolean remember, @Size(max = 43) String linkCode) {}
-    record KakaoRegistration(@NotBlank @Size(min = 36, max = 36) String nonce,
-                             @NotBlank @Email @Size(max = 254) String email,
-                             @NotBlank @Size(min = 12, max = 72) String password) {}
-    record KakaoSignup(boolean remember) {}
     record LoginOptions(boolean registrationEnabled, boolean kakaoEnabled) {}
-    record SessionUser(String email) {}
+    record SessionUser(String email, boolean kakaoOnly) {}
 
     record PasswordChange(@NotBlank @Size(max = 72) String currentPassword,
                           @NotBlank @Size(min = 12, max = 72) String newPassword) {}
 
-    record DeleteAccount(@NotBlank @Size(max = 72) String currentPassword) {}
+    record DeleteAccount(@Size(max = 72) String currentPassword, boolean confirmKakao) {}
 }
