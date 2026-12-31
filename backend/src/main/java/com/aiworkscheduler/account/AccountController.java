@@ -37,10 +37,15 @@ class AccountController {
     private final RememberedDevices rememberedDevices;
     private final boolean registrationEnabled;
     private final KakaoLoginSettings kakao;
+    private final KakaoAccounts kakaoAccounts;
+    private final boolean publicKakaoSignup;
 
     AccountController(JdbcClient jdbc, PasswordEncoder passwords, AccountLifecycle lifecycle,
                       AccountInvitation invitation, RememberedDevices rememberedDevices, KakaoLoginSettings kakao,
-                      @Value("${account.registration.enabled:true}") boolean registrationEnabled) {
+                      KakaoAccounts kakaoAccounts,
+                      @Value("${account.registration.enabled:true}") boolean registrationEnabled,
+                      @Value("${account.kakao.signup.enabled:${account.registration.enabled:true}}")
+                      boolean publicKakaoSignup) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.lifecycle = lifecycle;
@@ -48,6 +53,8 @@ class AccountController {
         this.rememberedDevices = rememberedDevices;
         this.registrationEnabled = registrationEnabled;
         this.kakao = kakao;
+        this.kakaoAccounts = kakaoAccounts;
+        this.publicKakaoSignup = publicKakaoSignup;
     }
 
     @GetMapping("/csrf")
@@ -81,6 +88,21 @@ class AccountController {
         if (!kakao.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         if (input.linkCode() != null) invitation.validate(input.linkCode());
         KakaoAuthorizationFlow.begin(request, input.remember(), input.linkCode());
+    }
+
+    @PostMapping("/kakao/signup")
+    @ResponseStatus(HttpStatus.CREATED)
+    KakaoSignup registerKakao(@Valid @RequestBody KakaoRegistration input, HttpServletRequest request) {
+        if (!kakao.enabled() || !publicKakaoSignup) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var signup = KakaoAuthorizationFlow.claimSignup(request, input.nonce());
+        if (signup == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        try {
+            kakaoAccounts.register(signup.subject(), input.email(), input.password());
+        } catch (RuntimeException failure) {
+            signup.release();
+            throw failure;
+        }
+        return new KakaoSignup(signup.remember());
     }
 
     @PostMapping("/claim")
@@ -126,6 +148,10 @@ class AccountController {
                         @NotBlank @Size(min = 12, max = 72) String password) {}
 
     record KakaoStart(boolean remember, @Size(max = 43) String linkCode) {}
+    record KakaoRegistration(@NotBlank @Size(min = 36, max = 36) String nonce,
+                             @NotBlank @Email @Size(max = 254) String email,
+                             @NotBlank @Size(min = 12, max = 72) String password) {}
+    record KakaoSignup(boolean remember) {}
     record LoginOptions(boolean registrationEnabled, boolean kakaoEnabled) {}
     record SessionUser(String email) {}
 

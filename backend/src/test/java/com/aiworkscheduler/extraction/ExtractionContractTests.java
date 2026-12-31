@@ -40,9 +40,16 @@ class ExtractionContractTests {
     void setup() throws IOException {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
-        mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"))).build();
+        mvc = extractionMvc(new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model"));
         source = fixture("synthetic-message.txt").getContentAsString(StandardCharsets.UTF_8).stripTrailing();
+    }
+
+    private static MockMvc extractionMvc(OpenAiExtraction extraction) {
+        var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
+        org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false))
+                .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
+                .build();
     }
 
     @AfterEach
@@ -111,9 +118,8 @@ class ExtractionContractTests {
     void configuredModelOnlyChangesExplicitPhotoReanalysis() throws Exception {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
-        mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(
-                new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model",
-                        "gpt-6-luna", " gpt-6.2-sol "))).build();
+        mvc = extractionMvc(new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "fixture-model",
+                "gpt-6-luna", " gpt-6.2-sol "));
         var success = withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON);
         provider.expect(requestTo(PROVIDER))
                 .andExpect(jsonPath("$.model").value("gpt-6-luna"))

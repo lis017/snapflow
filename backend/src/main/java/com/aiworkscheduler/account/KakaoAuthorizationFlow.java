@@ -13,6 +13,8 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequ
 import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class KakaoAuthorizationFlow implements AuthorizationRequestRepository<OAuth2AuthorizationRequest> {
     private static final String INTENT = KakaoAuthorizationFlow.class.getName() + ".intent";
@@ -25,7 +27,35 @@ final class KakaoAuthorizationFlow implements AuthorizationRequestRepository<OAu
         }
     }
 
+    private static final String SIGNUP = KakaoAuthorizationFlow.class.getName() + ".signup";
+
+    record Signup(String nonce, String subject, boolean remember, Instant expiresAt, AtomicBoolean claimed)
+            implements Serializable {
+        boolean claim() { return claimed.compareAndSet(false, true); }
+
+        void release() { claimed.set(false); }
+    }
+
+    static String prepareSignup(HttpServletRequest request, String subject, Intent intent) {
+        String nonce = UUID.randomUUID().toString();
+        request.getSession().setAttribute(SIGNUP, new Signup(nonce, subject, intent.remember(), intent.expiresAt(), new AtomicBoolean()));
+        return nonce;
+    }
+
+    static Signup claimSignup(HttpServletRequest request, String nonce) {
+        var session = request.getSession(false);
+        if (session != null && session.getAttribute(SIGNUP) instanceof Signup signup
+                && signup.nonce().equals(nonce) && Instant.now().isBefore(signup.expiresAt()) && signup.claim()) return signup;
+        return null;
+    }
+
+    static void clearSignup(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session != null) session.removeAttribute(SIGNUP);
+    }
+
     static void begin(HttpServletRequest request, boolean remember, String linkCode) {
+        clearSignup(request);
         request.getSession().setAttribute(INTENT, new Intent(remember, linkCode, Instant.now().plus(MAX_AGE)));
     }
 
