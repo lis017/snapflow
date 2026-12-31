@@ -178,9 +178,9 @@ function context(directory) {
   const previous = optional(join(directory, 'pin.json'));
   if (previous && previous.policy !== pinned.policy
     && digest({ ...pinned, policy: previous.policy }) === digest(previous)
-    && supportsLegacyPin()
-    && ['36e64c4f27ad2c6cd9328c20d8555e74e992ea2f',
-      ...(spec.roundDecision ? [] : ['81cf89769a111f0e5985002f43662ba8000bdbcd', 'cdc616237455815a982e581d5a5d4b4ae828297f'])]
+    && !spec.roundDecision && supportsLegacyPin()
+    && ['36e64c4f27ad2c6cd9328c20d8555e74e992ea2f', '81cf89769a111f0e5985002f43662ba8000bdbcd',
+      'cdc616237455815a982e581d5a5d4b4ae828297f']
       .some(revision => previous.policy === policy(worktree, spec.scope, revision))) pinned.policy = previous.policy;
   const binding = digest([pinned, head]);
   return { spec, worktree, repo, head, pinned, binding, level };
