@@ -23,7 +23,8 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'snapflow-deadline-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A timed-out Git child can still hold its working directory on Windows.
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }));
   const repo = join(root, 'repo');
   mkdirSync(join(root, 'codex-home'));
   mkdirSync(repo);
