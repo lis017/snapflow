@@ -3,6 +3,7 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { independentAcceptance } from './review-acceptance.mjs';
 import { reviewDecision } from './review-severity.mjs';
 import { teamReview } from './team-review.mjs';
 import { notifyReviewAlert, notifyLocalOnce } from './review-alert.mjs';
@@ -113,7 +114,7 @@ function sameFinding(left, right) {
   return right && left.path === right.path && left.line === right.line && left.severity === right.severity;
 }
 
-export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, policyReview, publish, readProposal, readPublished, diagnose, canRepair, budget = { repairs: 0 }, record = () => {} }) {
+export async function runReviewLoop({ initial, review, repair, verify, confirmHuman, teamCheck, policyReview, publish, readProposal, readPublished, diagnose, canRepair, acceptance, budget = { repairs: 0 }, record = () => {} }) {
   let candidate = initial;
   const seen = new Set([candidate.tree]);
   let objection;
@@ -123,12 +124,14 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     let pull;
     let failedCheck = false;
     let policy;
+    let developmentFindings = [];
     if (publish && !teamResult?.blocked) {
       failedCheck = !verify(candidate);
       if (!failedCheck) {
         if (policyReview) {
           pull = await readProposal?.();
           policy = await policyReview(candidate, objection, teamResult, pull);
+          developmentFindings = policy.findings;
           record({ stage: 'development', head: candidate.head, team: teamResult, pr: policy });
         }
         if (!policy?.findings.some(row => row.severity <= 1)) {
@@ -190,8 +193,10 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     }
     if (!blockers.length) {
       if (failedCheck) return outcome('verification-failed');
-      if (candidate.sensitive?.length) return outcome('needs-agreement');
-      return outcome(publish || verify(candidate) ? 'verified' : 'verification-failed');
+      if (candidate.sensitive?.length && !acceptance) return outcome('needs-agreement');
+      if (!publish && !verify(candidate)) return outcome('verification-failed');
+      const findings = [...developmentFindings, ...team.findings, ...pr.findings];
+      return outcome(acceptance ? await acceptance(candidate, findings) : 'verified');
     }
     if (budget.repairs >= maxRepairs) return outcome('repair-limit');
     budget.repairs++;
@@ -204,6 +209,17 @@ export async function runReviewLoop({ initial, review, repair, verify, confirmHu
     if (seen.has(candidate.tree)) return outcome('no-progress');
     seen.add(candidate.tree);
   }
+}
+
+export async function acceptanceForCandidate(cwd, base, candidate, findings, delivery) {
+  let status = 'owner-required';
+  if (!candidate.sensitive?.length) {
+    const independent = independentAcceptance(cwd, base, candidate.head);
+    status = independent.status;
+    if (status === 'passed') status = findings.some(finding => finding.severity === 2) ? 'human-review-required' : 'verified';
+  }
+  await delivery.assertPublished(candidate.head);
+  return status;
 }
 
 export function openReviewWorktree(workspace, baseRef) {
@@ -440,6 +456,7 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         worktree.assertCandidate(candidate);
         return result.status === 0;
       },
+      acceptance: (candidate, findings) => acceptanceForCandidate(cwd, base, candidate, findings, delivery),
       record: reportRound,
     });
     if (result.status === 'verified') {
@@ -456,6 +473,9 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
       }
       if (settlement.status === 'stale-review') throw new StaleEvidence('PR changed during merge polling');
       return { ...receipt, ...settlement, receipt: output };
+    }
+    if (['human-review-required', 'owner-required', 'independent-acceptance-failed'].includes(result.status)) {
+      return { ...result, pr: delivery.number };
     }
     await delivery.readProposal();
     if (result.status !== 'needs-human') return result;

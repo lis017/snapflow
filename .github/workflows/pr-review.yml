@@ -62,6 +62,19 @@ jobs:
           if ! git diff --quiet "$merge_base" "$HEAD_SHA" -- scripts/ .github/workflows/pr-review.yml; then
             node scripts/benchmarks/team-review-replay.mjs guarded
           fi
+      - name: Run independent review acceptance
+        id: independent
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          node scripts/review-acceptance.mjs "$merge_base" "$HEAD_SHA" --ci
+      - name: Verify independent low-risk acceptance
+        if: steps.independent.outputs.passed == 'true'
+        run: test "$INDEPENDENT_ACCEPTANCE" = true
+        env:
+          INDEPENDENT_ACCEPTANCE: ${{ steps.independent.outputs.passed }}
       - name: Review team transaction policy
         id: team
         env:
