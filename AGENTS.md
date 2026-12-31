@@ -5,6 +5,8 @@
 
 - 기능 개발 전에 [핵심 기능 필수 테스트](docs/core-feature-tests.md)에서 영향 흐름과 수용 기준을 확인한다. 새 핵심 흐름의 검증과 기준을 같은 PR에 등록한다. 전체 Verify는 필수 서버 테스트의 실행 결과와 대표 브라우저 사용자 흐름을 검사한다.
 
+- 여러 개발 요청을 한 번에 받으면 [작업 큐의 요청 분해와 검토](docs/measurements/personal-task-gate.md#여러-작업을-한-번에-준비하기)를 적용한다. 사용자 요청 ID마다 실행 작업을 연결하고, `node scripts/prepare-task-queue.mjs --plan MANIFEST`로 쓰기 범위, 공통 자원, 선행 변경을 확인한 후 Herdr의 감독 세션에서 큐를 실행한다.
+
 - UI 동작을 조사할 때 [격리 브라우저 작업 환경](docs/measurements/local-browser-workspace.md)을 사용한다. `serve`가 출력한 루프백 주소를 직접 확인하거나 `smoke`로 실제 모바일 가입·등록을 반복한다. 실패 시 실행 결과와 화면, 서버 로그를 먼저 확인한다.
 
 - 등록 사용자 흐름을 변경할 때 먼저 수용 기준을 확인하고 `node scripts/verify-registration.mjs fast`로 반복검증한다. 실패 시 보고서의 실패 조건부터 확인하고 수정한다. 최종 검증은 `node scripts/verify-registration.mjs final`로 전체 빌드·회귀 테스트와 해당 브라우저 수용 검증을 실행한다.

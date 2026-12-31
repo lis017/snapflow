@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sameWriteScope, isTaskScopePath, usesCaseInsensitivePaths } from './task-policy.mjs';
 
 const stageSource = new URL('./stage-process.mjs', import.meta.url);
 const compatibility = new URL('./task-completion-compat.json', import.meta.url);
@@ -133,8 +134,7 @@ function requireExecutableCriteria(spec, level) {
   'Independent review requires executable normal, failure and boundary criteria');
 }
 
-function context(directory) {
-  const spec = read(join(directory, 'task.json'));
+export function validateTaskSpec(spec) {
   const requestedLevel = spec.level === undefined ? 'auto' : spec.level;
   must(id.test(spec.id) && typeof spec.goal === 'string' && spec.goal.trim()
     && typeof spec.author === 'string' && spec.author.trim() && ref.test(spec.base)
@@ -152,7 +152,7 @@ function context(directory) {
   must(spec.roundDecision === undefined || (spec.roundDecision === true && spec.level === 'feature'
     && Array.isArray(spec.steps) && spec.steps.length && spec.steps.every(step => typeof step === 'string' && step.trim())),
   'Agent rounds require a feature task and implementation steps');
-  must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(relativeFile), 'Use explicit repository-relative scope paths');
+  must(Array.isArray(spec.scope) && spec.scope.length && spec.scope.every(isTaskScopePath), 'Use explicit repository-relative scope paths');
   let level = requestedLevel;
   if (level === 'auto' || level === 'quick') level = spec.scope.every(quickPath) ? 'quick' : 'feature';
   requireExecutableCriteria(spec, level);
@@ -164,6 +164,12 @@ function context(directory) {
     && spec.budget.verificationSeconds <= 3600 && Number.isSafeInteger(spec.budget.verificationRuns)
     && spec.budget.verificationRuns >= 1 && spec.budget.verificationRuns <= 5, 'Verification budget out of range');
 
+  return level;
+}
+
+function context(directory) {
+  const spec = read(join(directory, 'task.json'));
+  const level = validateTaskSpec(spec);
   const worktree = realpathSync(spec.worktree);
   must(realpathSync(git(worktree, 'rev-parse', '--show-toplevel').trim()) === worktree, 'Expected exact Git worktree root');
   const repo = git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
@@ -212,11 +218,12 @@ async function assess(directory, action = 'status') {
     resources: spec.resources, worktree, level, ...extra });
   if (action === 'pin') {
     must(head === spec.base && !git(worktree, 'status', '--porcelain'), 'Pin before editing the clean baseline');
-    writeFileSync(join(directory, 'pin.json'), JSON.stringify(pinned, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(join(directory, 'pin.json'), JSON.stringify({ ...pinned, policyReviewVersion: 1 }, null, 2) + '\n', { flag: 'wx' });
     return report('queued', 'Task, scope and policy pinned');
   }
   const pin = optional(join(directory, 'pin.json'));
-  must(pin && digest(pin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
+  const { policyReviewVersion, ...originalPin } = pin ?? {};
+  must(pin && (policyReviewVersion === undefined || policyReviewVersion === 1) && digest(originalPin) === digest(pinned), 'Task spec, worktree or active policy changed after pinning');
   if (spec.level === 'external') return report('approval-needed', 'External or destructive execution needs separate user approval');
   const current = optional(join(directory, 'verification.json'));
   if (existsSync(join(directory, 'worker-recovery.json'))) {
@@ -321,6 +328,16 @@ async function assess(directory, action = 'status') {
       && typeof row.reason === 'string' && row.reason.trim()).length === 1)) {
     return report('review-needed', 'A separate review matching every criterion and the current candidate is required');
   }
+  const policyFindings = policyReviewVersion === undefined ? review.policyFindings ?? [] : review.policyFindings;
+  if (!Array.isArray(policyFindings) || policyFindings.some(row => !row
+    || !Number.isInteger(row.severity) || row.severity < 0 || row.severity > 3
+    || !isTaskScopePath(row.path) || typeof row.reason !== 'string' || !row.reason.trim())) {
+    return report('review-needed', 'Independent review returned invalid repository policy findings');
+  }
+  const blockingPolicy = policyFindings.filter(row => row.severity <= 1);
+  if (blockingPolicy.length) {
+    return report('repair-needed', 'Independent review found blocking repository policy violations', { blockingPolicy });
+  }
   if (spec.roundDecision) {
     const failedCriteria = review.criteria.filter(row => !row.passed);
     if (!['accept', 'retry', 'stop'].includes(review.decision) || typeof review.reason !== 'string' || !review.reason.trim()
@@ -354,29 +371,33 @@ async function evaluate(directory, action) {
 
 function conflicts(left, right) {
   return left.worktree === right.worktree || left.resources.some(resource => right.resources.includes(resource))
-    || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => inScope(a, b) || inScope(b, a))));
+    || (left.repo === right.repo && left.scope.some(a => right.scope.some(b => sameWriteScope(a, b, usesCaseInsensitivePaths(left.worktree)))));
 }
 
-const [action, where] = process.argv.slice(2);
-if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
-  console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
-  process.exitCode = 2;
-} else if (action === 'batch') {
-  const tasks = await Promise.all(readdirSync(where, { withFileTypes: true }).filter(item => item.isDirectory())
-    .map(item => evaluate(join(where, item.name), 'status')));
-  const next = [];
-  for (const task of tasks.filter(row => row.status === 'queued')) {
-    if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
-  }
-  console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
-    next: next.map(task => task.id) }));
-} else if (action === 'spec') {
-  const info = context(realpathSync(where));
-  must(digest(read(join(where, 'pin.json'))) === digest(info.pinned), 'Task spec or policy changed');
-  const { goal, requirements, criteria, scope, budget, baseline, steps } = info.spec;
-  console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline, steps }, null, 2));
-} else {
-  const result = await evaluate(resolve(where), action);
-  console.log(JSON.stringify(result));
-  if (!['ready', 'queued'].includes(result.status)) process.exitCode = 1;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [action, where] = process.argv.slice(2);
+  if (!where || !['pin', 'verify', 'status', 'batch', 'spec'].includes(action) || process.argv.length !== 4) {
+    console.error('Usage: node scripts/task-completion.mjs pin|verify|status|spec TASK_DIR | batch QUEUE_DIR');
+    process.exitCode = 2;
+  } else if (action === 'batch') {
+    const tasks = await Promise.all(readdirSync(where, { withFileTypes: true }).filter(item => item.isDirectory())
+      .map(item => evaluate(join(where, item.name), 'status')));
+    const next = [];
+    for (const task of tasks.filter(row => row.status === 'queued')) {
+      if (next.length < 15 && !next.some(other => conflicts(task, other))) next.push(task);
+    }
+    console.log(JSON.stringify({ tasks: tasks.map(({ id, status, reason, level }) => ({ id, status, reason, level })),
+      next: next.map(task => task.id) }));
+  } else if (action === 'spec') {
+    const info = context(realpathSync(where));
+    const { policyReviewVersion, ...originalPin } = read(join(where, 'pin.json'));
+    must((policyReviewVersion === undefined || policyReviewVersion === 1)
+      && digest(originalPin) === digest(info.pinned), 'Task spec or policy changed');
+    const { goal, requirements, criteria, scope, budget, baseline, steps } = info.spec;
+    console.log(JSON.stringify({ goal, requirements, criteria, scope, budget, level: info.level, baseline, steps }, null, 2));
+  } else {
+    const result = await evaluate(resolve(where), action);
+    console.log(JSON.stringify(result));
+    if (!['ready', 'queued'].includes(result.status)) process.exitCode = 1;
+}
 }

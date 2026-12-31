@@ -33,6 +33,7 @@ function fixture(t, { tests = 'normal' } = {}) {
   }
   git(cwd, 'add', '.');
   git(cwd, 'commit', '-qm', 'fixture');
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   return { parent, cwd };
 }
 
@@ -67,7 +68,7 @@ for (const scenario of ['retry', 'stop', 'false-accept', 'scope', 'budget', 'no-
         assert.equal(brief.verification.observations.some(row => row.status === 'failed'), !passed);
         const decision = passed || scenario === 'false-accept' ? 'accept' : scenario === 'stop' ? 'stop' : 'retry';
         return { tokens: 10, output: {
-          decision, reason: 'Set value to 2',
+          decision, reason: 'Set value to 2', policyFindings: [],
           criteria: brief.criteria.map(({ id }) => ({ id, passed: passed || scenario === 'false-accept', reason: 'Value check' })),
         } };
       },

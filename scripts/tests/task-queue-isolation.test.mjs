@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { runQueue } from '../run-task-queue.mjs';
+import { readTaskPolicy, usesCaseInsensitivePaths } from '../task-policy.mjs';
 
 // Leave headroom for Git process startup on Windows; the reservation test still exhausts its full budget.
 const fixtureWorkerSeconds = 180;
@@ -14,6 +15,7 @@ const policyRoot = mkdtempSync(join(tmpdir(), 'snapflow-queue-policy-'));
 process.env.CODEX_HOME = policyRoot;
 after(() => rmSync(policyRoot, { recursive: true, force: true }));
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
+const prepare = fileURLToPath(new URL('../prepare-task-queue.mjs', import.meta.url));
 const runner = new URL('../run-task-queue.mjs', import.meta.url).href;
 const cases = [
   { file: 'task.json', contents: '{' },
@@ -21,6 +23,107 @@ const cases = [
   { file: 'queue-state.json', contents: '{"calls":null,"spentSeconds":0}' },
   { file: 'queue-state.json', contents: '{"calls":[],"spentSeconds":3,"reservedThroughSeconds":2}' },
 ];
+
+test('routed batch previews independent groups, rejects overlaps and passes base policy to both phases', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-routing-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, 'repo');
+  const output = join(root, 'output');
+  const manifest = join(root, 'batch.json');
+  mkdirSync(repo);
+  mkdirSync(output);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Queue fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(repo, 'domain'));
+  mkdirSync(join(repo, 'unrelated'));
+  mkdirSync(join(repo, 'docs', 'measurements'), { recursive: true });
+  for (const [path, content] of Object.entries({
+    'AGENTS.md': 'Common policy\n',
+    'domain/AGENTS.md': 'Inactive policy\n',
+    'domain/AGENTS.override.md': 'Domain policy\n',
+    'domain/result.mjs': 'export const result = 0;\n',
+    'unrelated/AGENTS.md': 'Unrelated policy\n',
+    'README.md': 'Initial note\n',
+    'docs/measurements/independent.md': 'Independent note\n',
+    'result.test.mjs': "import assert from 'node:assert/strict';\nimport { result } from './domain/result.mjs';\nassert.equal(result, 1);\n",
+  })) writeFileSync(join(repo, path), content);
+  git('add', '.');
+  git('commit', '-qm', 'fixture base');
+  const base = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', base);
+  writeFileSync(join(repo, 'domain', 'AGENTS.override.md'), 'Uncommitted policy\n');
+  assert.deepEqual(readTaskPolicy(repo, base, ['domain/result.mjs']).rules, [
+    { path: 'AGENTS.md', content: 'Common policy' },
+    { path: 'domain/AGENTS.override.md', content: 'Domain policy' },
+  ]);
+  const upperCaseScope = readTaskPolicy(repo, base, ['DOMAIN/result.mjs']);
+  assert.deepEqual(upperCaseScope, readTaskPolicy(repo, base,
+    usesCaseInsensitivePaths(repo) ? ['domain/result.mjs'] : ['missing/result.mjs']));
+  const spec = (id, path, resources = [], dependsOn = []) => ({
+    id, goal: 'Update a synthetic file', requestIds: [id], level: 'auto', author: 'fixture',
+    requirements: [{ id: 'result', text: 'Write a fixture value' }],
+    criteria: (path.endsWith('.mjs') ? ['normal', 'failure', 'boundary'] : ['normal']).map(kind =>
+      ({ id: kind, requirement: 'result', kind, check: path.endsWith('.mjs') ? 'node-test' : 'diff', expected: 'Fixture result' })),
+    scope: [path], resources, dependsOn, dependencies: [],
+    budget: { verificationSeconds: 30, verificationRuns: 2, workerSeconds: 120, tokens: 100, repairs: 0 },
+  });
+  const plan = { id: 'routing', base, requests: ['domain', 'second', 'third'], tasks: [
+    spec('domain', 'domain/result.mjs', ['port']),
+    spec('second', 'README.md', ['port'], ['domain']),
+    spec('third', 'docs/measurements/independent.md'),
+  ] };
+  function prepareWith(value, ...args) {
+    writeFileSync(manifest, JSON.stringify(value));
+    return spawnSync(process.execPath, [prepare, ...args.map(arg => arg === 'MANIFEST' ? manifest : arg)],
+      { cwd: repo, encoding: 'utf8' });
+  }
+  const dryRun = prepareWith(plan, '--plan', 'MANIFEST');
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  assert.deepEqual(JSON.parse(dryRun.stdout).waves, [['domain', 'third'], ['second']]);
+  for (const [update, reason] of [
+    [draft => draft.requests.push('missing'), /Unassigned requests/],
+    [draft => { delete draft.requests; }, /Declare unique request IDs/],
+    [draft => { draft.tasks[1].scope = [usesCaseInsensitivePaths(repo) ? 'DOMAIN' : 'domain']; }, /Overlapping write scopes/],
+    [draft => { draft.tasks[0].dependsOn = ['second']; }, /Dependency cycle/],
+    [draft => { draft.tasks[0].dependencies = ['f'.repeat(40)]; }, /missing from the batch base/],
+  ]) {
+    const draft = structuredClone(plan);
+    update(draft);
+    const rejected = prepareWith(draft, 'MANIFEST', output);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, reason);
+    assert.ok(!existsSync(join(output, 'batch-routing')));
+  }
+  const prepared = prepareWith(plan, 'MANIFEST', output);
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const { queue, tasks } = JSON.parse(prepared.stdout);
+  assert.equal(new Set(tasks.map(task => task.worktree)).size, 3);
+  const calls = [];
+  const result = await runQueue(queue, async ({ spec, phase, brief }) => {
+    calls.push([spec.id, phase]);
+    const expected = spec.id === 'domain' ? ['AGENTS.md', 'domain/AGENTS.override.md'] : ['AGENTS.md'];
+    assert.deepEqual(brief.repositoryPolicy.rules.map(rule => rule.path), expected);
+    assert.equal(brief.repositoryPolicy.base, base);
+    if (phase === 'implement') {
+      writeFileSync(join(spec.worktree, spec.scope[0]),
+        spec.id === 'domain' ? 'export const result = 1;\n' : 'Synthetic result\n');
+      return { tokens: 7 };
+    }
+    assert.ok(brief.verification.observations.every(row => row.status === 'passed'));
+    return { tokens: 7, output: {
+      policyFindings: [],
+      criteria: brief.criteria.map(({ id }) => ({ id, passed: true, reason: 'Synthetic criterion passed' })),
+    } };
+  });
+  assert.deepEqual(result.counts, { ready: 3 }, JSON.stringify(result.tasks));
+  const reviewer = calls.findIndex(row => row.join(':') === 'domain:review');
+  const dependent = calls.findIndex(row => row.join(':') === 'second:implement');
+  assert.ok(reviewer >= 0 && dependent > reviewer);
+  assert.equal(git('rev-parse', 'HEAD'), base);
+});
 
 for (const { file, contents } of cases) {
   test(`isolates ${file} containing ${contents}`, async () => {
@@ -293,6 +396,7 @@ test('prepares a batch and runs independent tasks before their dependent', async
   git(repo, 'add', 'docs');
   git(repo, 'commit', '-qm', 'fixture base');
   const base = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', base);
   const prepare = fileURLToPath(new URL('../prepare-task-queue.mjs', import.meta.url));
   const manifest = join(root, 'manifest.json');
   const task = (id, dependsOn = []) => ({

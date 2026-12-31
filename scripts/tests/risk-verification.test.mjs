@@ -166,7 +166,7 @@ if (process.argv[2] === '--registration-review'
     const fixtureReview = async ({ phase, brief }) => {
       assert.equal(phase, 'review');
       assert.equal(brief.verification.head, candidate);
-      return { tokens: 7, output: { criteria: brief.criteria.map(row => ({ id: row.id, reason: 'Fixture', passed: true })) } };
+      return { tokens: 7, output: { policyFindings: [], criteria: brief.criteria.map(row => ({ id: row.id, reason: 'Fixture', passed: true })) } };
     };
     const report = await runQueue(dirname(taskDir), live ? undefined : fixtureReview, { concurrency: 1 });
     const [row] = report.tasks;
