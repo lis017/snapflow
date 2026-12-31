@@ -259,14 +259,18 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
     (Omit<BlogDraftAvailability, 'connected'> & { connected: boolean | null }) | null
   >(null);
   const blogAvailabilityRequest = useRef<AbortController | null>(null);
-  const [blogOAuthResult] = useState(() => location.hash === '#blog-openrouter-connected' ? 'connected'
+  const [oauthResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#blog-openrouter-connected' ? 'connected'
     : location.hash === '#blog-openrouter-error' ? 'failed' : null);
+  const [photoResult] = useState<'connected' | 'failed' | null>(() => location.hash === '#photo-openrouter-connected' ? 'connected'
+    : location.hash === '#photo-openrouter-error' ? 'failed' : null);
+  const [photoConnection, setPhotoConnection] = useState(photoResult);
+  const blogOAuthResult = oauthResult;
   const [blogCampaignId, setBlogCampaignId] = useState<number | null>(null);
   const [blogStyleExample, setBlogStyleExample] = useState('');
   const [editor, setEditor] = useState<Editor>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [editorReloadCount, setEditorReloadCount] = useState(0);
-  const [extracting, setExtracting] = useState(false);
+  const [extracting, setExtracting] = useState(Boolean(photoConnection));
   const [draft, setDraft] = useState<ReviewedDraft | null>(null);
   const [historicalMatches, setHistoricalMatches] = useState<Campaign[] | 'failed' | null>(null);
   const [matchRetry, setMatchRetry] = useState(0);
@@ -286,10 +290,10 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
   const hasCampaigns = campaigns.length > 0;
 
   useEffect(() => {
-    if (location.hash === '#blog-openrouter-connected' || location.hash === '#blog-openrouter-error') {
+    if (oauthResult || photoResult) {
       history.replaceState(history.state, '', location.pathname + location.search);
     }
-  }, []);
+  }, [oauthResult, photoResult]);
 
   useEffect(() => {
     if (!hasCampaigns) return;
@@ -452,13 +456,15 @@ export function Dashboard({ email, onSignedOut }: { email: string; onSignedOut: 
             <h1>내 체험단</h1>
             {editor === null && !extracting && <div className="campaign-actions">
               <button className="primary" disabled={loading || loadingNext || Boolean(error)}
-                onClick={() => { setNotice(''); setExtracting(true); }}>스크린샷으로 등록</button>
+                onClick={() => { setNotice(''); setPhotoConnection(null); setExtracting(true); }}>스크린샷으로 등록</button>
               <button disabled={loading || loadingNext || Boolean(error)}
                 onClick={() => { setNotice(''); setEditor('new'); }}>체험단 등록</button>
             </div>}
           </div>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {extracting && <DeferredScreen screen="extraction"><ExtractionForm onDraft={(next, source, photo) => {
+          {extracting && <DeferredScreen screen="extraction"><ExtractionForm photoConnection={photoConnection}
+            onRouterDisconnected={() => setBlogAvailability(current => current && { ...current, connected: false })}
+            onDraft={(next, source, photo) => {
             setDraft({ ...next, source, photo });
             setHistoricalMatches(null);
             setExtracting(false);

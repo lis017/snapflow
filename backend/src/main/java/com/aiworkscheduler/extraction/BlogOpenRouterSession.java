@@ -65,9 +65,9 @@ public class BlogOpenRouterSession {
         return callback != null;
     }
 
-    public URI start(long accountId, HttpSession session) {
+    public URI start(long accountId, HttpSession session, boolean photo) {
         requireEnabled();
-        var pending = new Pending(accountId, randomToken(), randomToken(), clock.instant().plus(AUTHORIZATION_TTL));
+        var pending = new Pending(accountId, randomToken(), randomToken(), clock.instant().plus(AUTHORIZATION_TTL), photo);
         synchronized (WebUtils.getSessionMutex(session)) {
             session.setAttribute(PENDING, pending);
         }
@@ -76,6 +76,19 @@ public class BlogOpenRouterSession {
                 .queryParam("code_challenge", "{challenge}").queryParam("code_challenge_method", "S256")
                 .queryParam("key_label", "SnapFlow").queryParam("expiration", "1-hour")
                 .encode().buildAndExpand(callback.toASCIIString(), pending.state, challenge(pending.verifier)).toUri();
+    }
+
+    public boolean photoReturn(long accountId, HttpSession session, String state) {
+        if (session == null || state == null || state.length() != 43) return false;
+        synchronized (WebUtils.getSessionMutex(session)) {
+            return session.getAttribute(PENDING) instanceof Pending pending && pending.photo
+                    && pending.accountId == accountId && matchesState(pending, state);
+        }
+    }
+
+    private static boolean matchesState(Pending pending, String state) {
+        return MessageDigest.isEqual(pending.state.getBytes(StandardCharsets.US_ASCII),
+                state.getBytes(StandardCharsets.UTF_8));
     }
 
     public boolean complete(long accountId, HttpSession session, String state, String code) {
@@ -88,8 +101,7 @@ public class BlogOpenRouterSession {
         synchronized (mutex) {
             if (!(session.getAttribute(PENDING) instanceof Pending attempt)
                     || attempt.accountId != accountId || !attempt.expiresAt.isAfter(clock.instant())
-                    || !MessageDigest.isEqual(attempt.state.getBytes(StandardCharsets.US_ASCII),
-                    state.getBytes(StandardCharsets.UTF_8))) return false;
+                    || !matchesState(attempt, state)) return false;
             pending = attempt;
             // Consume the pending state before calling the provider. A new start or disconnect supersedes it.
             session.setAttribute(PENDING, exchange);
@@ -131,13 +143,23 @@ public class BlogOpenRouterSession {
 
     BlogDrafts.Draft generate(long accountId, HttpSession session, String instructions, String input,
                               Map<String, Object> format, Function<String, BlogDrafts.Draft> decode) {
-        var connection = connection(accountId, session);
+        return generate(accountId, session, key -> provider.generate(key, instructions, input, format), decode);
+    }
+
+    Draft generatePhoto(long accountId, HttpSession session, String instructions, String reference,
+                        String image, Map<String, Object> format, Function<String, Draft> decode) {
+        return generate(accountId, session, key -> provider.generatePhoto(key, instructions, reference, image, format), decode);
+    }
+
+    private <T> T generate(long accountId, HttpSession session, Function<String, String> request,
+                           Function<String, T> decode) {
+        var connection = enabled() ? connection(accountId, session) : null;
         if (connection == null) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         try {
-            var draft = decode.apply(provider.generate(connection.key, instructions, input, format));
-            if (draft.title().contains(connection.key) || draft.body().contains(connection.key)) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
-            }
+            String output = request.apply(connection.key);
+            if (output.contains(connection.key)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+            var draft = decode.apply(output);
+            if (draft.toString().contains(connection.key)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
             if (connection(accountId, session) != connection) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
             return draft;
         } catch (ResponseStatusException exception) {
@@ -204,7 +226,7 @@ public class BlogOpenRouterSession {
         }
     }
 
-    private record Pending(long accountId, String state, String verifier, Instant expiresAt) {}
+    private record Pending(long accountId, String state, String verifier, Instant expiresAt, boolean photo) {}
 
     private static final class Connection {
         private final long accountId;
