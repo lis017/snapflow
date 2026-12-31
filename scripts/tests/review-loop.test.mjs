@@ -1354,9 +1354,9 @@ test('two clean bots cannot override a broken link in the actual candidate commi
     return result.status;
   };
 
-  put('README.md', '# SnapFlow\n\n[Guide](missing.md)\n');
+  put('README.md', '# SnapFlow\n\nRead [Guide](missing.md).\n');
   assert.equal(await run(), 'independent-acceptance-failed');
-  put('README.md', '# SnapFlow\n\n[Guide](guide.md)\n');
+  put('README.md', '# SnapFlow\n\nRead [Guide](guide.md).\n');
   assert.equal(await run(), 'verified');
   put('README.md', '# SnapFlow\n\nUse the [Guide](guide.md).\n');
   assert.equal(await run([{ severity: 2 }]), 'human-review-required');
@@ -1371,6 +1371,8 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   put('README.md', '# SnapFlow\n\n[Guide](a&amp;b.md)\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\nRead the guide.\rNew title\r=========\n');
+  assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n___\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n- ## Nested title\n');
   assert.equal(await run(), 'human-review-required');
@@ -1416,5 +1418,12 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   git('commit', '-qm', 'fixture with a command inside a Markdown fence');
   base = git('rev-parse', 'HEAD');
   put('README.md', 'Examples\n\n' + '~~~sh\nchanged command\n~~~\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Intro\n\n    example command\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with indented code');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Updated intro\n\n    example command\n');
   assert.equal(await run(), 'human-review-required');
 });

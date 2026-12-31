@@ -38,11 +38,11 @@ export function independentAcceptance(cwd, base, head) {
     // Inspect both complete versions so editing a continuation cannot hide its link syntax.
     const hasUnsupportedMarkup = document => {
       const normalized = document.replaceAll('\r\n', '\n');
-      if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|\x60{3}|~{3}/.test(normalized)
-        || /^(?:---|\+\+\+)\n/.test(normalized)) return true;
+      if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]|\x60{3}|~{3}/.test(normalized)
+        || /^(?:---|\+\+\+)[ \t]*\n/.test(normalized)) return true;
       return normalized.split('\n').some(line => {
         const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
-        return /[[\]<>]/.test(prose);
+        return /[[\]<>]|^(?:(?:[-*+]|\d+[.)]) )?(?: {4}|\t| {1,3}\t)/.test(prose);
       });
     };
     if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {
@@ -64,7 +64,7 @@ export function independentAcceptance(cwd, base, head) {
       if (!/^[+-]/.test(change)) continue;
       const line = change.slice(1);
       // Require a single prose line without a block opener, indentation, or an empty separator.
-      if (!line.trim() || /^(?:\s|[-*+>|:#]|\d+[.)]\s)/.test(line)) {
+      if (!/^[\p{L}\p{N}]/u.test(line) || /^\d+[.)]\s/.test(line)) {
         return { status: 'human-review-required', filename };
       }
       // Rich Markdown and anchors need a renderer or a human decision.
