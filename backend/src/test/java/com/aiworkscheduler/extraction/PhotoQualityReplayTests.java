@@ -54,7 +54,7 @@ class PhotoQualityReplayTests {
             assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
             JsonNode gold = sample.required("expected");
             assertTrue(gold.equals(previous.required("expected")), "Paired gold differs");
-            assertEquals(Draft.FIELDS.size(), gold.size(), "Incomplete gold row");
+            assertTrue(PhotoCandidateExperiment.validGold(gold), "Invalid gold row");
             Draft original = Draft.from(previous.required("draft"), null, referenceDate);
             Draft candidate = Draft.from(sample.required("draft"), null, referenceDate).suggestPhotoMonthDays();
             baseline.add(original, gold, false);

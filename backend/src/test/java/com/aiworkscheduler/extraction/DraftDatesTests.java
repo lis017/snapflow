@@ -27,6 +27,16 @@ class DraftDatesTests {
     }
 
     @Test
+    void unresolvedEvidenceWithDifferentYearPreventsSuggestion() {
+        var empty = new Draft.Field(null, null);
+        var visit = new Draft.Field("2026-12-20", "방문일 2026-12-20");
+        var review = new Draft.Field(null, "리뷰 마감 12월 22일");
+        var reapply = new Draft.Field(null, "재신청 가능일 2027.01.05");
+        var draft = new Draft(empty, empty, visit, review, reapply);
+        assertNull(draft.suggestPhotoMonthDays().reviewDueDate().suggestedValue());
+    }
+
+    @Test
     void unanchoredConflictingOrInvalidDatesStayEmpty() {
         var anchor = LocalDate.parse("2027-01-23");
         assertNull(DraftDates.anchoredMonthDay("1/14", List.of()));

@@ -19,7 +19,7 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
     private static final Pattern REVIEW_LABEL = Pattern.compile("^리뷰\\s*(?:마감(?:일)?|제출 기한)(?:\\s*[:：]\\s*|\\s+)(.+)$");
     private static final Pattern REAPPLY_LABEL = Pattern.compile("^재(?:신청|지원)\\s*가능일(?:\\s*[:：]\\s*|\\s+)(.+)$");
 
-    private static final Pattern EXPLICIT_YEAR = Pattern.compile("(?<![0-9])([0-9]{4})(?=-[0-9]{2}-[0-9]{2}(?![0-9])|년\\s*[0-9]{1,2}월\\s*[0-9]{1,2}일)");
+    private static final Pattern EXPLICIT_YEAR = Pattern.compile("(?<![0-9])([0-9]{4})(?=[-./]\\s*[0-9]{1,2}\\s*[-./]\\s*[0-9]{1,2}(?![0-9])|년\\s*[0-9]{1,2}월\\s*[0-9]{1,2}일)");
 
     static Draft from(JsonNode result, String source, LocalDate reference) {
         if (result == null || !result.isObject() || result.size() != FIELDS.size()) {

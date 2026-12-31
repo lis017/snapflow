@@ -79,21 +79,34 @@ final class PhotoCandidateExperiment {
     private static List<Fixture> readFixtures(Path dir, ObjectMapper json) throws Exception {
         var gold = json.readTree(dir.resolve("gold.json").toFile());
         List<Fixture> list = new ArrayList<>();
-        Set<String> digests = new HashSet<>();
+        if (!gold.isArray()) throw new IllegalArgumentException("The fixture answer key must be an array");
+        Set<String> normalizedDigests = new HashSet<>();
         for (var row : gold) {
             String file = row.required("file").asText();
-            if (!file.matches("case-[0-9]{2}\\.png") || row.required("values").size() != 5) {
+            if (!file.matches("case-[0-9]{2}\\.png") || !validGold(row.required("values"))) {
                 throw new IllegalArgumentException("Invalid synthetic fixture");
             }
             byte[] bytes = Files.readAllBytes(dir.resolve(file));
             String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-            if (!digest.equalsIgnoreCase(row.required("sha256").asText()) || !digests.add(digest)) {
-                throw new IllegalArgumentException("Image hash mismatch or repeated image");
+            if (!digest.equalsIgnoreCase(row.required("sha256").asText())) {
+                throw new IllegalArgumentException("Image hash mismatch");
             }
-            list.add(new Fixture(new Image(file, bytes), row.required("values")));
+            var image = new Image(file, bytes);
+            byte[] normalized = Screenshot.dataUrl(image).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            String normalizedDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(normalized));
+            if (!normalizedDigests.add(normalizedDigest)) throw new IllegalArgumentException("Repeated provider input");
+            list.add(new Fixture(image, row.required("values")));
         }
         if (list.size() < MIN_PHOTOS) throw new IllegalArgumentException("At least 20 distinct photos are required");
         return list;
+    }
+
+    static boolean validGold(JsonNode row) {
+        if (!row.isArray() || row.size() != Draft.FIELDS.size()) return false;
+        for (var field : row) {
+            if (!field.isNull() && !field.isTextual()) return false;
+        }
+        return true;
     }
 
     private static Result measure(Model model, List<Fixture> fixtures, RestClient.Builder client, ObjectMapper json,
@@ -107,25 +120,26 @@ final class PhotoCandidateExperiment {
                 break;
             }
             usage.set(null);
-            Draft draft;
+            Draft draft = null;
             try {
                 draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), true);
             } catch (RuntimeException error) {
                 System.out.printf("UNAVAILABLE %s %s%n", model.id(), error.getClass().getSimpleName());
-                break;
             }
             JsonNode tokens = usage.get();
-            if (tokens == null || !tokens.has("input_tokens") || !tokens.has("output_tokens")) {
+            if (tokens == null || !tokens.path("input_tokens").isIntegralNumber()
+                    || !tokens.path("output_tokens").isIntegralNumber()) {
                 throw new IllegalStateException("Provider usage missing; no further requests");
             }
             long in = tokens.path("input_tokens").asLong();
             long cache = tokens.path("input_tokens_details").path("cached_tokens").asLong();
             long out = tokens.path("output_tokens").asLong();
             spent[0] += model.cost(in, cache, out);
-            completed++;
             input += in;
             cached += cache;
             output += out;
+            if (draft == null) break;
+            completed++;
             String[] values = {draft.name().value(), draft.status().value(), draft.visitDate().value(),
                     draft.reviewDueDate().value(), draft.reapplyDate().value()};
             for (int index = 0; index < values.length; index++) {
