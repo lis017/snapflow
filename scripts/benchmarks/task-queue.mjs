@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { runQueue } from '../run-task-queue.mjs';
 
+const requestedConcurrency = process.argv[2] ?? '3';
+assert.match(requestedConcurrency, /^[123]$/, 'Expected concurrency 1, 2 or 3');
+const concurrency = Number(requestedConcurrency);
 const gate = fileURLToPath(new URL('../task-completion.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-replay-'));
 const repo = join(root, 'repo');
@@ -86,17 +89,17 @@ assert.ok(value > 0);`);
     }
   };
 
-  const first = await runQueue(queue, worker, { concurrency: 3 });
+  const first = await runQueue(queue, worker, { concurrency });
   assert.deepEqual(Object.fromEntries(first.tasks.map(row => [row.id, row.status])),
     { depends: 'queued', origin: 'ready', repair: 'ready', resume: 'blocked', shared: 'ready', waiting: 'approval-needed' });
   assert.equal(first.tasks.find(task => task.id === 'repair').workerCalls, 3);
-  assert.ok(maxActive > 1 && maxActive <= 3);
+  assert.equal(maxActive, Math.min(concurrency, 2));
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
   const firstCompleted = invoked.filter(value => value.startsWith('done:')).length;
 
   const integrationDir = join(root, 'integration');
   git(repo, 'worktree', 'add', '-qb', 'integrate/fixture', integrationDir, base);
-  const second = await runQueue(queue, worker, { concurrency: 3, integrationDir });
+  const second = await runQueue(queue, worker, { concurrency, integrationDir });
   assert.deepEqual(Object.fromEntries(second.tasks.map(row => [row.id, row.status])),
     { depends: 'queued', origin: 'ready', repair: 'ready', resume: 'ready', shared: 'ready', waiting: 'approval-needed' });
   assert.equal(invoked.filter(value => value.startsWith('done:')).length - firstCompleted, 1);
@@ -125,7 +128,7 @@ assert.ok(value > 0);`);
   });
   assert.equal(stale.tasks.find(task => task.id === 'repair').status, 'blocked');
   assert.ok(!existsSync(reviewPath));
-  console.log(JSON.stringify({ case: 'checkpointed-queue', jobs: rows.length, maxActive,
+  console.log(JSON.stringify({ case: 'checkpointed-queue', jobs: rows.length, concurrency, maxActive,
     mainPinBlocked: true, staleReviewBlocked: true, first, second }));
 } finally {
   rmSync(root, { recursive: true, force: true });
