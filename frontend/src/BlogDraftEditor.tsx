@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { ApiError, api } from './api';
 
 type Draft = { title: string; body: string };
-export type BlogDraftAvailability = { enabled: boolean; openRouter: boolean; connected: boolean };
+export type BlogDraftAvailability = { enabled: boolean; openRouter: boolean; connected: boolean | null };
 
 function generationError(error: unknown, openRouter: boolean) {
   if (error instanceof ApiError) {
@@ -17,7 +17,7 @@ function generationError(error: unknown, openRouter: boolean) {
 }
 
 export function BlogDraftEditor({ campaignId, campaignName, example, onExampleChange, onSignedOut,
-  cloudEnabled, openRouter, connected, onDisconnected }: {
+  cloudEnabled, openRouter, connected, onAvailabilityChange }: {
   campaignId: number;
   campaignName: string;
   cloudEnabled: boolean;
@@ -25,8 +25,8 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
   onExampleChange: (value: string) => void;
   onSignedOut: () => void;
   openRouter: boolean;
-  connected: boolean;
-  onDisconnected: () => void;
+  connected: boolean | null;
+  onAvailabilityChange: (availability: Partial<BlogDraftAvailability>) => void;
 }) {
   const [notes, setNotes] = useState('');
   const [personalPrompt, setPersonalPrompt] = useState('');
@@ -35,38 +35,66 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
   const [notice, setNotice] = useState('');
   const [generating, setGenerating] = useState(false);
   const [changingConnection, setChangingConnection] = useState(false);
-  const awaitingConnection = openRouter && !connected;
+  const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null);
+  const connectionUnknown = connected === null;
+  const awaitingConnection = openRouter && connected !== true;
   const busy = generating || changingConnection;
   const generationDisabled = busy || !cloudEnabled || awaitingConnection;
   const request = useRef<AbortController | null>(null);
+  const connectionRequest = useRef<AbortController | null>(null);
   const personalCopy = useRef<string | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    request.current?.abort();
+    connectionRequest.current?.abort();
+  }, []);
 
-  async function changeConnection() {
-    if (changingConnection || generating) return;
+  async function changeConnection(action: 'prepare' | 'check' | 'disconnect') {
+    if (connectionRequest.current || generating) return;
+    const controller = new AbortController();
+    connectionRequest.current = controller;
     setChangingConnection(true);
     setError('');
     setNotice('');
+    if (action === 'prepare') setAuthorizationUrl(null);
     try {
-      if (connected) {
+      const { signal } = controller;
+      if (action === 'disconnect') {
         await api('/campaigns/blog-draft/openrouter', { method: 'DELETE' });
-        onDisconnected();
+        if (signal.aborted) return;
+        onAvailabilityChange({ connected: false });
         setNotice('OpenRouter 연결을 해제했어요.');
+      } else if (action === 'check') {
+        const availability = await api<BlogDraftAvailability>('/campaigns/blog-draft/availability', { signal });
+        if (signal.aborted) return;
+        onAvailabilityChange(availability);
+        if (availability.connected) setAuthorizationUrl(null);
+        if (availability.connected) {
+          setNotice('OpenRouter에 연결했어요.');
+        } else {
+          setNotice(authorizationUrl ? '아직 연결되지 않았어요. 승인 링크를 열어 연결을 마친 뒤 다시 확인해 주세요.'
+            : '아직 연결되지 않았어요. OpenRouter 연결을 시작해 주세요.');
+        }
       } else {
-        const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST' });
+        const { url } = await api<{ url: string }>('/campaigns/blog-draft/openrouter', { method: 'POST', signal });
+        if (signal.aborted) return;
         const authorization = new URL(url);
         if (authorization.origin !== 'https://openrouter.ai' || authorization.pathname !== '/auth') {
           throw new Error('Unexpected OpenRouter authorization URL');
         }
-        location.assign(authorization.href);
-        return;
+        setAuthorizationUrl(authorization.href);
       }
     } catch (cause) {
+      if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
-      else setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+      else {
+        if (action === 'disconnect') onAvailabilityChange({ connected: null });
+        setError('OpenRouter 연결 상태를 바꾸지 못했어요. 다시 시도해 주세요.');
+      }
+    } finally {
+      connectionRequest.current = null;
+      if (!controller.signal.aborted) setChangingConnection(false);
     }
-    setChangingConnection(false);
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -90,7 +118,7 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSignedOut();
       else if (openRouter && cause instanceof ApiError && cause.status === 412) {
-        onDisconnected();
+        onAvailabilityChange({ connected: false });
         setError('OpenRouter 연결이 만료됐어요. 다시 연결해 주세요.');
       } else setError(generationError(cause, openRouter));
     } finally {
@@ -139,11 +167,25 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
   return (
     <div className="blog-draft">
       {cloudEnabled && openRouter && <div className="blog-draft-fields">
-        <p className="muted">{connected ? 'OpenRouter에 연결됐어요.' :
-          'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
-        <button type="button" disabled={generating || changingConnection} onClick={() => void changeConnection()}>
-          {connected ? 'OpenRouter 연결 해제' : 'OpenRouter 연결'}
-        </button>
+        <p className="muted">{connectionUnknown ? 'OpenRouter 연결 상태를 확인해 주세요.'
+          : connected ? 'OpenRouter에 연결됐어요.'
+          : 'OpenRouter 계정을 연결하면 무료 모델로 블로그 초안을 만들 수 있어요.'}</p>
+        {connectionUnknown
+          ? <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
+            연결 상태 다시 확인
+          </button>
+          : <button type="button" disabled={generating || changingConnection}
+            onClick={() => void changeConnection(connected ? 'disconnect' : 'prepare')}>
+            {connected ? 'OpenRouter 연결 해제' : authorizationUrl ? '새 승인 링크 받기' : 'OpenRouter 연결'}
+          </button>}
+        {connected === false && <>
+          {authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">
+            새 탭에서 OpenRouter 승인
+          </a>}
+          <button type="button" disabled={changingConnection} onClick={() => void changeConnection('check')}>
+            연결 확인
+          </button>
+        </>}
         <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter에서 키 관리</a>
       </div>}
       <form className="blog-draft-fields" onSubmit={generate}>

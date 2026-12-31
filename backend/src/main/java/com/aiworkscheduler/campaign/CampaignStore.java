@@ -52,6 +52,11 @@ class CampaignStore {
         return query.query(CAMPAIGN_ROW).list();
     }
 
+    Optional<Campaign> find(long owner, long id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM campaign WHERE owner_id = :owner AND id = :id")
+                .param("owner", owner).param("id", id).query(CAMPAIGN_ROW).optional();
+    }
+
     Optional<Campaign.Status> status(long owner, long id) {
         return jdbc.sql("SELECT status FROM campaign WHERE owner_id = :owner AND id = :id")
                 .param("owner", owner).param("id", id)
