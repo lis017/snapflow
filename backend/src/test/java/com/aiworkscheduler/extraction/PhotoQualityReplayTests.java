@@ -40,6 +40,7 @@ class PhotoQualityReplayTests {
         assertTrue(previousCases.keySet().equals(candidateCases.keySet()), "Paired response files must contain the same cases");
         assertTrue(candidateCases.size() >= 20, "Replay needs at least 20 distinct photos");
 
+        if (!postprocessOnly) verifyDistinctProviderResponses(previousCases, candidateCases);
         var imageDigests = new HashSet<String>();
         var baseline = new Score();
         var automatic = new Score();
@@ -68,6 +69,16 @@ class PhotoQualityReplayTests {
         Score candidate = Boolean.getBoolean("snapflow.photo.replay.automatic") ? automatic : assisted;
         assertTrue(candidate.correct * 100 >= candidate.total * 95, "Candidate missed 95% field accuracy");
         assertTrue(candidate.wrong <= baseline.wrong, "Candidate increased wrong entries");
+    }
+
+    private static void verifyDistinctProviderResponses(Map<String, JsonNode> baseline, Map<String, JsonNode> candidate) {
+        var ids = new HashSet<String>();
+        for (var group : List.of(baseline, candidate)) {
+            for (JsonNode sample : group.values()) {
+                String id = sample.path("responseId").asText();
+                assertTrue(!id.isBlank() && ids.add(id), "Model comparison requires unique provider response IDs");
+            }
+        }
     }
 
     private static Map<String, JsonNode> samples(JsonNode evaluation, String model) {

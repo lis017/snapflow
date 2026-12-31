@@ -1,0 +1,160 @@
+package com.aiworkscheduler.extraction;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Runs only on named synthetic images with a pre-written answer key. */
+final class PhotoCandidateExperiment {
+    private static final int MIN_PHOTOS = 20;
+    private static final int MIN_ACCURACY_PERCENT = 95;
+    private static final double MAX_ESTIMATED_COST = 0.15;
+    private static final double NEXT_CALL_RESERVE = 0.02;
+    private static final Model SOL = new Model("gpt-6.2-sol", 2, 0.10, 10);
+    private static final List<Model> CANDIDATES = List.of(
+            new Model("gpt-6.1-terra", 1, 0.05, 5),
+            new Model("gpt-5.4-mini", 0.75, 0.075, 4.50));
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 1) throw new IllegalArgumentException("A synthetic fixture directory is required");
+        var json = new ObjectMapper();
+        Path dir = Path.of(args[0]);
+        var fixtures = readFixtures(dir, json);
+        String key = System.getenv("OPENAI_API_KEY");
+        if (key == null || key.isBlank()) throw new IllegalStateException("An existing OpenAI project credential is required");
+        var usage = new AtomicReference<JsonNode>();
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
+        factory.setReadTimeout(Duration.ofSeconds(35));
+        var client = RestClient.builder().requestFactory(new BufferingClientHttpRequestFactory(factory))
+                .requestInterceptor((request, body, execution) -> {
+                    var response = execution.execute(request, body);
+                    if (response.getStatusCode().is2xxSuccessful()) {
+                        usage.set(json.readTree(response.getBody()).path("usage"));
+                    }
+                    return response;
+                });
+        double[] spent = {0};
+        Result baseline = measure(SOL, fixtures, client, json, key, usage, spent);
+        if (baseline.completed() != fixtures.size()) {
+            System.out.println("NEXT stop-for-incomplete-baseline");
+            return;
+        }
+        for (var model : CANDIDATES) {
+            Result result = measure(model, fixtures, client, json, key, usage, spent);
+            if (qualifies(result, baseline, fixtures.size())) {
+                System.out.println("NEXT selected-for-independent-validation " + model.id());
+                return;
+            }
+            System.out.println("NEXT reject-and-continue " + model.id());
+        }
+        System.out.println("NEXT confirmation-required");
+    }
+
+    static boolean qualifies(Result candidate, Result baseline, int photos) {
+        return photos >= MIN_PHOTOS && candidate.completed() == photos && baseline.completed() == photos
+                && candidate.correct() * 100L >= photos * 5L * MIN_ACCURACY_PERCENT
+                && candidate.wrong() <= baseline.wrong() && candidate.cost() < baseline.cost();
+    }
+
+    private static List<Fixture> readFixtures(Path dir, ObjectMapper json) throws Exception {
+        var gold = json.readTree(dir.resolve("gold.json").toFile());
+        List<Fixture> list = new ArrayList<>();
+        Set<String> digests = new HashSet<>();
+        for (var row : gold) {
+            String file = row.required("file").asText();
+            if (!file.matches("case-[0-9]{2}\\.png") || row.required("values").size() != 5) {
+                throw new IllegalArgumentException("Invalid synthetic fixture");
+            }
+            byte[] bytes = Files.readAllBytes(dir.resolve(file));
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            if (!digest.equalsIgnoreCase(row.required("sha256").asText()) || !digests.add(digest)) {
+                throw new IllegalArgumentException("Image hash mismatch or repeated image");
+            }
+            list.add(new Fixture(new Image(file, bytes), row.required("values")));
+        }
+        if (list.size() < MIN_PHOTOS) throw new IllegalArgumentException("At least 20 distinct photos are required");
+        return list;
+    }
+
+    private static Result measure(Model model, List<Fixture> fixtures, RestClient.Builder client, ObjectMapper json,
+                                  String key, AtomicReference<JsonNode> usage, double[] spent) {
+        int correct = 0, wrong = 0, completed = 0;
+        long input = 0, cached = 0, output = 0;
+        var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(), model.id(), false);
+        for (var fixture : fixtures) {
+            if (spent[0] + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
+                System.out.println("NEXT stop-for-cost-limit");
+                break;
+            }
+            usage.set(null);
+            Draft draft;
+            try {
+                draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), true);
+            } catch (RuntimeException error) {
+                System.out.printf("UNAVAILABLE %s %s%n", model.id(), error.getClass().getSimpleName());
+                break;
+            }
+            JsonNode tokens = usage.get();
+            if (tokens == null || !tokens.has("input_tokens") || !tokens.has("output_tokens")) {
+                throw new IllegalStateException("Provider usage missing; no further requests");
+            }
+            long in = tokens.path("input_tokens").asLong();
+            long cache = tokens.path("input_tokens_details").path("cached_tokens").asLong();
+            long out = tokens.path("output_tokens").asLong();
+            spent[0] += model.cost(in, cache, out);
+            completed++;
+            input += in;
+            cached += cache;
+            output += out;
+            String[] values = {draft.name().value(), draft.status().value(), draft.visitDate().value(),
+                    draft.reviewDueDate().value(), draft.reapplyDate().value()};
+            for (int index = 0; index < values.length; index++) {
+                if (Objects.equals(values[index], fixture.gold().get(index).asText(null))) correct++;
+                else if (values[index] != null) wrong++;
+            }
+        }
+        double cost = model.cost(input, cached, output);
+        System.out.printf(java.util.Locale.ROOT,
+                "RESULT %s completed=%d correct=%d wrong=%d input=%d cached=%d output=%d estimatedUSD=%.8f%n",
+                model.id(), completed, correct, wrong, input, cached, output, cost);
+        return new Result(completed, correct, wrong, cost);
+    }
+
+    record Result(int completed, int correct, int wrong, double cost) {}
+    private record Fixture(Image image, JsonNode gold) {}
+    private record Model(String id, double inputPrice, double cachedPrice, double outputPrice) {
+        double cost(long input, long cached, long output) {
+            return ((input - cached) * inputPrice + cached * cachedPrice + output * outputPrice) / 1_000_000;
+        }
+    }
+    private record Image(String filename, byte[] bytes) implements MultipartFile {
+        public String getName() { return "image"; }
+        public String getOriginalFilename() { return filename; }
+        public String getContentType() { return "image/png"; }
+        public boolean isEmpty() { return bytes.length == 0; }
+        public long getSize() { return bytes.length; }
+        public byte[] getBytes() { return bytes; }
+        public InputStream getInputStream() { return new ByteArrayInputStream(bytes); }
+        public void transferTo(File file) throws java.io.IOException { Files.write(file.toPath(), bytes); }
+    }
+}
