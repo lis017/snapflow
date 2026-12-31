@@ -35,7 +35,7 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
 
     Draft suggestPhotoMonthDays() {
         var dateFields = List.of(visitDate, reviewDueDate, reapplyDate);
-        long explicitYears = dateFields.stream().map(field -> DraftDates.explicitDate(field.evidence()))
+        long explicitYears = dateFields.stream().map(field -> explicitDateForConflict(field.evidence()))
                 .filter(Objects::nonNull).mapToInt(LocalDate::getYear).distinct().count();
         if (explicitYears > 1) return this;
         var anchors = dateFields.stream()
@@ -52,6 +52,15 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
             review = reviewDueDate;
         }
         return new Draft(name, status, visit, review, suggestMonthDay(reapplyDate, REAPPLY_LABEL, anchors));
+    }
+
+    private static LocalDate explicitDateForConflict(String evidence) {
+        if (evidence == null) return null;
+        for (Pattern label : List.of(VISIT_LABEL, REVIEW_LABEL, REAPPLY_LABEL)) {
+            var match = label.matcher(evidence);
+            if (match.matches()) return DraftDates.explicitDate(match.group(1));
+        }
+        return DraftDates.explicitDate(evidence);
     }
 
     private static Field suggestMonthDay(Field field, Pattern roleLabel, List<LocalDate> anchors) {

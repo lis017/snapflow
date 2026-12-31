@@ -163,7 +163,7 @@ class ExtractionContractTests {
         body.put("text", json.writeValueAsString(draft));
         provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(json.writeValueAsString(response), MediaType.APPLICATION_JSON));
         draft.putObject("reviewDueDate").putNull("value").put("evidence", "리뷰 마감: 12월 22일");
-        draft.putObject("reapplyDate").put("value", "2026-12-24").put("evidence", "2027-12-24");
+        draft.putObject("reapplyDate").put("value", "2026-12-24").put("evidence", "재지원 가능일: 2027-12-24");
         body.put("text", json.writeValueAsString(draft));
         provider.expect(requestTo(PROVIDER)).andRespond(withSuccess(json.writeValueAsString(response), MediaType.APPLICATION_JSON));
         var image = sampleImage();

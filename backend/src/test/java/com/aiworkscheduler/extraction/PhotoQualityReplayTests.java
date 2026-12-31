@@ -34,7 +34,7 @@ class PhotoQualityReplayTests {
         LocalDate referenceDate = LocalDate.parse(candidateEvaluation.required("referenceDate").asText());
         assertEquals(candidateEvaluation.required("referenceDate"), baselineEvaluation.required("referenceDate"));
         String model = System.getProperty("snapflow.photo.replay.model", "Sol");
-        String baselineModel = System.getProperty("snapflow.photo.replay.baselineModel", model);
+        String baselineModel = postprocessOnly ? model : System.getProperty("snapflow.photo.replay.baselineModel", model);
         var previousCases = samples(baselineEvaluation, baselineModel);
         var candidateCases = samples(candidateEvaluation, model);
         assertTrue(previousCases.keySet().equals(candidateCases.keySet()), "Paired response files must contain the same cases");
@@ -47,12 +47,10 @@ class PhotoQualityReplayTests {
         for (var entry : candidateCases.entrySet()) {
             JsonNode previous = previousCases.get(entry.getKey());
             JsonNode sample = entry.getValue();
-            if (!postprocessOnly) {
-                String digest = sample.required("sha256").asText().toLowerCase(Locale.ROOT);
-                assertTrue(digest.matches("[a-f0-9]{64}"), "Image digest is required for live model comparison");
-                assertEquals(digest, previous.required("sha256").asText().toLowerCase(Locale.ROOT), "Paired image content differs");
-                assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
-            }
+            String digest = sample.required("sha256").asText().toLowerCase(Locale.ROOT);
+            assertTrue(digest.matches("[a-f0-9]{64}"), "Image digest is required for quality replay");
+            assertEquals(digest, previous.required("sha256").asText().toLowerCase(Locale.ROOT), "Paired image content differs");
+            assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
             JsonNode gold = sample.required("expected");
             assertTrue(gold.equals(previous.required("expected")), "Paired gold differs");
             assertEquals(Draft.FIELDS.size(), gold.size(), "Incomplete gold row");
