@@ -284,12 +284,13 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     assert.deepEqual(repeated.counts, { ready: 4 });
     assert.deepEqual(resumedCalls, ['pending']);
   } finally {
-    try {
-      await killFixture(supervisor);
-    } finally {
-      await killFixture(orphan);
+    const outcomes = await Promise.allSettled([killFixture(supervisor), killFixture(orphan)]);
+    const failures = outcomes.filter(outcome => outcome.status === 'rejected').map(outcome => outcome.reason);
+    if (failures.length) {
+      // Preserve the fixture while a child may still have its worktree open.
+      throw new AggregateError(failures, `Queue fixture cleanup failed; retained at ${root}`);
     }
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 
