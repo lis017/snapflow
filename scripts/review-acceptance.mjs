@@ -31,13 +31,24 @@ export function independentAcceptance(cwd, base, head) {
   for (const { filename } of files) {
     const source = git('show', head + ':' + filename);
     if (!source.trim() || source.includes('\0')) return { status: 'independent-acceptance-failed', filename };
-    const added = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename)
-      .split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++ '));
-    for (const line of added) {
-      for (const [, wrapped, bare] of line.matchAll(/\]\(\s*(?:<([^>]+)>|([^\s)]+))/g)) {
-        const target = (wrapped ?? bare).split(/[?#]/, 1)[0];
-        if (!target || /^(?:https?:|mailto:|\/\/)/i.test(target)) continue;
-        const path = posix.normalize(posix.join(posix.dirname(filename), decodeURIComponent(target))).replace(/\/$/, '');
+    const diff = git('diff', '--no-ext-diff', '--no-textconv', '--unified=0', base, head, '--', filename);
+    const lines = diff.split('\n');
+    const hunk = lines.findIndex(line => line.startsWith('@@ '));
+    if (hunk < 0) return { status: 'human-review-required', filename };
+    for (const change of lines.slice(hunk + 1)) {
+      if (!/^[+-]/.test(change)) continue;
+      const line = change.slice(1);
+      const link = /!?\[[^[\]]+\]\((?:<([^<>]+)>|([^\s()<>]+))\)/g;
+      // Rich Markdown and anchors need a renderer or a human decision.
+      const prose = line.replace(link, '');
+      if (/[[\]<>\\\x60]|^\s*(?:#+\s|~~~|[-=]{3,}\s*$)/.test(prose)) {
+        return { status: 'human-review-required', filename };
+      }
+      for (const [, wrapped, bare] of line.matchAll(link)) {
+        const target = wrapped ?? bare;
+        if (/^\/|[:%?#\\]/.test(target)) return { status: 'human-review-required', filename };
+        if (change.startsWith('-')) continue;
+        const path = posix.normalize(posix.join(posix.dirname(filename), target)).replace(/\/$/, '');
         if (!paths.has(path)) return { status: 'independent-acceptance-failed', filename, target };
       }
     }

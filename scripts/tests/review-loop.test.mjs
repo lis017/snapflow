@@ -1357,8 +1357,12 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'independent-acceptance-failed');
   put('README.md', '# SnapFlow\n\n[Guide](guide.md)\n');
   assert.equal(await run(), 'verified');
-  put('README.md', '# SnapFlow guide\n\n[Guide](guide.md)\n');
+  put('README.md', '# SnapFlow\n\nUse the [Guide](guide.md).\n');
   assert.equal(await run([{ severity: 2 }]), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n[Guide][help]\n\n[help]: missing.md\n');
+  assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n[Guide](guide.md#missing-heading)\n');
+  assert.equal(await run(), 'human-review-required');
   put('app.ts', 'export const limit = 6;\n');
   assert.equal(await run(), 'human-review-required');
 });
