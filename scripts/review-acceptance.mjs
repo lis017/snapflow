@@ -32,7 +32,7 @@ export function independentAcceptance(cwd, base, head) {
   for (const { filename } of files) {
     const source = git('show', head + ':' + filename);
     if (!source.trim() || source.includes('\0')) return { status: 'independent-acceptance-failed', filename };
-    const setextHeading = /^.*\S.*\r?\n {0,3}(?:=+|-+)[\t ]*\r?$/m;
+    const setextHeading = /^.*\S.*\r?\n[ \t>]*(?:=+|-+)[\t ]*\r?$/m;
     const oldSource = git('show', base + ':' + filename);
     // Inspect both complete versions so editing a continuation cannot hide its link syntax.
     const hasUnsupportedMarkup = document => document.split('\n').some(line => {
@@ -57,7 +57,9 @@ export function independentAcceptance(cwd, base, head) {
       }
       for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
-        if (/^\/|\/$|[:%?#\\]/.test(target)) return { status: 'human-review-required', filename };
+        if (!/^[a-z\d._/-]+$/i.test(target) || target.startsWith('/') || target.endsWith('/')) {
+          return { status: 'human-review-required', filename };
+        }
         if (change.startsWith('-')) continue;
         const path = posix.normalize(posix.join(posix.dirname(filename), target));
         if (!paths.has(path)) return { status: 'independent-acceptance-failed', filename, target };

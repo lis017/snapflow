@@ -1320,6 +1320,7 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   const put = (path, value) => writeFileSync(join(cwd, path), value);
   put('README.md', '# SnapFlow\n');
   put('guide.md', '# Guide\n');
+  put('a&amp;b.md', '# Literal filename\n');
   put('app.ts', 'export const limit = 5;\n');
   git('add', '.');
   git('commit', '-qm', 'baseline');
@@ -1365,7 +1366,9 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n[Guide](guide.md/)\n');
   assert.equal(await run(), 'human-review-required');
-  put('README.md', 'Guide\n=====\n\nPlain introduction.\n');
+  put('README.md', '1.   Guide\n     =====\n\nPlain introduction.\n');
+  assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n[Guide](a&amp;b.md)\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n- ## Nested title\n');
   assert.equal(await run(), 'human-review-required');
