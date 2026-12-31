@@ -82,8 +82,7 @@ public class BlogOpenRouterSession {
         if (session == null || state == null || state.length() != 43) return false;
         synchronized (WebUtils.getSessionMutex(session)) {
             return session.getAttribute(PENDING) instanceof Pending pending && pending.photo
-                    && pending.accountId == accountId && pending.expiresAt.isAfter(clock.instant())
-                    && matchesState(pending, state);
+                    && pending.accountId == accountId && matchesState(pending, state);
         }
     }
 

@@ -184,6 +184,18 @@ class BlogOpenRouterFlowTests {
     }
 
     @Test
+    void expiredPhotoApprovalReturnsToPhotoWithoutExchangingCode() throws Exception {
+        var owner = login("router-photo-expired@example.test");
+        var response = mvc.perform(write(post(CONNECTION).param("photo", "true"), owner, null))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var url = URI.create(json.readTree(response.getContentAsString()).path("url").asText());
+        String state = UriComponentsBuilder.fromUri(url).build(true).getQueryParams().getFirst("state");
+        clock.now = clock.now.plus(Duration.ofMinutes(6));
+        finish(owner, state, "/#photo-openrouter-error");
+        assertTrue(provider.calls.isEmpty());
+    }
+
+    @Test
     void stateIsAccountBoundExpiringAndSingleUseAndWritesRequireCsrf() throws Exception {
         var owner = login("router-state@example.test");
         var stranger = login("router-other@example.test");
