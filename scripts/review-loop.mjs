@@ -321,14 +321,14 @@ function runCodex({ cwd, scratch, name, prompt, schema }) {
   return JSON.parse(readFileSync(output, 'utf8'));
 }
 
-async function runOnce(baseRef, workspace, alertSpec, budget) {
+async function runOnce(baseRef, workspace, alertSpec, budget, qualityStage) {
   const worktree = openReviewWorktree(workspace, baseRef);
   const { cwd, base, editable } = worktree;
   const scratch = mkdtempSync(join(tmpdir(), 'snapflow-review-loop-'));
   let round = 0;
   let unpublishedRoot;
   try {
-    const delivery = await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote });
+    const delivery = qualityStage ? null : await openDelivery(alertSpec, worktree, baseRef, { pin: budget.remote });
     const protectedFiles = [...worktree.changed(worktree.initial.head)].filter(isSensitive).sort();
     const repositoryPolicy = execFileSync('git', ['show', base + ':AGENTS.md'], { cwd, encoding: 'utf8', windowsHide: true });
     let failureOutput = '';
@@ -358,6 +358,17 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
         if (pr?.reviewed !== true) throw new Error('PR 리뷰 봇이 후보 검토를 완료하지 못했습니다.');
         const findings = readFindings(pr, changed);
         return { team, pr: { head: candidate.head, findings, humanDecision: pr.humanDecision, ...reviewDecision(findings) } };
+    }
+    if (qualityStage) {
+      const candidate = worktree.initial;
+      const team = teamReview(cwd, base, candidate.head);
+      const report = qualityStage === 'team' ? team : modelReview(candidate, null, team, null, undefined, qualityStage).pr;
+      worktree.assertCandidate(candidate);
+      return {
+        base, head: candidate.head, reviewer: qualityStage,
+        model: qualityStage === 'team' ? null : process.env.REVIEW_CODEX_MODEL ?? 'codex-default',
+        findings: report.findings.filter(row => row.id !== 'sensitive-change'),
+      };
     }
     const result = await runReviewLoop({
       budget,
@@ -484,10 +495,15 @@ async function runOnce(baseRef, workspace, alertSpec, budget) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function main() {
   const [base, workspace, alertFile, ...extra] = process.argv.slice(2);
   try {
-    if (!base || !workspace || !alertFile || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE DELIVERY_JSON');
+    if (!base || !workspace || !alertFile || extra.length) throw new Error('Usage: node scripts/review-loop.mjs BASE WORKTREE DELIVERY_JSON|--quality-team|--quality-policy|--quality-pr');
+    if (['--quality-team', '--quality-policy', '--quality-pr'].includes(alertFile)) {
+      const report = await runOnce(base, workspace, null, null, alertFile.slice('--quality-'.length));
+      console.log(JSON.stringify(report));
+      return;
+    }
     const alert = JSON.parse(readFileSync(alertFile, 'utf8'));
     if (!alert || typeof alert !== 'object' || Array.isArray(alert)) throw new Error('Delivery JSON must specify a GitHub pull request or branch');
     const budget = { repairs: 0, remote: {} };
@@ -516,3 +532,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exitCode = 1;
   }
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
