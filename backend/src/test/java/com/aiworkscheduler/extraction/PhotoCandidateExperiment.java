@@ -96,18 +96,26 @@ final class PhotoCandidateExperiment {
                 throw new IllegalArgumentException("Invalid synthetic fixture");
             }
             byte[] bytes = Files.readAllBytes(dir.resolve(file));
-            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            String digest = digest(bytes);
             if (!digest.equalsIgnoreCase(row.required("sha256").asText())) {
                 throw new IllegalArgumentException("Image hash mismatch");
             }
             var image = new Image(file, bytes);
-            byte[] normalized = Screenshot.dataUrl(image).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-            String normalizedDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(normalized));
+            String normalizedDigest = providerInputDigest(file, bytes);
             if (!normalizedDigests.add(normalizedDigest)) throw new IllegalArgumentException("Repeated provider input");
             list.add(new Fixture(image, row.required("values")));
         }
         if (list.size() < MIN_PHOTOS) throw new IllegalArgumentException("At least 20 distinct photos are required");
         return list;
+    }
+
+    static String providerInputDigest(String filename, byte[] bytes) throws Exception {
+        byte[] normalized = Screenshot.dataUrl(new Image(filename, bytes)).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        return digest(normalized);
+    }
+
+    static String digest(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
     static boolean validGold(JsonNode row) {

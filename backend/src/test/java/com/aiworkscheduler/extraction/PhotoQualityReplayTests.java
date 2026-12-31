@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.HashSet;
@@ -31,7 +32,10 @@ class PhotoQualityReplayTests {
         JsonNode baselineEvaluation = postprocessOnly ? candidateEvaluation : json.readTree(Path.of(beforePath).toFile());
         if (!postprocessOnly) assertFalse(baselineEvaluation.equals(candidateEvaluation),
                 "Use postprocessOnly to replay the same capture");
-        LocalDate referenceDate = LocalDate.parse(candidateEvaluation.required("referenceDate").asText());
+        JsonNode reference = candidateEvaluation.required("referenceDate");
+        LocalDate referenceDate = reference.isNull() ? null : LocalDate.parse(reference.asText());
+        String imageDirectory = System.getProperty("snapflow.photo.replay.images");
+        assertTrue(postprocessOnly || imageDirectory != null, "Paired model replay requires the original fixture images");
         assertEquals(candidateEvaluation.required("referenceDate"), baselineEvaluation.required("referenceDate"));
         String model = System.getProperty("snapflow.photo.replay.model", "Sol");
         String baselineModel = postprocessOnly ? model : System.getProperty("snapflow.photo.replay.baselineModel", model);
@@ -42,6 +46,7 @@ class PhotoQualityReplayTests {
 
         if (!postprocessOnly) verifyDistinctProviderResponses(previousCases, candidateCases);
         var imageDigests = new HashSet<String>();
+        var providerDigests = new HashSet<String>();
         var baseline = new Score();
         var automatic = new Score();
         var assisted = new Score();
@@ -52,6 +57,14 @@ class PhotoQualityReplayTests {
             assertTrue(digest.matches("[a-f0-9]{64}"), "Image digest is required for quality replay");
             assertEquals(digest, previous.required("sha256").asText().toLowerCase(Locale.ROOT), "Paired image content differs");
             assertTrue(imageDigests.add(digest), "Image bytes were repeated under another file name");
+            if (imageDirectory != null) {
+                String file = entry.getKey();
+                assertTrue(file.matches("case-[0-9]{2}\\.png"), "Invalid fixture file name");
+                byte[] bytes = Files.readAllBytes(Path.of(imageDirectory).resolve(file));
+                assertEquals(digest, PhotoCandidateExperiment.digest(bytes), "Fixture differs from the recorded photo");
+                assertTrue(providerDigests.add(PhotoCandidateExperiment.providerInputDigest(file, bytes)),
+                        "Normalized provider input was repeated");
+            }
             JsonNode gold = sample.required("expected");
             assertTrue(gold.equals(previous.required("expected")), "Paired gold differs");
             assertTrue(PhotoCandidateExperiment.validGold(gold), "Invalid gold row");
