@@ -324,6 +324,234 @@ class SchedulerApplicationTests {
     }
 
     @Test
+    void comparesOnlyExplicitOfferFactsWithoutCreatingCampaigns() throws Exception {
+        var owner = signUpAndLogin("offer-compare@example.test");
+        var fixture = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "..", "frontend", "scripts", "fixtures", "offer-comparison.json"));
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.offers[0].costWon.value").value(12000))
+                .andExpect(jsonPath("$.offers[0].costWon.evidence[0].quote").value("본인 부담금: 12,000원"))
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31"))
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 리뷰 1건"))
+                .andExpect(jsonPath("$.offers[1].costWon.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[1].costWon.value").isEmpty())
+                .andExpect(jsonPath("$.offers[1].deadline.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[1].requirement.state").value("MISSING"));
+
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"offers\":[]}"))
+                .andExpect(status().isBadRequest());
+        for (String blank : java.util.List.of("\u00a0", "\u200B", "\uFEFF", "\u034F", "\u2800", "\u3164")) {
+            var blankRequirement = fixture.replace("사진 리뷰 1건", blank);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(blankRequirement))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"));
+        }
+
+        var timedConflict = fixture.replace("2026-12-31",
+                "2026-12-31 09:00\\n신청 마감일: 2026-12-31 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(timedConflict))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence.length()").value(2));
+
+        var timed = fixture.replace("2026-12-31", "2026-12-31 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(timed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        var mixedDeadline = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일: ???");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(mixedDeadline))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("REVIEW"));
+
+        var invisibleLabel = fixture.replace("12,000원", "12,000원\\n\u200B본인 부담금\uFEFF: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(invisibleLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].costWon.evidence.length()").value(2));
+
+        var splitAmount = fixture.replace("12,000원", "12\u2800000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(splitAmount))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("MISSING"));
+        var continuedDate = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일:\\n2027-01-05");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(continuedDate))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("REVIEW"));
+        var offsetFixture = fixture.replace("본인 부담금", "😀\\n본인 부담금");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(offsetFixture))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.evidence[0].start").value(3))
+                .andExpect(jsonPath("$.offers[0].costWon.evidence[0].end").value(3 + "본인 부담금: 12,000원".length()));
+
+        var bulleted = fixture.replace("12,000원", "12,000원\\n•본인 부담금: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(bulleted))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("CONFLICT"));
+        var quotedRequirement = fixture.replace("사진 리뷰 1건", "사진 1\u200B0장");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(quotedRequirement))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 1\u200B0장"));
+
+        for (String alternative : java.util.List.of("신청 마감일 2027-01-05",
+                "신청 마감일\\n2027-01-05", "신청 마감일\u200B2027-01-05")) {
+            var unsupportedLine = fixture.replace("2026-12-31", "2026-12-31\\n" + alternative);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(unsupportedLine))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].deadline.state").value("REVIEW"));
+        }
+
+        for (String continuation : java.util.List.of("※ 신청 마감일: 2027-01-05", "오후 6시")) {
+            var unclear = fixture.replace("2026-12-31", "2026-12-31\\n" + continuation);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(unclear))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].deadline.state")
+                            .value(continuation.startsWith("※") ? "CONFLICT" : "MISSING"));
+        }
+        var continuedTime = fixture.replace("2026-12-31", "2026-12-31\\n18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(continuedTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+        var prose = fixture.replace("2026-12-31", "2026-12-31\\n신청 마감일 변경 시 별도 안내드립니다.");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(prose))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("REVIEW"));
+
+        var formatted = fixture.replace("12,000원", "12,000원\\n**본인 부담금**: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(formatted))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("CONFLICT"));
+        var requirementReview = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\\n리뷰 조건 영상 1건");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(requirementReview))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.state").value("REVIEW"));
+        var fullwidthTime = fixture.replace("2026-12-31", "2026-12-31\\n18：00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fullwidthTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        for (String alternative : java.util.List.of("리뷰 조건: 사진 1건 / 본인 부담금: 5,000원",
+                "혜택 안내 / 자부담: 5,000원")) {
+            var embeddedCost = fixture.replace("12,000원", "12,000원\\n" + alternative);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(embeddedCost))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].costWon.state").value("REVIEW"));
+        }
+        for (String time : java.util.List.of("(18:00까지)", "(목) 18:00까지")) {
+            var unclearTime = fixture.replace("2026-12-31", "2026-12-31\\n" + time);
+            mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                    .contentType(MediaType.APPLICATION_JSON).content(unclearTime))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.offers[0].deadline.state").value("MISSING"))
+                    .andExpect(jsonPath("$.offers[0].deadline.evidence[0].quote").value(
+                            "신청 마감일: 2026-12-31\n" + time));
+        }
+
+        var unrelatedTime = fixture.replace("2026-12-31", "2026-12-31\\n방문 시간: 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(unrelatedTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31"));
+        var indentedContinuation = fixture.replace("2026-12-31", "2026-12-31\\n   \\n18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(indentedContinuation))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        var explicitTimeLabel = fixture.replace("2026-12-31", "2026-12-31\\n마감 시간: 18:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(explicitTimeLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+        var unrelatedBareTime = fixture.replace("2026-12-31", "2026-12-31 18:00\\n19:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(unrelatedBareTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.value").value("2026-12-31 18:00"));
+
+        var conflictingExplicitTime = fixture.replace("2026-12-31", "2026-12-31 18:00\\n마감 시간: 19:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(conflictingExplicitTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence[1].quote")
+                        .value("신청 마감일: 2026-12-31 18:00\n마감 시간: 19:00"));
+
+        var invalidExplicitTime = fixture.replace("2026-12-31", "2026-12-31\\n마감 시간: 미정");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(invalidExplicitTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence[0].quote")
+                        .value("신청 마감일: 2026-12-31\n마감 시간: 미정"));
+
+        var twoTimeLabels = fixture.replace("2026-12-31", "2026-12-31\\n마감 시간: 18:00\\n마감 시간: 17:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(twoTimeLabels))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("CONFLICT"));
+
+        var detachedTime = fixture.replace("2026-12-31", "2026-12-31\\n방문 안내\\n마감 시간: 17:00");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(detachedTime))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].deadline.state").value("REVIEW"))
+                .andExpect(jsonPath("$.offers[0].deadline.evidence[1].quote").value("마감 시간: 17:00"));
+
+        var copiedNestedLabel = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건 / 본인 부\u200B담금: 5,000원");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(copiedNestedLabel))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.state").value("MISSING"))
+                .andExpect(jsonPath("$.offers[0].costWon.state").value("REVIEW"));
+
+        var separated = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건\u2028리뷰 조건: 사진 3장");
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(separated))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.state").value("CONFLICT"))
+                .andExpect(jsonPath("$.offers[0].requirement.evidence.length()").value(2));
+
+        var longRequirement = fixture.replace("사진 리뷰 1건", "사진 리뷰 1건" + "합".repeat(170));
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(longRequirement))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].requirement.value").value("사진 리뷰 1건" + "합".repeat(170)));
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture + " ".repeat(65_536)))
+                .andExpect(status().isPayloadTooLarge());
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), owner)
+                .contentType(MediaType.APPLICATION_JSON).content(fixture + " {}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(write(post("/api/campaigns/offer-comparison"), new MockHttpSession())
+                .contentType(MediaType.APPLICATION_JSON).content(fixture))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/campaigns").session(owner)).andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @Test
     void campaignPagesStayInAccountAndSkipNewRowsAfterTheCursor() throws Exception {
         MockHttpSession owner = signUpAndLogin("page-owner@example.test");
         MockHttpSession other = signUpAndLogin("page-other@example.test");
