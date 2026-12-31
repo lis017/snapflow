@@ -18,6 +18,7 @@ import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Run explicitly with -Dtest=OpenAiLiveEvaluation. The default Maven suite skips this class.
@@ -43,6 +44,23 @@ class OpenAiLiveEvaluation {
     }
 
     @Test
+    void blankModelUsesSolAndBaselineModelsAreRejected() {
+        assertEquals("gpt-6.2-sol", qualityCandidate(null, "fixture-primary"));
+        assertEquals("gpt-6.2-sol", qualityCandidate("  ", "fixture-primary"));
+        assertEquals("gpt-6.3-astra", qualityCandidate(" gpt-6.3-astra ", "fixture-primary"));
+        assertThrows(IllegalArgumentException.class, () -> qualityCandidate("fixture-primary", "fixture-primary"));
+        assertThrows(IllegalArgumentException.class, () -> qualityCandidate("gpt-6-luna", "fixture-primary"));
+    }
+
+    private static String qualityCandidate(String configured, String primary) {
+        String candidate = configured == null || configured.isBlank() ? "gpt-6.2-sol" : configured.strip();
+        if (candidate.equals(primary) || candidate.equals("gpt-6-luna")) {
+            throw new IllegalArgumentException("Select a candidate distinct from both baseline models");
+        }
+        return candidate;
+    }
+
+    @Test
     void compareSyntheticPhotos() throws Exception {
         String key = System.getenv("OPENAI_API_KEY");
         assertTrue(key != null && !key.isBlank(), "Set OPENAI_API_KEY for the explicit live evaluation");
@@ -57,7 +75,7 @@ class OpenAiLiveEvaluation {
                 .connectTimeout(Duration.ofSeconds(5)).build());
         factory.setReadTimeout(Duration.ofSeconds(50));
         String primary = System.getenv().getOrDefault("OPENAI_MODEL", "gpt-5.4-mini-2026-03-17");
-        String candidate = System.getenv().getOrDefault("OPENAI_EXTRACTION_PHOTO_REANALYSIS_MODEL", "gpt-6.2-sol");
+        String candidate = qualityCandidate(System.getenv("OPENAI_EXTRACTION_PHOTO_REANALYSIS_MODEL"), primary);
         var original = new OpenAiExtraction(RestClient.builder().requestFactory(factory), json, key, primary);
         var enhanced = new OpenAiExtraction(RestClient.builder().requestFactory(factory), json, key, primary,
                 "gpt-6-luna", candidate);
