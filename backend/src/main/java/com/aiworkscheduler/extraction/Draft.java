@@ -7,6 +7,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 
 record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Field reapplyDate) {
 
@@ -25,6 +26,22 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
                 validatedDate(read(result, "reviewDueDate", source), reference),
                 validatedDate(read(result, "reapplyDate", source), reference)
         );
+    }
+
+    Draft resolvePhotoMonthDays() {
+        var anchors = List.of(visitDate, reviewDueDate, reapplyDate).stream()
+                .filter(field -> field.value() != null)
+                .map(field -> DraftDates.explicitDate(field.evidence()))
+                .filter(Objects::nonNull)
+                .toList();
+        return new Draft(name, status, resolveMonthDay(visitDate, anchors),
+                resolveMonthDay(reviewDueDate, anchors), resolveMonthDay(reapplyDate, anchors));
+    }
+
+    private static Field resolveMonthDay(Field field, List<LocalDate> anchors) {
+        if (field.value() != null) return field;
+        LocalDate date = DraftDates.anchoredMonthDay(field.evidence(), anchors);
+        return date == null ? field : new Field(date.toString(), field.evidence());
     }
 
     private static boolean knownStatus(Field status) {

@@ -141,6 +141,31 @@ class ExtractionContractTests {
     }
 
     @Test
+    void configuredQualityModelAlsoSupportsFirstPhotoWithYearEvidence() throws Exception {
+        var builder = RestClient.builder();
+        provider = MockRestServiceServer.bindTo(builder).build();
+        var json = new ObjectMapper();
+        mvc = extractionMvc(new OpenAiExtraction(builder, json, "fixture-key", "fixture-model",
+                "gpt-6.2-sol", "gpt-6.2-sol", true));
+        var response = json.readTree(fixture("responses-completed.json").getInputStream());
+        var body = (com.fasterxml.jackson.databind.node.ObjectNode) response.at("/output/0/content/0");
+        var draft = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(body.path("text").asText());
+        draft.putObject("reviewDueDate").putNull("value").put("evidence", "12월 22일");
+        body.put("text", json.writeValueAsString(draft));
+        for (int i = 0; i < 2; i++) {
+            provider.expect(requestTo(PROVIDER))
+                    .andExpect(jsonPath("$.model").value("gpt-6.2-sol"))
+                    .andExpect(jsonPath("$.reasoning.effort").value("low"))
+                    .andRespond(withSuccess(json.writeValueAsString(response), MediaType.APPLICATION_JSON));
+        }
+        var image = sampleImage();
+        mvc.perform(multipart(ROUTE).file(image)).andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+        mvc.perform(multipart(ROUTE).file(image).param("reanalyze", "true")).andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+    }
+
+    @Test
     void invalidRequestsDoNotCallProvider() throws Exception {
         mvc.perform(multipart(ROUTE)).andExpect(status().isBadRequest());
         mvc.perform(multipart(ROUTE).param("text", source).param("reanalyze", "true"))

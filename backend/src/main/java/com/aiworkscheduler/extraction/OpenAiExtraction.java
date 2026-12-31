@@ -61,19 +61,27 @@ class OpenAiExtraction {
     private final String model;
     private final String photoEconomyModel;
     private final String photoReanalysisModel;
+    private final boolean resolvePhotoMonthDays;
 
     @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
                      @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel,
-                     @Value("${app.extraction.photo-reanalysis-model:}") String photoReanalysisModel) {
+                     @Value("${app.extraction.photo-reanalysis-model:}") String photoReanalysisModel,
+                     @Value("${app.extraction.photo-resolve-month-days:false}") boolean resolvePhotoMonthDays) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
         this.photoEconomyModel = photoEconomyModel;
         this.photoReanalysisModel = photoReanalysisModel.strip();
+        this.resolvePhotoMonthDays = resolvePhotoMonthDays;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model,
+                     String photoEconomyModel, String photoReanalysisModel) {
+        this(builder, json, apiKey, model, photoEconomyModel, photoReanalysisModel, false);
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
@@ -94,21 +102,21 @@ class OpenAiExtraction {
         } else {
             content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
         }
-        boolean economyPhoto = text == null && !reanalyze;
-        boolean enhancedReanalysis = text == null && reanalyze && !photoReanalysisModel.isBlank();
-        String requestedModel = model;
-        if (economyPhoto) requestedModel = photoEconomyModel;
-        if (enhancedReanalysis) requestedModel = photoReanalysisModel;
+        boolean photo = text == null;
+        boolean enhancedPhoto = photo && !photoReanalysisModel.isBlank()
+                && (reanalyze || photoReanalysisModel.equals(photoEconomyModel));
+        boolean economyPhoto = photo && !reanalyze && !enhancedPhoto;
+        String requestedModel = enhancedPhoto ? photoReanalysisModel : economyPhoto ? photoEconomyModel : model;
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", requestedModel,
                 "store", false,
-                "instructions", enhancedReanalysis ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS,
+                "instructions", enhancedPhoto ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS,
                 "max_output_tokens", 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
         ));
         if (economyPhoto) request.put("reasoning", Map.of("effort", "none"));
-        if (enhancedReanalysis) request.put("reasoning", Map.of("effort", "low"));
+        if (enhancedPhoto) request.put("reasoning", Map.of("effort", "low"));
 
         try {
             JsonNode envelope = client.post().uri("/responses")
@@ -119,7 +127,8 @@ class OpenAiExtraction {
             if (text == null) logPhotoUsage(envelope, economyPhoto);
             String output = outputText(envelope);
             JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
-            return Draft.from(result, text, reference);
+            Draft draft = Draft.from(result, text, reference);
+            return enhancedPhoto && resolvePhotoMonthDays ? draft.resolvePhotoMonthDays() : draft;
         } catch (RestClientException | JsonProcessingException exception) {
             // Provider failures can include input fragments. Return only our status.
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
