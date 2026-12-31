@@ -133,21 +133,24 @@ test('a terminated supervisor does not grant the same worker time twice', async 
   }
 });
 
+const fixtureReadyTimeout = 240_000;
+const fixtureExitTimeout = 15_000;
+
 function fixtureProcess(source, ...args) {
   return spawn(process.execPath, ['--input-type=module', '-e', source, ...args], {
-    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true,
   });
 }
 
 async function fixtureReady(child) {
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), 240_000);
+  const timer = setTimeout(() => deadline.abort(new Error('Queue fixture did not become ready')), fixtureReadyTimeout);
   try {
     const status = await Promise.race([
-      once(child.stdout, 'data', { signal: deadline.signal }).then(([data]) => data.toString().trim()),
-      once(child, 'exit', { signal: deadline.signal }).then(([code]) => String(code)),
+      once(child, 'message', { signal: deadline.signal }).then(([message]) => message),
+      once(child, 'exit', { signal: deadline.signal }).then(([code, signal]) => ({ code, signal })),
     ]);
-    assert.equal(status, 'ready');
+    assert.equal(status, 'ready', 'Queue fixture exited before signalling readiness');
   } finally {
     clearTimeout(timer);
     deadline.abort();
@@ -155,11 +158,28 @@ async function fixtureReady(child) {
 }
 
 async function killFixture(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, 'exit');
-  child.kill('SIGKILL');
-  await exited;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const signal = AbortSignal.timeout(fixtureExitTimeout);
+  const exited = once(child, 'exit', { signal });
+  try {
+    child.kill('SIGKILL');
+    await exited;
+  } catch (error) {
+    // Release only the test's IPC channel so a failed cleanup cannot hold the runner open.
+    if (child.connected) child.disconnect();
+    child.unref();
+    throw new Error('Queue fixture did not exit after termination was requested', { cause: error });
+  }
 }
+
+test('a queue fixture that exits before readiness fails with its exit status', async () => {
+  const child = fixtureProcess('process.exit(7)');
+  try {
+    await assert.rejects(fixtureReady(child), /exited before signalling readiness/);
+  } finally {
+    await killFixture(child);
+  }
+});
 
 test('force-killed supervisor resumes without replaying ready work or admitting an old child', async () => {
   const root = mkdtempSync(join(tmpdir(), 'snapflow-queue-kill-'));
@@ -205,8 +225,8 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
         writeFileSync(join(spec.worktree, "README.md"), spec.id + "\\n");
         if (spec.id === "done") return { tokens: 7 };
         writeFileSync(process.argv[2], JSON.stringify(leaseEnv));
-        console.log("ready");
-        await new Promise(resolve => setTimeout(resolve, 300_000));
+        process.send("ready");
+        await new Promise(resolve => process.once("disconnect", resolve));
       }, { concurrency: 1 });
     `.replace('RUNNER_URL', JSON.stringify(runner)), queue, leaseFile);
     await fixtureReady(supervisor);
@@ -219,8 +239,8 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
       import { readFileSync } from "node:fs";
       import { joinQueueLease } from LEASE_URL;
       joinQueueLease(JSON.parse(readFileSync(process.argv[1], "utf8")));
-      console.log("ready");
-      await new Promise(resolve => setTimeout(resolve, 60_000));
+      process.send("ready");
+      await new Promise(resolve => process.once("disconnect", resolve));
     `.replace('LEASE_URL', JSON.stringify(leaseModule)), leaseFile);
     await fixtureReady(orphan);
     await killFixture(supervisor);
@@ -270,9 +290,13 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
     assert.deepEqual(repeated.counts, { ready: 4 });
     assert.deepEqual(resumedCalls, ['pending']);
   } finally {
-    await killFixture(supervisor);
-    await killFixture(orphan);
-    rmSync(root, { recursive: true, force: true });
+    const outcomes = await Promise.allSettled([killFixture(supervisor), killFixture(orphan)]);
+    const failures = outcomes.filter(outcome => outcome.status === 'rejected').map(outcome => outcome.reason);
+    if (failures.length) {
+      // Preserve the fixture while a child may still have its worktree open.
+      throw new AggregateError(failures, `Queue fixture cleanup failed; retained at ${root}`);
+    }
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 });
 

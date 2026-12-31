@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireQueueLease } from './task-queue-lease.mjs';
+import { readTaskBrief, readTaskStatus } from './task-completion.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
 const gate = fileURLToPath(new URL('./task-completion.mjs', import.meta.url));
@@ -64,16 +65,6 @@ function loadTask(queue, folder) {
     return { folder, spec, reason: 'Invalid pending worker result in queue-state.json' };
   }
   return { dir, spec, state, history };
-}
-
-function decision(action, dir) {
-  const args = [gate, action, dir];
-  try {
-    return JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 30000 }));
-  } catch (error) {
-    if (error.stdout) return JSON.parse(error.stdout);
-    throw error;
-  }
 }
 
 async function verify(dir, env) {
@@ -230,7 +221,9 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     const ids = entries.filter(entry => entry.spec).map(entry => entry.spec.id);
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate queue task ID');
     const tasks = entries.filter(entry => !entry.reason);
-    const current = task => decision('status', task.dir);
+    const current = task => readTaskStatus(task.dir);
+    const statusesFor = async () => new Map(await Promise.all(tasks.map(async task =>
+      [task.spec.id, await current(task)])));
     const remainingRun = () => Math.floor(runSeconds - (performance.now() - start) / 1000);
 
     async function work(task) {
@@ -254,8 +247,8 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       if (existsSync(workerRecovery)) throw new Error('Worker cleanup unconfirmed; inspect the worktree and processes');
       validateWorkerBudget(spec.budget);
       const { workerSeconds, tokens, repairs } = spec.budget;
-      const brief = decision('spec', dir);
-      let status = current(task);
+      const brief = readTaskBrief(dir);
+      let status = await current(task);
       const pendingPaths = stopIfOutOfScope(spec);
       if (pendingPaths.length && !history.calls.some(call => call.phase === 'implement')) {
         throw new Error('Uncommitted changes predate the queue; preserve them for the user');
@@ -264,7 +257,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         while (remainingRun() > 0) {
           const pending = history.pendingResult;
           if (pending) {
-            decision('spec', dir);
+            readTaskBrief(dir);
             const last = history.calls.at(-1);
             const head = git(spec.worktree, 'rev-parse', 'HEAD');
             if (last.phase === 'review') {
@@ -296,7 +289,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
             }
             delete history.pendingResult;
             persist();
-            status = current(task);
+            status = await current(task);
             if (last.phase === 'review' && status.status === 'review-needed') {
               throw new Error('Reviewer did not supply the required criterion or measurement evidence');
             }
@@ -328,7 +321,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           }
           const receipt = phase === 'review' ? read(join(dir, 'verification.json')) : null;
           const worktreeHead = git(spec.worktree, 'rev-parse', 'HEAD');
-          decision('spec', dir);
+          readTaskBrief(dir);
           const elapsed = Math.floor((performance.now() - started) / 1000);
           const stageSeconds = spec.budget[phase + 'Seconds'] ?? phaseLimits[phase];
           const seconds = Math.min(workerSeconds - history.spentSeconds - (elapsed - chargedElapsed), remainingRun(), stageSeconds);
@@ -405,7 +398,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       })
     );
     while (remainingRun() > 0) {
-      const all = new Map(tasks.map(task => [task.spec.id, current(task)]));
+      const all = await statusesFor();
       for (const task of tasks) {
         if (active.size >= concurrency) break;
         const row = all.get(task.spec.id);
@@ -430,7 +423,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
     const integration = [];
     if (integrationDir) {
       const merged = new Set();
-      const candidates = new Map(tasks.map(task => [task.spec.id, current(task)]));
+      const candidates = await statusesFor();
       const ready = tasks.filter(task => {
         const row = candidates.get(task.spec.id);
         if (errors.has(task.spec.id) || row.status !== 'ready') return false;
@@ -443,7 +436,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
         const index = ready.findIndex(task => (task.spec.dependsOn ?? []).every(id => merged.has(id)));
         if (index < 0) break;
         const [task] = ready.splice(index, 1);
-        const row = current(task);
+        const row = await current(task);
         try {
           if (row.status !== 'ready') throw new Error('Task became stale before integration');
           const requirements = task.spec.dependencies.flatMap(sha => ['--requires', sha]);
@@ -470,7 +463,7 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       }
       for (const task of ready) integration.push({ id: task.spec.id, status: 'waiting', reason: quarantined ? 'Integration worktree requires inspection' : 'Integration dependency or time budget' });
     }
-    const statuses = new Map(tasks.map(task => [task.spec.id, current(task)]));
+    const statuses = await statusesFor();
     const rows = tasks.map(task => {
       const id = task.spec.id;
       const { status, reason, level, head } = statuses.get(id);
