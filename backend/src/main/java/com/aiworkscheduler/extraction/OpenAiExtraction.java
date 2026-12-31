@@ -73,7 +73,7 @@ class OpenAiExtraction {
         this.apiKey = apiKey;
         this.model = model;
         this.photoEconomyModel = photoEconomyModel;
-        this.photoReanalysisModel = photoReanalysisModel;
+        this.photoReanalysisModel = photoReanalysisModel.strip();
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
