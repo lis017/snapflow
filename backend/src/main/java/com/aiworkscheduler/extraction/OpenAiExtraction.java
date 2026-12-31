@@ -51,6 +51,14 @@ class OpenAiExtraction {
             Check the campaign name character by character. Keep ambiguous or yearless dates null.
             """;
 
+    private static final String MONTH_DAY_EVIDENCE = """
+            When a photo clearly labels a date but omits the year, leave its value null. Only if the
+            label is explicit for that exact role, preserve the label and month/day together as the
+            evidence, for example "방문일: 1월 20일" or "리뷰 마감 1/20". Never add a label that is
+            not in the photo. For an uncertain role or conflicting dates, leave the evidence null.
+            Keep the existing date-only evidence format for every date with a year.
+            """;
+
     private static final Logger log = LoggerFactory.getLogger(OpenAiExtraction.class);
     private static final String PROVIDER_URL = "https://api.openai.com/v1";
     private static final Map<String, Object> FORMAT = format();
@@ -107,10 +115,12 @@ class OpenAiExtraction {
                 && (reanalyze || photoReanalysisModel.equals(photoEconomyModel));
         boolean economyPhoto = photo && !reanalyze && !enhancedPhoto;
         String requestedModel = enhancedPhoto ? photoReanalysisModel : economyPhoto ? photoEconomyModel : model;
+        String instructions = enhancedPhoto ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS;
+        if (enhancedPhoto && resolvePhotoMonthDays) instructions += MONTH_DAY_EVIDENCE;
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", requestedModel,
                 "store", false,
-                "instructions", enhancedPhoto ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS,
+                "instructions", instructions,
                 "max_output_tokens", 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
@@ -141,7 +151,8 @@ class OpenAiExtraction {
         String context = "Message reference date: " + (reference == null ? "unknown" : reference);
         var format = new LinkedHashMap<>(FORMAT);
         format.remove("type");
-        return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, context, Screenshot.dataUrl(image), format, output -> {
+        String instructions = resolvePhotoMonthDays ? INSTRUCTIONS + MONTH_DAY_EVIDENCE : INSTRUCTIONS;
+        return openRouter.generatePhoto(accountId, session, instructions, context, Screenshot.dataUrl(image), format, output -> {
             try {
                 var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
                 Draft draft = Draft.from(result, null, reference);

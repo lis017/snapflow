@@ -9,10 +9,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Field reapplyDate) {
 
     static final List<String> FIELDS = List.of("name", "status", "visitDate", "reviewDueDate", "reapplyDate");
+    private static final Pattern VISIT_LABEL = Pattern.compile("^방문일(?:\\s*[:：]\\s*|\\s+)(.+)$");
+    private static final Pattern REVIEW_LABEL = Pattern.compile("^리뷰\\s*마감(?:일)?(?:\\s*[:：]\\s*|\\s+)(.+)$");
+    private static final Pattern REAPPLY_LABEL = Pattern.compile("^재(?:신청|지원)\\s*가능일(?:\\s*[:：]\\s*|\\s+)(.+)$");
 
     static Draft from(JsonNode result, String source, LocalDate reference) {
         if (result == null || !result.isObject() || result.size() != FIELDS.size()) {
@@ -35,13 +39,16 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
                 .map(field -> DraftDates.explicitDate(field.evidence()))
                 .filter(Objects::nonNull)
                 .toList();
-        return new Draft(name, status, suggestMonthDay(visitDate, anchors),
-                suggestMonthDay(reviewDueDate, anchors), suggestMonthDay(reapplyDate, anchors));
+        return new Draft(name, status, suggestMonthDay(visitDate, VISIT_LABEL, anchors),
+                suggestMonthDay(reviewDueDate, REVIEW_LABEL, anchors),
+                suggestMonthDay(reapplyDate, REAPPLY_LABEL, anchors));
     }
 
-    private static Field suggestMonthDay(Field field, List<LocalDate> anchors) {
-        if (field.value() != null) return field;
-        LocalDate date = DraftDates.anchoredMonthDay(field.evidence(), anchors);
+    private static Field suggestMonthDay(Field field, Pattern roleLabel, List<LocalDate> anchors) {
+        if (field.value() != null || field.evidence() == null) return field;
+        var match = roleLabel.matcher(field.evidence());
+        if (!match.matches()) return field;
+        LocalDate date = DraftDates.anchoredMonthDay(match.group(1), anchors);
         return date == null ? field : new Field(null, field.evidence(), date.toString());
     }
 

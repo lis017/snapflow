@@ -297,7 +297,7 @@ class BlogOpenRouterFlowTests {
         for (String field : Draft.FIELDS) output.putObject(field).putNull("value").putNull("evidence");
         output.putObject("name").put("value", "Synthetic campaign").put("evidence", "Synthetic campaign");
         output.putObject("visitDate").put("value", "2027-01-12").put("evidence", "2027-01-12");
-        output.putObject("reviewDueDate").putNull("value").put("evidence", "1월 20일");
+        output.putObject("reviewDueDate").putNull("value").put("evidence", "리뷰 마감 1월 20일");
         var envelope = json.createObjectNode();
         envelope.putArray("choices").addObject().put("finish_reason", "stop")
                 .putObject("message").put("content", output.toString());
