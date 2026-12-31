@@ -36,10 +36,15 @@ export function independentAcceptance(cwd, base, head) {
     const setextHeading = /^.*\S.*\r?\n[ \t>]*(?:=+|-+)[\t ]*\r?$/m;
     const oldSource = git('show', base + ':' + filename);
     // Inspect both complete versions so editing a continuation cannot hide its link syntax.
-    const hasUnsupportedMarkup = document => document.split('\n').some(line => {
-      const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
-      return /[[\]<>]/.test(prose);
-    });
+    const hasUnsupportedMarkup = document => {
+      const normalized = document.replaceAll('\r\n', '\n');
+      if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|\x60{3}|~{3}/.test(normalized)
+        || /^(?:---|\+\+\+)\n/.test(normalized)) return true;
+      return normalized.split('\n').some(line => {
+        const prose = line.replace(/^ {0,3}(?:> ?)+/, '').replace(inlineLink, '');
+        return /[[\]<>]/.test(prose);
+      });
+    };
     if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {
       return { status: 'human-review-required', filename };
     }

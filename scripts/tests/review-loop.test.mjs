@@ -1370,6 +1370,8 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n[Guide](a&amp;b.md)\n');
   assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\nRead the guide.\rNew title\r=========\n');
+  assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n- ## Nested title\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n![Guide](guide.md)\n');
@@ -1407,5 +1409,12 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   git('commit', '-qm', 'fixture with link surrounded by code-block context');
   base = git('rev-parse', 'HEAD');
   put('README.md', 'Intro\n    [Guide](missing.md)\n');
+  assert.equal(await run(), 'human-review-required');
+
+  put('README.md', 'Examples\n\n' + '~~~sh\noriginal command\n~~~\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with a command inside a Markdown fence');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Examples\n\n' + '~~~sh\nchanged command\n~~~\n');
   assert.equal(await run(), 'human-review-required');
 });
