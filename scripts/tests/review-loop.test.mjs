@@ -1374,6 +1374,8 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n![Guide](guide.md)\n');
   assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n[<img src="missing.png">](guide.md)\n');
+  assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\nSee https://example.invalid/guide\n');
   assert.equal(await run(), 'human-review-required');
   put('app.ts', 'export const limit = 6;\n');

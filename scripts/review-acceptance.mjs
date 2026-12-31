@@ -4,7 +4,7 @@ import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reviewDocs = new Set(['README.md', 'docs/portfolio-ai-native.md']);
-const inlineLink = /!?\[[^[\]\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
+const inlineLink = /!?\[[^[\]<>\\&\x60\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
 export const lowRiskStep = 'Verify independent low-risk acceptance';
 
 export function reviewRisk(files, isProtected) {
