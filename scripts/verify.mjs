@@ -47,7 +47,7 @@ if (scope === 'all') run('scripts', 'node', ['--test', 'tests/registration-revie
   'tests/pilot-research.test.mjs',
   'tests/diagnose-reminders.test.mjs', 'tests/screenshot-table.test.mjs', 'tests/task-queue-isolation.test.mjs',
   'tests/stage-deadlines.test.mjs',
-  'benchmarks/screenshot-table/release-check.test.mjs', 'tests/review-loop.test.mjs', 'tests/agent-rounds.test.mjs']);
+  'benchmarks/screenshot-table/release-check.test.mjs', 'tests/review-loop.test.mjs', 'tests/agent-rounds.test.mjs', 'tests/review-policy.test.mjs']);
 
 if (scope !== 'frontend') {
   const mavenArgs = ['--batch-mode', '--no-transfer-progress'];

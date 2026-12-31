@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { openPolicyBase, policyForPaths, renamedPolicyPaths } from './review-policy.mjs';
 import { acquireQueueLease } from './task-queue-lease.mjs';
 
 const childEntry = fileURLToPath(new URL('./task-queue-child.mjs', import.meta.url));
@@ -254,7 +255,9 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
       if (existsSync(workerRecovery)) throw new Error('Worker cleanup unconfirmed; inspect the worktree and processes');
       validateWorkerBudget(spec.budget);
       const { workerSeconds, tokens, repairs } = spec.budget;
-      const brief = decision('spec', dir);
+      const pinnedBrief = decision('spec', dir);
+      const policyBase = openPolicyBase(spec.worktree, spec.base);
+      const plannedPolicy = policyForPaths(spec.scope.map(policyBase.scopePath), { policyBase, expand: policyBase.expand });
       let status = current(task);
       const pendingPaths = stopIfOutOfScope(spec);
       if (pendingPaths.length && !history.calls.some(call => call.phase === 'implement')) {
@@ -342,6 +345,13 @@ export async function runQueue(queueDir, execute = codexWorker, { concurrency = 
           history.reservationStartedAt = Date.now();
           const untilMs = Math.min(batchUntil, history.reservationStartedAt + seconds * 1000);
           persist();
+          const domainPolicy = receipt
+            ? policyForPaths(execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', spec.base, worktreeHead, '--'],
+              { cwd: spec.worktree, encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean),
+              { policyBase, rulePaths: renamedPolicyPaths(spec.worktree, spec.base, worktreeHead) })
+            : plannedPolicy;
+          const brief = { ...pinnedBrief, domainPolicy };
+          decision('spec', dir);
           let outcome;
           if (execute === codexWorker) writeFileSync(workerRecovery, JSON.stringify({ phase, head: worktreeHead }) + '\n', { flag: 'wx' });
           try {
