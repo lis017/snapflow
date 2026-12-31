@@ -66,8 +66,8 @@ test('the CI entry point skips unrelated changes and runs selected acceptance fo
 
   const failed = review(9, unrelatedHead, relatedHead);
   assert.equal(failed.status, 9, failed.stderr);
-  assert.match(failed.stdout, /-Dtest=DateRoleReplayTests/);
+  assert.match(failed.stdout, /-Dtest=DateRoleReplayTests .*clean test/);
   const accepted = review(0, unrelatedHead, relatedHead);
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.match(accepted.stdout, /-Dtest=DateRoleReplayTests/);
+  assert.match(accepted.stdout, /-Dtest=DateRoleReplayTests .*clean test/);
 });

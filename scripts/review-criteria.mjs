@@ -46,7 +46,7 @@ function run(baseRef, headRef, planOnly, cwd) {
   };
   assertCandidate();
   const args = ['--batch-mode', '--no-transfer-progress', '-Dtest=' + criteria.map(rule => rule.test).join(','),
-    '-Dsurefire.failIfNoSpecifiedTests=true', 'test'];
+    '-Dsurefire.failIfNoSpecifiedTests=true', 'clean', 'test'];
   const windows = process.platform === 'win32';
   const result = spawnSync(windows ? 'cmd.exe' : 'sh',
     windows ? ['/d', '/c', 'mvnw.cmd', ...args] : ['./mvnw', ...args],
