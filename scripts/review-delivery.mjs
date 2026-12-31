@@ -4,6 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { lowRiskStep, reviewRisk } from './review-acceptance.mjs';
 import { githubRequest } from './review-alert.mjs';
 import { reviewPacket } from './team-review.mjs';
 
@@ -28,11 +29,11 @@ export async function recheckEvidence(run) {
   }
 }
 
-const accountPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/account\//i;
+const protectedPackage = /^backend\/src\/main\/java\/com\/aiworkscheduler\/(?:account|reminder)\//i;
 const authSource = /(?:^|\/)(?:auth|security|oauth|oidc|jwt|credential|password)[^/]*\.(?:java|tsx?|vue)$/i;
 const deployManifest = /(?:^|\/)(?:Jenkinsfile(?:\.[^/]+)?|Procfile|render\.ya?ml|fly\.toml|railway\.(?:toml|json)|northflank\.ya?ml|vercel\.json|netlify\.toml|kustomization\.ya?ml|[^/]+\.tf(?:vars)?(?:\.json)?)$/i;
 const executableConfig = /(?:^|\/)(?:scripts|\.codex)\/|(?:^|\/)(?:vite|vitest|webpack|rollup|playwright|jest|postcss|tailwind|eslint|babel)\.config\.[cm]?[jt]s$/i;
-export const isSensitive = path => sensitive.test(path) || accountPackage.test(path) || authSource.test(path)
+export const isSensitive = path => sensitive.test(path) || protectedPackage.test(path) || authSource.test(path)
   || deployManifest.test(path) || executableConfig.test(path);
 
 function gitPush(cwd, repo, branch, head, previous) {
@@ -266,6 +267,12 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
       }
       return last;
     },
+    async assertPublished(head) {
+      if (!number || previous !== head) throw new CandidateMoved('No current published candidate');
+      await baseCurrent();
+      const pull = await inspect(head);
+      if (evidenceHash(pull) !== reviewedEvidence) throw new StaleEvidence('PR evidence changed after review');
+    },
     async receipt(head) {
       await baseCurrent();
       const pull = await inspect(head);
@@ -306,7 +313,7 @@ export async function openDelivery(spec, worktree, base, { request = githubReque
   };
 }
 
-async function requiredCI(request, api, pull, base, head, evidence, completedBy) {
+async function requiredCI(request, api, pull, base, head, evidence, completedBy, requireIndependent = false) {
   const pr = pull.number;
   const applicable = [];
   for (let page = 1; ; page++) {
@@ -346,7 +353,11 @@ async function requiredCI(request, api, pull, base, head, evidence, completedBy)
     }
     if (fingerprint.name !== expectedReview) return { status: 'checks-pending' };
     if (run.status !== 'completed' || job.status !== 'completed') return { status: 'checks-pending' };
-    return { status: run.conclusion === 'success' && job.conclusion === 'success' ? 'ci-passed' : 'ci-failed' };
+    if (run.conclusion !== 'success' || job.conclusion !== 'success') return { status: 'ci-failed' };
+    if (requireIndependent && !steps.some(step => step.name === lowRiskStep && step.conclusion === 'success')) {
+      return { status: 'independent-acceptance-missing' };
+    }
+    return { status: 'ci-passed' };
   }
   return { status: 'checks-pending' };
 }
@@ -399,30 +410,33 @@ export async function checkMergeReadiness({ repo, pr, base, head, evidence, revi
   if (confirmOnly) return { status: initial.state === 'closed' ? 'closed' : 'checks-pending' };
   const initialStatus = refreshStatus(initial);
   if (initialStatus) return { status: initialStatus };
+  const targetUnchanged = async () => (await request(api + '/git/ref/heads/main')).data.object.sha === base;
+  if (!await targetUnchanged()) return { status: 'candidate-moved' };
   const pull = initial;
   if (pull.draft && !managedDraft(pull)) return { status: 'manual-draft' };
   if (!await getReviewRecord()) return { status: 'review-record-required' };
-  let files = 0;
+  const files = [];
   for (let page = 1; ; page++) {
     const { data: rows, more } = await request(path + '/files?per_page=100&page=' + page);
-    files += rows.length;
-    if (rows.some(row => isSensitive(row.filename) || (row.previous_filename && isSensitive(row.previous_filename)))) {
-      return { status: 'owner-required' };
-    }
+    files.push(...rows);
     if (!more) break;
   }
-  if (files !== pull.changed_files) throw new Error('Incomplete PR file list');
+  if (files.length !== pull.changed_files) throw new Error('Incomplete PR file list');
+  const risk = reviewRisk(files, isSensitive);
+  if (risk === 'high') return { status: 'owner-required' };
+  if (risk !== 'low') return { status: 'human-review-required' };
   if (!managedDraft(pull) && pull.mergeable_state !== 'clean') return { status: 'checks-pending' };
-  const ci = await requiredCI(request, api, pull, base, head, evidence);
+  const ci = await requiredCI(request, api, pull, base, head, evidence, undefined, true);
   if (ci.status !== 'ci-passed') return ci;
   if (!await getReviewRecord()) return { status: 'review-record-required' };
   const { data: snapshot } = await request(path);
   const finalStatus = refreshStatus(snapshot);
   if (finalStatus) return { status: finalStatus };
   if (Boolean(snapshot.draft) !== Boolean(pull.draft)) return { status: 'checks-pending' };
-  const latestCI = await requiredCI(request, api, snapshot, base, head, evidence);
+  const latestCI = await requiredCI(request, api, snapshot, base, head, evidence, undefined, true);
   if (latestCI.status !== 'ci-passed') return latestCI;
   if (!await getReviewRecord()) return { status: 'review-record-required' };
+  if (!await targetUnchanged()) return { status: 'candidate-moved' };
   const { data: confirmed } = await request(path);
   const confirmedStatus = refreshStatus(confirmed);
   if (confirmedStatus) return { status: confirmedStatus };

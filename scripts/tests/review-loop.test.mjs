@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { applyEdits, openReviewWorktree, readFindings, runReviewLoop } from '../review-loop.mjs';
+import { acceptanceForCandidate, applyEdits, openReviewWorktree, readFindings, runReviewLoop } from '../review-loop.mjs';
 import { reviewDecision } from '../review-severity.mjs';
 import { postReviewAlert } from '../review-alert.mjs';
 import { reviewPacket } from '../team-review.mjs';
@@ -404,6 +404,11 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   const { checkMergeReadiness } = await import('../review-delivery.mjs');
   const head = 'a'.repeat(40), base = 'b'.repeat(40), landed = 'c'.repeat(40), repo = 'owner/repo';
   let protectedFile = true;
+  let mediumRisk = false;
+  let independentEvidence = true;
+  let moveDuringCI = false;
+  let moveTargetDuringCI = false;
+  let targetHead = base;
   let ready = false;
   let merged = false;
   let landedTree = 'same-verified-tree';
@@ -431,16 +436,21 @@ test('readiness waits for both workflows and never writes to a mutable target', 
       body: ['SnapFlow two-bot review', head, base, receipt.evidence].join('\n') } };
     if (path.includes('/git/commits/')) return { data: { tree: { sha: path.endsWith(landed) ? landedTree : 'same-verified-tree' } } };
     assert.equal(body, undefined, 'Readiness must never merge or rewrite GitHub branches');
-    if (path.includes('/files?')) return { data: [{ filename: 'archive.yml',
-      previous_filename: protectedFile ? '.github/workflows/verify.yml' : 'frontend/src/app.ts' }] };
+    if (path.endsWith('/git/ref/heads/main')) return { data: { object: { sha: targetHead } } };
+    if (path.includes('/files?')) return { data: protectedFile
+      ? [{ filename: 'archive.yml', status: 'renamed', previous_filename: '.github/workflows/verify.yml' }]
+      : [{ filename: mediumRisk ? 'frontend/src/app.ts' : 'README.md', status: 'modified' }] };
     if (path.endsWith('/jobs')) {
       assert.match(path, /\/attempts\/2\/jobs$/);
       if (removeReviewDuringCI) reviewerId = 123;
+      if (moveDuringCI) remoteHead = 'd'.repeat(40);
+      if (moveTargetDuringCI) targetHead = 'd'.repeat(40);
       if (draftBodyChangesDuringCI) liveBody += ' edited during CI';
       return { data: { jobs: [{ name: 'review', status: 'completed', conclusion: 'success',
       steps: unknownFingerprint && path.includes('/16/') ? [] : [{ conclusion: 'success',
         name: 'Reviewed PR body ' + (evidenceMatches && (path.includes('/15/') || path.includes('/17/')) ? receipt.evidence : 'other-body')
-          + ' state ' + ((ciDraft ?? draft) ? 'draft' : 'ready') }] }] } };
+          + ' state ' + ((ciDraft ?? draft) ? 'draft' : 'ready') },
+        ...(independentEvidence ? [{ name: 'Verify independent low-risk acceptance', conclusion: 'success' }] : [])] }] } };
     }
     if (paginated && path.includes('/actions/runs?') && path.endsWith('page=1')) return { data: { workflow_runs: [] }, more: true };
     if (path.includes('/actions/')) return { data: { workflow_runs: (ready ? [...(cancelledVerify ? ['cancelled-verify'] : []), 'verify', ...(extraBodyRun ? ['other'] : []), ...(failedSameBody ? ['failed-same-body'] : []), 'pr-review'] : ['verify']).map(name => ({
@@ -503,6 +513,20 @@ test('readiness waits for both workflows and never writes to a mutable target', 
   reviewerId = 99;
   removeReviewDuringCI = false;
   assert.deepEqual(await checkMergeReadiness(receipt, request), { status: 'ready-to-merge' });
+  mediumRisk = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'human-review-required');
+  mediumRisk = false;
+  independentEvidence = false;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'independent-acceptance-missing');
+  independentEvidence = true;
+  moveDuringCI = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'candidate-moved');
+  moveDuringCI = false;
+  remoteHead = head;
+  moveTargetDuringCI = true;
+  assert.equal((await checkMergeReadiness(receipt, request)).status, 'candidate-moved');
+  moveTargetDuringCI = false;
+  targetHead = base;
   merged = true;
   evidenceMatches = false;
   liveBody = 'edited after the merge';
@@ -1283,4 +1307,58 @@ test('same-repository PRs opened by collaborators cannot enter automatic deliver
     : { data: { number: 24, state: 'open', user: { id: 29 }, head: { sha: head } } });
   await assert.rejects(openDelivery({ repo, recipient: 'owner', pr: 24 }, { base, initial: { head } }, base, { request }),
     /opened by the repository owner/);
+});
+
+test('two clean bots cannot override a broken link in the actual candidate commit', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'snapflow-independent-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Acceptance fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  const put = (path, value) => writeFileSync(join(cwd, path), value);
+  put('README.md', '# SnapFlow\n');
+  put('guide.md', '# Guide\n');
+  put('app.ts', 'export const limit = 5;\n');
+  git('add', '.');
+  git('commit', '-qm', 'baseline');
+  const base = git('rev-parse', 'HEAD');
+
+  const run = async (firstBotFindings = []) => {
+    git('add', '.');
+    git('commit', '-qm', 'candidate');
+    const head = git('rev-parse', 'HEAD');
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    const stages = [];
+    const result = await runReviewLoop({
+      initial: { head, tree },
+      teamCheck: () => ({ findings: [], blocked: false }),
+      verify: () => true,
+      policyReview: () => { stages.push('development'); return { findings: firstBotFindings }; },
+      publish: async candidate => ({ candidate, pull: { number: 1 } }),
+      review: async (_candidate, _objection, team) => {
+        stages.push('pull-request');
+        return { team, pr: { findings: [] } };
+      },
+      repair: () => assert.fail('No bot requested a repair'),
+      acceptance: (candidate, findings) => acceptanceForCandidate(cwd, base, candidate, findings, {
+        async assertPublished(published) {
+          assert.equal(published, head);
+          stages.push('remote-confirmed');
+        },
+      }),
+    });
+    assert.deepEqual(stages, ['development', 'pull-request', 'remote-confirmed']);
+    return result.status;
+  };
+
+  put('README.md', '# SnapFlow\n\n[Guide](missing.md)\n');
+  assert.equal(await run(), 'independent-acceptance-failed');
+  put('README.md', '# SnapFlow\n\n[Guide](guide.md)\n');
+  assert.equal(await run(), 'verified');
+  put('README.md', '# SnapFlow guide\n\n[Guide](guide.md)\n');
+  assert.equal(await run([{ severity: 2 }]), 'human-review-required');
+  put('app.ts', 'export const limit = 6;\n');
+  assert.equal(await run(), 'human-review-required');
 });
