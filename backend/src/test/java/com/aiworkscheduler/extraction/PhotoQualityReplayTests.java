@@ -7,47 +7,72 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "snapflow.photo.replay", matches = ".+")
 class PhotoQualityReplayTests {
     @Test
     void candidateMeetsFieldAccuracyWithoutIncreasingWrongEntries() throws Exception {
-        Path path = Path.of(System.getProperty("snapflow.photo.replay"));
-        JsonNode evaluation = new ObjectMapper().readTree(path.toFile());
-        LocalDate referenceDate = LocalDate.parse(evaluation.required("referenceDate").asText());
+        var json = new ObjectMapper();
+        JsonNode candidateEvaluation = json.readTree(Path.of(System.getProperty("snapflow.photo.replay")).toFile());
+        String beforePath = System.getProperty("snapflow.photo.replay.baseline");
+        boolean postprocessOnly = Boolean.getBoolean("snapflow.photo.replay.postprocessOnly");
+        assertTrue(postprocessOnly || beforePath != null, "Model comparison requires a separate baseline response file");
+        JsonNode baselineEvaluation = postprocessOnly ? candidateEvaluation : json.readTree(Path.of(beforePath).toFile());
+        LocalDate referenceDate = LocalDate.parse(candidateEvaluation.required("referenceDate").asText());
+        assertEquals(candidateEvaluation.required("referenceDate"), baselineEvaluation.required("referenceDate"));
         String model = System.getProperty("snapflow.photo.replay.model", "Sol");
-        Set<String> distinctCases = new HashSet<>();
+        String baselineModel = System.getProperty("snapflow.photo.replay.baselineModel", model);
+        var previousCases = samples(baselineEvaluation, baselineModel);
+        var candidateCases = samples(candidateEvaluation, model);
+        assertEquals(previousCases.keySet(), candidateCases.keySet(), "Paired response files must contain the same cases");
+        assertTrue(candidateCases.size() >= 20, "Replay needs at least 20 distinct photos");
+
         var baseline = new Score();
         var automatic = new Score();
         var assisted = new Score();
-
-        for (JsonNode sample : evaluation.required("cases")) {
-            if (!model.equals(sample.required("model").asText())) continue;
-            assertTrue(distinctCases.add(sample.required("file").asText()), "Duplicate case identifier");
-            assertEquals(200, sample.required("status").asInt(), "Provider call did not succeed");
-            assertEquals(Draft.FIELDS.size(), sample.required("expected").size(), "Incomplete gold row");
-            Draft original = Draft.from(sample.required("draft"), null, referenceDate);
-            baseline.add(original, sample.required("expected"), false);
-            Draft candidate = original.suggestPhotoMonthDays();
-            automatic.add(candidate, sample.required("expected"), false);
-            assisted.add(candidate, sample.required("expected"), true);
+        for (var entry : candidateCases.entrySet()) {
+            JsonNode previous = previousCases.get(entry.getKey());
+            JsonNode sample = entry.getValue();
+            if (!postprocessOnly) {
+                String digest = sample.required("sha256").asText();
+                assertTrue(digest.matches("(?i)[a-f0-9]{64}"), "Image digest is required for live model comparison");
+                assertEquals(digest, previous.required("sha256").asText(), "Paired image content differs");
+            }
+            JsonNode gold = sample.required("expected");
+            assertEquals(gold, previous.required("expected"), "Paired gold differs");
+            assertEquals(Draft.FIELDS.size(), gold.size(), "Incomplete gold row");
+            Draft original = Draft.from(previous.required("draft"), null, referenceDate);
+            Draft candidate = Draft.from(sample.required("draft"), null, referenceDate).suggestPhotoMonthDays();
+            baseline.add(original, gold, false);
+            automatic.add(candidate, gold, false);
+            assisted.add(candidate, gold, true);
         }
 
-        assertTrue(distinctCases.size() >= 20, "Replay needs at least 20 distinct photos");
         System.out.printf("Photo replay (%s), %d cases: baseline %d/%d wrong %d; automatic %d/%d wrong %d; assisted %d/%d wrong %d%n",
-                model, distinctCases.size(), baseline.correct, baseline.total, baseline.wrong,
+                model, candidateCases.size(), baseline.correct, baseline.total, baseline.wrong,
                 automatic.correct, automatic.total, automatic.wrong, assisted.correct, assisted.total, assisted.wrong);
         assertTrue(assisted.wrong <= baseline.wrong, "Candidate introduced wrong date suggestions");
         Score candidate = Boolean.getBoolean("snapflow.photo.replay.automatic") ? automatic : assisted;
         assertTrue(candidate.correct * 100 >= candidate.total * 95, "Candidate missed 95% field accuracy");
         assertTrue(candidate.wrong <= baseline.wrong, "Candidate increased wrong entries");
+    }
+
+    private static Map<String, JsonNode> samples(JsonNode evaluation, String model) {
+        var cases = new LinkedHashMap<String, JsonNode>();
+        for (JsonNode sample : evaluation.required("cases")) {
+            if (!model.equals(sample.required("model").asText())) continue;
+            assertEquals(200, sample.required("status").asInt(), "Provider call did not succeed");
+            assertNull(cases.put(sample.required("file").asText(), sample), "Duplicate case identifier");
+        }
+        return cases;
     }
 
     private static class Score {
@@ -56,7 +81,7 @@ class PhotoQualityReplayTests {
         int wrong;
 
         void add(Draft draft, JsonNode expected, boolean acceptSuggestions) {
-            List<Draft.Field> fields = Arrays.asList(draft.name(), draft.status(), draft.visitDate(),
+            List<Draft.Field> fields = List.of(draft.name(), draft.status(), draft.visitDate(),
                     draft.reviewDueDate(), draft.reapplyDate());
             for (int index = 0; index < fields.size(); index++) {
                 total++;
@@ -64,7 +89,7 @@ class PhotoQualityReplayTests {
                 String value = acceptSuggestions && field.value() == null ? field.suggestedValue() : field.value();
                 JsonNode gold = expected.get(index);
                 String target = gold.isNull() ? null : gold.asText();
-                if (java.util.Objects.equals(value, target)) {
+                if (Objects.equals(value, target)) {
                     correct++;
                 } else if (value != null) {
                     wrong++;

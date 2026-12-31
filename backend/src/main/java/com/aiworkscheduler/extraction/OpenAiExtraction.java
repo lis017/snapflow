@@ -54,7 +54,8 @@ class OpenAiExtraction {
     private static final String MONTH_DAY_EVIDENCE = """
             When a photo clearly labels a date but omits the year, leave its value null. Only if the
             label is explicit for that exact role, preserve the label and month/day together as the
-            evidence, for example "방문일: 1월 20일" or "리뷰 마감 1/20". Never add a label that is
+            evidence. Supported labels are 방문일, 리뷰 마감, 리뷰 마감일, 리뷰 제출 기한, 재신청 가능일,
+            and 재지원 가능일. Never add a label that is
             not in the photo. For an uncertain role or conflicting dates, leave the evidence null.
             Keep the existing date-only evidence format for every date with a year.
             """;

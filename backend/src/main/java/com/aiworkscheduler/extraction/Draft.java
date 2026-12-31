@@ -15,7 +15,7 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
 
     static final List<String> FIELDS = List.of("name", "status", "visitDate", "reviewDueDate", "reapplyDate");
     private static final Pattern VISIT_LABEL = Pattern.compile("^방문일(?:\\s*[:：]\\s*|\\s+)(.+)$");
-    private static final Pattern REVIEW_LABEL = Pattern.compile("^리뷰\\s*마감(?:일)?(?:\\s*[:：]\\s*|\\s+)(.+)$");
+    private static final Pattern REVIEW_LABEL = Pattern.compile("^리뷰\\s*(?:마감(?:일)?|제출 기한)(?:\\s*[:：]\\s*|\\s+)(.+)$");
     private static final Pattern REAPPLY_LABEL = Pattern.compile("^재(?:신청|지원)\\s*가능일(?:\\s*[:：]\\s*|\\s+)(.+)$");
 
     static Draft from(JsonNode result, String source, LocalDate reference) {
@@ -39,9 +39,15 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
                 .map(field -> DraftDates.explicitDate(field.evidence()))
                 .filter(Objects::nonNull)
                 .toList();
-        return new Draft(name, status, suggestMonthDay(visitDate, VISIT_LABEL, anchors),
-                suggestMonthDay(reviewDueDate, REVIEW_LABEL, anchors),
-                suggestMonthDay(reapplyDate, REAPPLY_LABEL, anchors));
+        Field visit = suggestMonthDay(visitDate, VISIT_LABEL, anchors);
+        Field review = suggestMonthDay(reviewDueDate, REVIEW_LABEL, anchors);
+        String visitValue = visit.value() == null ? visit.suggestedValue() : visit.value();
+        String reviewValue = review.value() == null ? review.suggestedValue() : review.value();
+        if (visitValue != null && reviewValue != null && visitValue.compareTo(reviewValue) > 0) {
+            visit = visitDate;
+            review = reviewDueDate;
+        }
+        return new Draft(name, status, visit, review, suggestMonthDay(reapplyDate, REAPPLY_LABEL, anchors));
     }
 
     private static Field suggestMonthDay(Field field, Pattern roleLabel, List<LocalDate> anchors) {
