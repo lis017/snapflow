@@ -136,10 +136,13 @@ test('a terminated supervisor does not grant the same worker time twice', async 
 const fixtureReadyTimeout = 240_000;
 const fixtureExitTimeout = 15_000;
 
-async function fixtureProcess(source, ...args) {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', source, ...args], {
+function fixtureProcess(source, ...args) {
+  return spawn(process.execPath, ['--input-type=module', '-e', source, ...args], {
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true,
   });
+}
+
+async function fixtureReady(child) {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(new Error('Queue fixture did not become ready')), fixtureReadyTimeout);
   try {
@@ -148,10 +151,6 @@ async function fixtureProcess(source, ...args) {
       once(child, 'exit', { signal: deadline.signal }).then(([code, signal]) => ({ code, signal })),
     ]);
     assert.equal(status, 'ready', 'Queue fixture exited before signalling readiness');
-    return child;
-  } catch (error) {
-    await killFixture(child);
-    throw error;
   } finally {
     clearTimeout(timer);
     deadline.abort();
@@ -174,7 +173,12 @@ async function killFixture(child) {
 }
 
 test('a queue fixture that exits before readiness fails with its exit status', async () => {
-  await assert.rejects(fixtureProcess('process.exit(7)'), /exited before signalling readiness/);
+  const child = fixtureProcess('process.exit(7)');
+  try {
+    await assert.rejects(fixtureReady(child), /exited before signalling readiness/);
+  } finally {
+    await killFixture(child);
+  }
 });
 
 test('force-killed supervisor resumes without replaying ready work or admitting an old child', async () => {
@@ -213,7 +217,7 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
       execFileSync(process.execPath, [gate, 'pin', task]);
     }
     const leaseFile = join(root, 'previous-lease.json');
-    supervisor = await fixtureProcess(`
+    supervisor = fixtureProcess(`
       import { writeFileSync } from "node:fs";
       import { join } from "node:path";
       import { runQueue } from RUNNER_URL;
@@ -225,18 +229,20 @@ test('force-killed supervisor resumes without replaying ready work or admitting 
         await new Promise(resolve => process.once("disconnect", resolve));
       }, { concurrency: 1 });
     `.replace('RUNNER_URL', JSON.stringify(runner)), queue, leaseFile);
+    await fixtureReady(supervisor);
     assert.equal(status('done'), 'ready');
     assert.notEqual(status('pending'), 'ready');
     await assert.rejects(runQueue(queue), /Queue is busy/);
 
     const leaseModule = new URL('../task-queue-lease.mjs', import.meta.url).href;
-    orphan = await fixtureProcess(`
+    orphan = fixtureProcess(`
       import { readFileSync } from "node:fs";
       import { joinQueueLease } from LEASE_URL;
       joinQueueLease(JSON.parse(readFileSync(process.argv[1], "utf8")));
       process.send("ready");
       await new Promise(resolve => process.once("disconnect", resolve));
     `.replace('LEASE_URL', JSON.stringify(leaseModule)), leaseFile);
+    await fixtureReady(orphan);
     await killFixture(supervisor);
     await assert.rejects(runQueue(queue), /a child from its previous run is still active/);
     await killFixture(orphan);
