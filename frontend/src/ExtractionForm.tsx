@@ -230,6 +230,7 @@ export function ExtractionForm({ onDraft, onManual, onCancel, onSignedOut, onRou
       <label>
         <input type="checkbox" aria-describedby="openrouter-photo-notice" checked={useRouter} disabled={busy || connecting} onChange={event => {
           setUseRouter(event.target.checked);
+          if (!event.target.checked && availability !== 'ready') setImageReady(false);
           setRetryImage(null);
           setError('');
         }} />
