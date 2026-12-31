@@ -4,7 +4,7 @@ import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reviewDocs = new Set(['README.md', 'docs/portfolio-ai-native.md']);
-const inlineLink = /!?\[[^[\]<>\\&\x60\r\n]+\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
+const inlineLink = /!?\[([^[\]<>\\&\x60\r\n]+)\]\((?:<([^<>\r\n]+)>|([^\s()<>]+))\)/g;
 const literalPath = target => /^[a-z\d._/-]+$/i.test(target)
   && !target.startsWith('/') && !target.endsWith('/') && !/(?:^|\/)\.{1,2}$/.test(target);
 export const lowRiskStep = 'Verify independent low-risk acceptance';
@@ -44,8 +44,14 @@ export function independentAcceptance(cwd, base, head) {
       return normalized.split('\n').some(line => {
         const unquoted = line.replace(/^ {0,3}(?:> ?)+/, '');
         const listContent = unquoted.replace(/^(?:(?:[-*+]|\d+[.)]) )+/, '');
+        const delimiters = Array.from(unquoted.matchAll(/\x60+/g), match => match[0].length);
+        for (let start = 0; start < delimiters.length; start++) {
+          const end = delimiters.indexOf(delimiters[start], start + 1);
+          if (end < 0) return true;
+          start = end;
+        }
         return /[[\]<>]/.test(unquoted.replace(inlineLink, '')) || /^[ \t]+\S/.test(listContent)
-          || /^(?:[-*+]|\d+[.)])\t/.test(listContent);
+          || /^(?:[-*+]|\d+[.)])\t|\\\x60/.test(listContent);
       });
     };
     if ([oldSource, source].some(document => setextHeading.test(document) || hasUnsupportedMarkup(document))) {
@@ -69,23 +75,23 @@ export function independentAcceptance(cwd, base, head) {
       if (!/^[+-]/.test(change)) continue;
       const line = change.slice(1);
       // Require a single prose line without a block opener, indentation, or an empty separator.
-      if (!/^[\p{L}\p{N}]/u.test(line) || /^\d+[.)]\s/.test(line)) {
+      if (!/^[\p{L}\p{N}]/u.test(line) || /^\d+[.)](?:\s|$)/.test(line)) {
         return { status: 'human-review-required', filename };
       }
       // Rich Markdown and anchors need a renderer or a human decision.
-      const prose = line.replace(inlineLink, '');
+      const prose = line.replace(inlineLink, '$1');
       if (/!\[/.test(line)) return { status: 'human-review-required', filename };
       if (/[[\]<>\\#~|*_&@\x60]|\/\/|www\./i.test(prose)) {
         return { status: 'human-review-required', filename };
       }
-      for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
+      for (const [, , wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
         if (!literalPath(target)) return { status: 'human-review-required', filename };
       }
     }
     // A context edit can turn unchanged text into a rendered link.
     for (const line of source.split('\n')) {
-      for (const [, wrapped, bare] of line.matchAll(inlineLink)) {
+      for (const [, , wrapped, bare] of line.matchAll(inlineLink)) {
         const target = wrapped ?? bare;
         if (/^(?:https?:\/\/|mailto:|#)/i.test(target)) continue;
         if (!literalPath(target)) return { status: 'human-review-required', filename };

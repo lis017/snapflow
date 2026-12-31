@@ -1376,6 +1376,10 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n___\n');
   assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\n1.\n');
+  assert.equal(await run(), 'human-review-required');
+  put('README.md', '# SnapFlow\n\nRead [**Guide**](guide.md).\n');
+  assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n- ## Nested title\n');
   assert.equal(await run(), 'human-review-required');
   put('README.md', '# SnapFlow\n\n![Guide](guide.md)\n');
@@ -1458,4 +1462,11 @@ test('two clean bots cannot override a broken link in the actual candidate commi
   base = git('rev-parse', 'HEAD');
   put('README.md', '[Guide](guide.md) explains usage.\n\nUpdated introduction.\n');
   assert.equal(await run(), 'verified');
+
+  put('README.md', 'Run ' + String.fromCharCode(96) + '\nnpm test\n' + String.fromCharCode(96) + ' locally.\n');
+  git('add', 'README.md');
+  git('commit', '-qm', 'fixture with inline code crossing lines');
+  base = git('rev-parse', 'HEAD');
+  put('README.md', 'Run ' + String.fromCharCode(96) + '\nnpm publish\n' + String.fromCharCode(96) + ' locally.\n');
+  assert.equal(await run(), 'human-review-required');
 });
