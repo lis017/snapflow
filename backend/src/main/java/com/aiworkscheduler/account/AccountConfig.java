@@ -16,14 +16,17 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Configuration
 class AccountConfig {
+    private static final Pattern VERSIONED_ASSET = Pattern.compile("/assets/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\\.(js|css)");
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc, RememberedDevices rememberedDevices,
                                  @Value("${management.server.port:-1}") int operationsPort,
-                                 @Value("${account.registration.enabled:true}") boolean registrationEnabled) throws Exception {
+                                 @Value("${account.registration.enabled:true}") boolean registrationEnabled,
+                                 @Value("${app.static-cache.enabled:false}") boolean staticCacheEnabled) throws Exception {
         return http
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(request -> request.getLocalPort() == operationsPort
@@ -35,6 +38,21 @@ class AccountConfig {
                         .requestMatchers("/", "/index.html", "/assets/**", "/manifest.webmanifest",
                                 "/sw.js", "/offline.html", "/icons/**").permitAll()
                         .anyRequest().authenticated())
+                .headers(headers -> {
+                    if (staticCacheEnabled) {
+                        headers.addHeaderWriter((request, response) -> {
+                            if ("GET".equals(request.getMethod())
+                                    && VERSIONED_ASSET.matcher(request.getRequestURI()).matches()
+                                    && response.containsHeader("Last-Modified")
+                                    && (response.getStatus() == HttpServletResponse.SC_OK
+                                        || response.getStatus() == HttpServletResponse.SC_NOT_MODIFIED)) {
+                                response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+                                response.setHeader("Pragma", "");
+                                response.setHeader("Expires", "");
+                            }
+                        });
+                    }
+                })
                 .requestCache(cache -> cache.disable())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         (request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED)))
