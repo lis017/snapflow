@@ -228,7 +228,7 @@ function App() {
       .then((user) => { if (!request.signal.aborted) setEmail(user.email); })
       .catch((cause: unknown) => {
         if (!request.signal.aborted && !(cause instanceof ApiError && cause.status === 401)) {
-          setError(errorMessage(cause));
+          setError('로그인 상태를 확인할 수 없습니다. 다시 시도해 주세요.');
         }
       })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
