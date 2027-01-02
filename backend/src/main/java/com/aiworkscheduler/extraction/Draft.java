@@ -29,7 +29,7 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         Field status = read(result, "status", source);
         return new Draft(
                 name.value() != null && name.value().length() <= 150 && name.evidence().contains(name.value()) ? name : Field.EMPTY,
-                knownStatus(status) ? status : Field.EMPTY,
+                validatedStatus(status, source == null),
                 validatedDate(read(result, "visitDate", source), reference),
                 validatedDate(read(result, "reviewDueDate", source), reference),
                 validatedDate(read(result, "reapplyDate", source), reference)
@@ -37,16 +37,22 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
     }
 
     boolean needsPhotoReview() {
-        if (name.value() == null || java.util.stream.Stream.of(status, visitDate, reviewDueDate, reapplyDate)
-                .anyMatch(field -> field.value() == null && field.evidence() != null)) return true;
-        return visitDate.value() != null && reviewDueDate.value() != null
-                && visitDate.value().compareTo(reviewDueDate.value()) > 0;
+        return name.value() == null || hasPhotoDateConflict()
+                || java.util.stream.Stream.of(status, visitDate, reviewDueDate, reapplyDate)
+                .anyMatch(field -> field.value() == null && field.suggestedValue() == null && field.evidence() != null);
     }
 
     boolean keepsValidatedPhotoValues(Draft prior) {
+        boolean preservesDates = prior.hasPhotoDateConflict()
+                ? visitDate.value() != null && reviewDueDate.value() != null && !hasPhotoDateConflict()
+                : keepsValue(visitDate, prior.visitDate) && keepsValue(reviewDueDate, prior.reviewDueDate);
         return keepsValue(name, prior.name) && keepsValue(status, prior.status)
-                && keepsValue(visitDate, prior.visitDate) && keepsValue(reviewDueDate, prior.reviewDueDate)
-                && keepsValue(reapplyDate, prior.reapplyDate);
+                && preservesDates && keepsValue(reapplyDate, prior.reapplyDate);
+    }
+
+    private boolean hasPhotoDateConflict() {
+        return visitDate.value() != null && reviewDueDate.value() != null
+                && visitDate.value().compareTo(reviewDueDate.value()) > 0;
     }
 
     private static boolean keepsValue(Field field, Field prior) {
@@ -87,6 +93,11 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         if (!match.matches()) return field;
         LocalDate date = DraftDates.anchoredMonthDay(match.group(1), anchors);
         return date == null ? field : new Field(null, field.evidence(), date.toString());
+    }
+
+    private static Field validatedStatus(Field status, boolean photo) {
+        if (knownStatus(status)) return status;
+        return photo && status.evidence() != null ? new Field(null, status.evidence()) : Field.EMPTY;
     }
 
     private static boolean knownStatus(Field status) {
