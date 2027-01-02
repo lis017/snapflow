@@ -130,7 +130,9 @@ final class PhotoCandidateExperiment {
                                   java.util.concurrent.atomic.AtomicBoolean unavailableModel, Budget budget) {
         int correct = 0, wrong = 0, completed = 0;
         long input = 0, cached = 0, output = 0;
-        var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(), model.id(), false);
+        boolean advancedBaseline = model.equals(SOL);
+        var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(),
+                advancedBaseline ? SOL.id() : "", false);
         for (var fixture : fixtures) {
             if (budget.spent + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
                 budget.stopped = true;
@@ -140,7 +142,7 @@ final class PhotoCandidateExperiment {
             unavailableModel.set(false);
             Draft draft = null;
             try {
-                draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), true);
+                draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), advancedBaseline);
             } catch (RuntimeException error) {
                 System.out.printf("UNAVAILABLE %s %s%n", model.id(), error.getClass().getSimpleName());
             }

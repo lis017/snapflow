@@ -47,7 +47,7 @@ class ExtractionContractTests {
     private static MockMvc extractionMvc(OpenAiExtraction extraction) {
         var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
         org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false, new PhotoRouting(extraction, false, "", 0, 0, "")))
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false, new PhotoRouting(extraction, sharedAccess, false, "", 0, 0, "")))
                 .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .build();
     }
@@ -89,7 +89,7 @@ class ExtractionContractTests {
 
     @Test
     void premiumGrantDoesNotDependOnFreeModelQualification() throws Exception {
-        configureAdaptiveRouting("", "42");
+        configureAdaptiveRouting("", "42", 0, false);
         provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced"))
                 .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
         mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isOk());
@@ -122,11 +122,36 @@ class ExtractionContractTests {
         configureAdaptiveRouting(qualifiedModel, premiumAccounts, 95);
     }
 
+    @Test
+    void publicAccountsCannotUseTheSharedKeyWithoutAnEntitlement() throws Exception {
+        configureAdaptiveRouting("economy", "", 95, false);
+        mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void failedAutomaticUpgradeKeepsTheValidatedEconomyDraft() throws Exception {
+        configureAdaptiveRouting("economy", "");
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("economy"))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.reapplyDate.value").isEmpty());
+    }
+
     private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts, int correctFields) {
+        configureAdaptiveRouting(qualifiedModel, premiumAccounts, correctFields, true);
+    }
+
+    private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts, int correctFields, boolean sharedAllowed) {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
         var extraction = new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "text-model", "economy", "advanced");
-        var routing = new PhotoRouting(extraction, true, qualifiedModel, correctFields, 100, premiumAccounts);
+        var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
+        org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(sharedAllowed);
+        var routing = new PhotoRouting(extraction, sharedAccess, true, qualifiedModel, correctFields, 100, premiumAccounts);
         var account = org.mockito.Mockito.mock(com.aiworkscheduler.account.AccountPrincipal.class);
         org.mockito.Mockito.when(account.id()).thenReturn(42L);
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(

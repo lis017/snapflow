@@ -114,7 +114,14 @@ class OpenAiExtraction {
         String imageUrl = Screenshot.dataUrl(image);
         if (useAdvanced) return extract(null, imageUrl, reference, true);
         Draft economy = extract(null, imageUrl, reference, false);
-        return economy.needsPhotoReview() ? extract(null, imageUrl, reference, true) : economy;
+        if (!economy.needsPhotoReview()) return economy;
+        try {
+            return extract(null, imageUrl, reference, true);
+        } catch (ResponseStatusException failure) {
+            if (failure.getStatusCode() != HttpStatus.BAD_GATEWAY) throw failure;
+            log.warn("Automatic photo reanalysis failed; returning economy draft for confirmation");
+            return economy;
+        }
     }
 
     boolean economyQualified(String qualifiedModel) {

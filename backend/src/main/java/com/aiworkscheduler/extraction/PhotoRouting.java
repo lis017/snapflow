@@ -15,17 +15,19 @@ import java.util.stream.Collectors;
 @Component
 class PhotoRouting {
     private final OpenAiExtraction extraction;
+    private final SharedExtractionAccess sharedAccess;
     private final boolean enabled;
     private final String qualifiedModel;
     private final Set<Long> premiumAccounts;
 
-    PhotoRouting(OpenAiExtraction extraction,
+    PhotoRouting(OpenAiExtraction extraction, SharedExtractionAccess sharedAccess,
                  @Value("${app.extraction.photo-routing.enabled:false}") boolean enabled,
                  @Value("${app.extraction.photo-routing.qualified-model:}") String qualifiedModel,
                  @Value("${app.extraction.photo-routing.correct-fields:0}") int correctFields,
                  @Value("${app.extraction.photo-routing.total-fields:0}") int totalFields,
                  @Value("${app.extraction.photo-routing.premium-account-ids:}") String premiumAccountIds) {
         this.extraction = extraction;
+        this.sharedAccess = sharedAccess;
         this.enabled = enabled;
         this.qualifiedModel = meetsFreeQuality(correctFields, totalFields) ? qualifiedModel.strip() : "";
         this.premiumAccounts = Arrays.stream(premiumAccountIds.split(","))
@@ -45,6 +47,7 @@ class PhotoRouting {
     Draft extract(AccountPrincipal account, MultipartFile image, LocalDate reference, boolean retry) {
         if (account == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         boolean premium = premiumAccounts.contains(account.id());
+        if (!premium && !sharedAccess.allows(account)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         if (!premium && !extraction.economyQualified(qualifiedModel)) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         }
