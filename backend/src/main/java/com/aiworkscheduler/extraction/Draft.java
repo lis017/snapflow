@@ -43,6 +43,16 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
                 && visitDate.value().compareTo(reviewDueDate.value()) > 0;
     }
 
+    boolean keepsValidatedPhotoValues(Draft prior) {
+        return keepsValue(name, prior.name) && keepsValue(status, prior.status)
+                && keepsValue(visitDate, prior.visitDate) && keepsValue(reviewDueDate, prior.reviewDueDate)
+                && keepsValue(reapplyDate, prior.reapplyDate);
+    }
+
+    private static boolean keepsValue(Field field, Field prior) {
+        return prior.value() == null || prior.value().equals(field.value());
+    }
+
     Draft suggestPhotoMonthDays() {
         var dateFields = List.of(visitDate, reviewDueDate, reapplyDate);
         var years = new HashSet<Integer>();

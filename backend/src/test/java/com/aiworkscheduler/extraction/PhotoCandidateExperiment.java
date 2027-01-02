@@ -22,7 +22,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs only on named synthetic images with a pre-written answer key. */
 final class PhotoCandidateExperiment {
@@ -41,28 +40,44 @@ final class PhotoCandidateExperiment {
         var fixtures = readFixtures(dir, json);
         String key = System.getenv("OPENAI_API_KEY");
         if (key == null || key.isBlank()) throw new IllegalStateException("An existing OpenAI project credential is required");
-        var usage = new AtomicReference<JsonNode>();
-        var unavailableModel = new java.util.concurrent.atomic.AtomicBoolean();
+        var budget = new Budget();
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
         factory.setReadTimeout(Duration.ofSeconds(35));
         var client = RestClient.builder().requestFactory(new BufferingClientHttpRequestFactory(factory))
                 .requestInterceptor((request, body, execution) -> {
+                    if (budget.spent + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
+                        budget.stopped = true;
+                        throw new IllegalStateException("No budget for another provider call");
+                    }
+                    String modelId = json.readTree(body).required("model").asText();
+                    Model model = modelId.equals(SOL.id()) ? SOL : CANDIDATES.stream()
+                            .filter(candidate -> candidate.id().equals(modelId)).findFirst().orElseThrow();
+                    budget.awaitingUsage = true;
                     var response = execution.execute(request, body);
                     if (response.getStatusCode().is2xxSuccessful()) {
-                        usage.set(json.readTree(response.getBody()).path("usage"));
-                    } else if (response.getStatusCode().value() == 404) {
-                        unavailableModel.set("model_not_found".equals(json.readTree(response.getBody()).path("error").path("code").asText()));
+                        JsonNode tokens = json.readTree(response.getBody()).path("usage");
+                        if (tokens.path("input_tokens").isIntegralNumber() && tokens.path("output_tokens").isIntegralNumber()) {
+                            long in = tokens.path("input_tokens").asLong();
+                            long cache = tokens.path("input_tokens_details").path("cached_tokens").asLong();
+                            long out = tokens.path("output_tokens").asLong();
+                            budget.calls.add(new Usage(in, cache, out));
+                            budget.spent += model.cost(in, cache, out);
+                            budget.awaitingUsage = false;
+                        }
+                    } else if (response.getStatusCode().value() == 404
+                            && "model_not_found".equals(json.readTree(response.getBody()).path("error").path("code").asText())) {
+                        budget.unavailableModel = true;
+                        budget.awaitingUsage = false;
                     }
                     return response;
                 });
-        var budget = new Budget();
-        Result baseline = measure(SOL, fixtures, client, json, key, usage, unavailableModel, budget);
+        Result baseline = measure(SOL, fixtures, client, json, key, budget);
         if (baseline.completed() != fixtures.size()) {
             System.out.println("NEXT stop-for-incomplete-baseline");
             return;
         }
         for (var model : CANDIDATES) {
-            Result result = measure(model, fixtures, client, json, key, usage, unavailableModel, budget);
+            Result result = measure(model, fixtures, client, json, key, budget);
             if (qualifies(result, baseline, fixtures.size())) {
                 System.out.println("NEXT selected-for-independent-validation " + model.id());
                 return;
@@ -126,40 +141,32 @@ final class PhotoCandidateExperiment {
     }
 
     private static Result measure(Model model, List<Fixture> fixtures, RestClient.Builder client, ObjectMapper json,
-                                  String key, AtomicReference<JsonNode> usage,
-                                  java.util.concurrent.atomic.AtomicBoolean unavailableModel, Budget budget) {
+                                  String key, Budget budget) {
         int correct = 0, wrong = 0, completed = 0;
         long input = 0, cached = 0, output = 0;
         boolean advancedBaseline = model.equals(SOL);
-        var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(),
-                advancedBaseline ? SOL.id() : "", false);
+        var extraction = new OpenAiExtraction(client.clone(), json, key, model.id(), model.id(), SOL.id(), false);
+        double initialSpend = budget.spent;
+        var reference = LocalDate.parse("2027-01-10");
         for (var fixture : fixtures) {
-            if (budget.spent + NEXT_CALL_RESERVE > MAX_ESTIMATED_COST) {
-                budget.stopped = true;
-                break;
-            }
-            usage.set(null);
-            unavailableModel.set(false);
+            budget.calls.clear();
+            budget.unavailableModel = false;
             Draft draft = null;
             try {
-                draft = extraction.extract(null, fixture.image(), LocalDate.parse("2027-01-10"), advancedBaseline);
+                draft = advancedBaseline ? extraction.extract(null, fixture.image(), reference, true)
+                        : extraction.extractAdaptivePhoto(fixture.image(), reference, false, model.id());
             } catch (RuntimeException error) {
                 System.out.printf("UNAVAILABLE %s %s%n", model.id(), error.getClass().getSimpleName());
             }
-            if (unavailableModel.get()) break;
-            JsonNode tokens = usage.get();
-            if (tokens == null || !tokens.path("input_tokens").isIntegralNumber()
-                    || !tokens.path("output_tokens").isIntegralNumber()) {
+            if (budget.awaitingUsage) {
                 throw new IllegalStateException("Provider usage missing; no further requests");
             }
-            long in = tokens.path("input_tokens").asLong();
-            long cache = tokens.path("input_tokens_details").path("cached_tokens").asLong();
-            long out = tokens.path("output_tokens").asLong();
-            budget.spent += model.cost(in, cache, out);
-            input += in;
-            cached += cache;
-            output += out;
-            if (draft == null) break;
+            for (Usage call : budget.calls) {
+                input += call.input();
+                cached += call.cached();
+                output += call.output();
+            }
+            if (draft == null || budget.stopped || budget.unavailableModel) break;
             completed++;
             String[] values = {draft.name().value(), draft.status().value(), draft.visitDate().value(),
                     draft.reviewDueDate().value(), draft.reapplyDate().value()};
@@ -168,7 +175,7 @@ final class PhotoCandidateExperiment {
                 else if (values[index] != null) wrong++;
             }
         }
-        double cost = model.cost(input, cached, output);
+        double cost = budget.spent - initialSpend;
         System.out.printf(java.util.Locale.ROOT,
                 "RESULT %s completed=%d correct=%d wrong=%d input=%d cached=%d output=%d estimatedUSD=%.8f%n",
                 model.id(), completed, correct, wrong, input, cached, output, cost);
@@ -176,10 +183,14 @@ final class PhotoCandidateExperiment {
     }
 
     private static final class Budget {
+        private final List<Usage> calls = new ArrayList<>();
         private double spent;
+        private boolean awaitingUsage;
+        private boolean unavailableModel;
         private boolean stopped;
     }
 
+    private record Usage(long input, long cached, long output) {}
     record Result(int completed, int correct, int wrong, double cost) {}
     private record Fixture(Image image, JsonNode gold) {}
     private record Model(String id, double inputPrice, double cachedPrice, double outputPrice) {

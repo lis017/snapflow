@@ -116,7 +116,8 @@ class OpenAiExtraction {
         Draft economy = extract(null, imageUrl, reference, false);
         if (!economy.needsPhotoReview()) return economy;
         try {
-            return extract(null, imageUrl, reference, true);
+            Draft advanced = extract(null, imageUrl, reference, true);
+            return !advanced.needsPhotoReview() && advanced.keepsValidatedPhotoValues(economy) ? advanced : economy;
         } catch (ResponseStatusException failure) {
             if (failure.getStatusCode() != HttpStatus.BAD_GATEWAY) throw failure;
             log.warn("Automatic photo reanalysis failed; returning economy draft for confirmation");

@@ -141,6 +141,25 @@ class ExtractionContractTests {
                 .andExpect(MockMvcResultMatchers.jsonPath("$.reapplyDate.value").isEmpty());
     }
 
+    @Test
+    void automaticUpgradeCannotEraseAValidatedField() throws Exception {
+        configureAdaptiveRouting("economy", "");
+        var json = new ObjectMapper();
+        var lessComplete = json.readTree(fixture("responses-completed.json").getInputStream());
+        var body = (com.fasterxml.jackson.databind.node.ObjectNode) lessComplete.at("/output/0/content/0");
+        var draft = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(body.path("text").asText());
+        draft.putObject("visitDate").putNull("value").putNull("evidence");
+        draft.putObject("reapplyDate").putNull("value").putNull("evidence");
+        body.put("text", json.writeValueAsString(draft));
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("economy"))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced"))
+                .andRespond(withSuccess(lessComplete.toString(), MediaType.APPLICATION_JSON));
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.visitDate.value").value("2026-12-20"));
+    }
+
     private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts, int correctFields) {
         configureAdaptiveRouting(qualifiedModel, premiumAccounts, correctFields, true);
     }
