@@ -36,6 +36,13 @@ record Draft(Field name, Field status, Field visitDate, Field reviewDueDate, Fie
         );
     }
 
+    boolean needsPhotoReview() {
+        if (name.value() == null || java.util.stream.Stream.of(status, visitDate, reviewDueDate, reapplyDate)
+                .anyMatch(field -> field.value() == null && field.evidence() != null)) return true;
+        return visitDate.value() != null && reviewDueDate.value() != null
+                && visitDate.value().compareTo(reviewDueDate.value()) > 0;
+    }
+
     Draft suggestPhotoMonthDays() {
         var dateFields = List.of(visitDate, reviewDueDate, reapplyDate);
         var years = new HashSet<Integer>();

@@ -47,14 +47,83 @@ class ExtractionContractTests {
     private static MockMvc extractionMvc(OpenAiExtraction extraction) {
         var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
         org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false))
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false, new PhotoRouting(extraction, false, "", "")))
                 .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .build();
     }
 
     @AfterEach
     void verifyProviderCalls() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
         provider.verify();
+    }
+
+    @Test
+    void adaptiveRouteUsesEconomyOnceAndSendsDifficultPhotoToAdvanced() throws Exception {
+        configureAdaptiveRouting("economy", "");
+        var json = new ObjectMapper();
+        var simple = json.readTree(fixture("responses-completed.json").getInputStream());
+        var body = (com.fasterxml.jackson.databind.node.ObjectNode) simple.at("/output/0/content/0");
+        var draft = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(body.path("text").asText());
+        draft.putObject("reapplyDate").putNull("value").putNull("evidence");
+        body.put("text", json.writeValueAsString(draft));
+        var success = withSuccess(simple.toString(), MediaType.APPLICATION_JSON);
+        var difficult = withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON);
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("economy")).andRespond(success);
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("economy")).andRespond(difficult);
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced")).andRespond(success);
+        var image = sampleImage();
+        mvc.perform(multipart(ROUTE).file(image).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk()).andExpect(MockMvcResultMatchers.jsonPath("$.reviewDueDate.value").value("2026-12-22"));
+        mvc.perform(multipart(ROUTE).file(image).param("referenceDate", "2026-12-21"))
+                .andExpect(status().isOk()).andExpect(MockMvcResultMatchers.jsonPath("$.reapplyDate.evidence").isEmpty());
+    }
+
+    @Test
+    void adaptiveRetryGoesStraightToAdvanced() throws Exception {
+        configureAdaptiveRouting("economy", "");
+        var success = withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON);
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced")).andRespond(success);
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("reanalyze", "true")).andExpect(status().isOk());
+    }
+
+    @Test
+    void premiumGrantDoesNotDependOnFreeModelQualification() throws Exception {
+        configureAdaptiveRouting("", "42");
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("advanced"))
+                .andRespond(withSuccess(fixture("responses-completed.json"), MediaType.APPLICATION_JSON));
+        mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isOk());
+    }
+
+    @Test
+    void unqualifiedEconomyAndClientClaimDoNotUnlockProviderAccess() throws Exception {
+        configureAdaptiveRouting("old-model", "41");
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("paid", "true"))
+                .andExpect(status().isServiceUnavailable());
+        mvc.perform(multipart(ROUTE).file(sampleImage()).param("reanalyze", "true"))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void adaptiveRouteDoesNotCallAdvancedAfterProviderFailure() throws Exception {
+        configureAdaptiveRouting("economy", "");
+        provider.expect(requestTo(PROVIDER)).andExpect(jsonPath("$.model").value("economy"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isBadGateway());
+    }
+
+    private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts) {
+        var builder = RestClient.builder();
+        provider = MockRestServiceServer.bindTo(builder).build();
+        var extraction = new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "text-model", "economy", "advanced");
+        var routing = new PhotoRouting(extraction, true, qualifiedModel, premiumAccounts);
+        var account = org.mockito.Mockito.mock(com.aiworkscheduler.account.AccountPrincipal.class);
+        org.mockito.Mockito.when(account.id()).thenReturn(42L);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(account, null, java.util.List.of()));
+        mvc = MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, null, false, routing))
+                .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
+                .build();
     }
 
     @Test

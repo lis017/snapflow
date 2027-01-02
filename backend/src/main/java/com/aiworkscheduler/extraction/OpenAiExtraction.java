@@ -103,13 +103,34 @@ class OpenAiExtraction {
 
     Draft extract(String text, MultipartFile image, LocalDate reference, boolean reanalyze) {
         if (apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        return extract(text, text == null ? Screenshot.dataUrl(image) : null, reference, reanalyze);
+    }
+
+    Draft extractAdaptivePhoto(MultipartFile image, LocalDate reference, boolean useAdvanced, String qualifiedModel) {
+        if (apiKey.isBlank() || photoReanalysisModel.isBlank() || photoReanalysisModel.equals(photoEconomyModel)
+                || (!useAdvanced && !economyQualified(qualifiedModel))) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        String imageUrl = Screenshot.dataUrl(image);
+        if (useAdvanced) return extract(null, imageUrl, reference, true);
+        Draft economy = extract(null, imageUrl, reference, false);
+        return economy.needsPhotoReview() ? extract(null, imageUrl, reference, true) : economy;
+    }
+
+    boolean economyQualified(String qualifiedModel) {
+        return !qualifiedModel.isBlank() && qualifiedModel.equals(photoEconomyModel)
+                && !photoReanalysisModel.isBlank() && !photoReanalysisModel.equals(photoEconomyModel)
+                && !apiKey.isBlank();
+    }
+
+    private Draft extract(String text, String imageUrl, LocalDate reference, boolean reanalyze) {
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
         content.add(Map.of("type", "input_text", "text", referenceLine));
         if (text != null) {
             content.add(Map.of("type", "input_text", "text", text));
         } else {
-            content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
+            content.add(Map.of("type", "input_image", "image_url", imageUrl, "detail", "high"));
         }
         boolean photo = text == null;
         boolean enhancedPhoto = photo && !photoReanalysisModel.isBlank()
