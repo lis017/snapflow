@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Runs only on named synthetic images with a pre-written answer key. */
 final class PhotoCandidateExperiment {
     private static final int MIN_PHOTOS = 20;
-    private static final int MIN_ACCURACY_PERCENT = 95;
     private static final double MAX_ESTIMATED_COST = 0.15;
     private static final double NEXT_CALL_RESERVE = 0.02;
     private static final Model SOL = new Model("gpt-6.2-sol", 2, 0.10, 10);
@@ -81,7 +80,7 @@ final class PhotoCandidateExperiment {
 
     static boolean qualifies(Result candidate, Result baseline, int photos) {
         return photos >= MIN_PHOTOS && candidate.completed() == photos && baseline.completed() == photos
-                && candidate.correct() * 100L >= photos * 5L * MIN_ACCURACY_PERCENT
+                && PhotoRouting.meetsFreeQuality(candidate.correct(), photos * Draft.FIELDS.size())
                 && candidate.wrong() <= baseline.wrong() && candidate.cost() < baseline.cost();
     }
 

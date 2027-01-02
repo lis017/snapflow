@@ -47,7 +47,7 @@ class ExtractionContractTests {
     private static MockMvc extractionMvc(OpenAiExtraction extraction) {
         var sharedAccess = org.mockito.Mockito.mock(SharedExtractionAccess.class);
         org.mockito.Mockito.when(sharedAccess.allows(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false, new PhotoRouting(extraction, false, "", "")))
+        return MockMvcBuilders.standaloneSetup(new ExtractionController(extraction, null, sharedAccess, false, new PhotoRouting(extraction, false, "", 0, 0, "")))
                 .setCustomArgumentResolvers(new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .build();
     }
@@ -112,11 +112,21 @@ class ExtractionContractTests {
         mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isBadGateway());
     }
 
+    @Test
+    void sameEconomyModelCannotLaunchBelowNinetyFivePercent() throws Exception {
+        configureAdaptiveRouting("economy", "", 94);
+        mvc.perform(multipart(ROUTE).file(sampleImage())).andExpect(status().isServiceUnavailable());
+    }
+
     private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts) {
+        configureAdaptiveRouting(qualifiedModel, premiumAccounts, 95);
+    }
+
+    private void configureAdaptiveRouting(String qualifiedModel, String premiumAccounts, int correctFields) {
         var builder = RestClient.builder();
         provider = MockRestServiceServer.bindTo(builder).build();
         var extraction = new OpenAiExtraction(builder, new ObjectMapper(), "fixture-key", "text-model", "economy", "advanced");
-        var routing = new PhotoRouting(extraction, true, qualifiedModel, premiumAccounts);
+        var routing = new PhotoRouting(extraction, true, qualifiedModel, correctFields, 100, premiumAccounts);
         var account = org.mockito.Mockito.mock(com.aiworkscheduler.account.AccountPrincipal.class);
         org.mockito.Mockito.when(account.id()).thenReturn(42L);
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(

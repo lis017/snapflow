@@ -22,13 +22,20 @@ class PhotoRouting {
     PhotoRouting(OpenAiExtraction extraction,
                  @Value("${app.extraction.photo-routing.enabled:false}") boolean enabled,
                  @Value("${app.extraction.photo-routing.qualified-model:}") String qualifiedModel,
+                 @Value("${app.extraction.photo-routing.correct-fields:0}") int correctFields,
+                 @Value("${app.extraction.photo-routing.total-fields:0}") int totalFields,
                  @Value("${app.extraction.photo-routing.premium-account-ids:}") String premiumAccountIds) {
         this.extraction = extraction;
         this.enabled = enabled;
-        this.qualifiedModel = qualifiedModel.strip();
+        this.qualifiedModel = meetsFreeQuality(correctFields, totalFields) ? qualifiedModel.strip() : "";
         this.premiumAccounts = Arrays.stream(premiumAccountIds.split(","))
                 .map(String::strip).filter(id -> !id.isEmpty()).map(Long::valueOf)
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    static boolean meetsFreeQuality(int correctFields, int totalFields) {
+        return totalFields >= 20 * Draft.FIELDS.size() && totalFields % Draft.FIELDS.size() == 0
+                && correctFields <= totalFields && correctFields * 100L >= totalFields * 95L;
     }
 
     boolean enabled() {
