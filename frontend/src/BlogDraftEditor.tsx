@@ -202,6 +202,12 @@ export function BlogDraftEditor({ campaignId, campaignName, example, onExampleCh
           <button type="button" disabled={busy || !notes.trim()} onClick={() => void copyPersonalPrompt()}>
             내 AI 요청문 복사
           </button>
+          {import.meta.env.VITE_CONFIRMED_BLOG_PREVIEW === 'true' &&
+            <button type="button" disabled={busy || !notes.trim()} onClick={() => {
+              setDraft({ title: campaignName + ' 일정 메모', body: notes });
+              setError('');
+              setNotice('확인한 메모를 그대로 담았어요. 외부 모델은 사용하지 않았어요.');
+            }}>확인한 메모로 초안 만들기</button>}
           <a href="https://chatgpt.com/" target="_blank" rel="noreferrer">ChatGPT 열기</a>
           <a href="https://gemini.google.com/" target="_blank" rel="noreferrer">Gemini 열기</a>
         </div>

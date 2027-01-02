@@ -52,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.blog-draft.enabled=true",
         "app.blog-draft.openrouter.enabled=true",
         "app.extraction.openrouter-photo.enabled=true",
+        "app.extraction.photo-resolve-month-days=true",
         "app.blog-draft.openrouter.callback-url=https://snapflow.example.test" + BlogOpenRouterSession.CALLBACK,
         "app.extraction.api-key=fixture-openai",
         "app.reminders.scheduler-enabled=false"
@@ -158,7 +159,9 @@ class BlogOpenRouterFlowTests {
 
         provider.responses.add(photoResponse());
         mvc.perform(write(multipart(route).file(photo).param("provider", "openrouter").param("openRouterPhotoConsent", "true"), owner, null))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.name.value").value("Synthetic campaign"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name.value").value("Synthetic campaign"))
+                .andExpect(jsonPath("$.reviewDueDate.value").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.reviewDueDate.suggestedValue").value("2027-01-20"));
         var call = provider.calls.remove();
         assertEquals("Bearer " + KEY, call.authorization());
         assertEquals("openrouter/free", call.body().path("model").asText());
@@ -293,6 +296,8 @@ class BlogOpenRouterFlowTests {
         var output = json.createObjectNode();
         for (String field : Draft.FIELDS) output.putObject(field).putNull("value").putNull("evidence");
         output.putObject("name").put("value", "Synthetic campaign").put("evidence", "Synthetic campaign");
+        output.putObject("visitDate").put("value", "2027-01-12").put("evidence", "2027-01-12");
+        output.putObject("reviewDueDate").putNull("value").put("evidence", "리뷰 마감 1월 20일");
         var envelope = json.createObjectNode();
         envelope.putArray("choices").addObject().put("finish_reason", "stop")
                 .putObject("message").put("content", output.toString());

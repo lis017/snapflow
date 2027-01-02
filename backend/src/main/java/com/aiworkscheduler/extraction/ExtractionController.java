@@ -26,14 +26,16 @@ class ExtractionController {
 
     private final BlogOpenRouterSession openRouter;
     private final boolean photoEnabled;
+    private final PhotoRouting photoRouting;
 
     ExtractionController(OpenAiExtraction extraction, BlogOpenRouterSession openRouter,
                          SharedExtractionAccess sharedAccess,
-                         @Value("${app.extraction.openrouter-photo.enabled:false}") boolean photoEnabled) {
+                         @Value("${app.extraction.openrouter-photo.enabled:false}") boolean photoEnabled, PhotoRouting photoRouting) {
         this.extraction = extraction;
         this.sharedAccess = sharedAccess;
         this.openRouter = openRouter;
         this.photoEnabled = photoEnabled;
+        this.photoRouting = photoRouting;
     }
 
     @GetMapping("/api/campaigns/extract/openrouter")
@@ -68,6 +70,9 @@ class ExtractionController {
             if (!photoEnabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             if (!openRouterPhotoConsent) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             return extraction.extractPhotoWithAccount(openRouter, account.id(), request.getSession(false), image, referenceDate);
+        }
+        if (hasImage && photoRouting.enabled()) {
+            return photoRouting.extract(account, image, referenceDate, reanalyze);
         }
         if (!sharedAccess.allows(account)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         return extraction.extract(hasText ? text : null, image, referenceDate, reanalyze);

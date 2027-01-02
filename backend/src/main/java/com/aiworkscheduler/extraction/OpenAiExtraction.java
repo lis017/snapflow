@@ -51,6 +51,15 @@ class OpenAiExtraction {
             Check the campaign name character by character. Keep ambiguous or yearless dates null.
             """;
 
+    private static final String MONTH_DAY_EVIDENCE = """
+            When a photo clearly labels a date but omits the year, leave its value null. Only if the
+            label is explicit for that exact role, preserve the label and month/day together as the
+            evidence. Supported labels are 방문일, 리뷰 마감, 리뷰 마감일, 리뷰 제출 기한, 재신청 가능일,
+            and 재지원 가능일. Never add a label that is
+            not in the photo. For an uncertain role or conflicting dates, leave the evidence null.
+            Keep the existing date-only evidence format for every date with a year.
+            """;
+
     private static final Logger log = LoggerFactory.getLogger(OpenAiExtraction.class);
     private static final String PROVIDER_URL = "https://api.openai.com/v1";
     private static final Map<String, Object> FORMAT = format();
@@ -61,19 +70,27 @@ class OpenAiExtraction {
     private final String model;
     private final String photoEconomyModel;
     private final String photoReanalysisModel;
+    private final boolean resolvePhotoMonthDays;
 
     @Autowired
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json,
                      @Value("${app.extraction.api-key:}") String apiKey,
                      @Value("${app.extraction.model:gpt-5.4-mini-2026-03-17}") String model,
                      @Value("${app.extraction.photo-economy-model:gpt-6-luna}") String photoEconomyModel,
-                     @Value("${app.extraction.photo-reanalysis-model:}") String photoReanalysisModel) {
+                     @Value("${app.extraction.photo-reanalysis-model:}") String photoReanalysisModel,
+                     @Value("${app.extraction.photo-resolve-month-days:false}") boolean resolvePhotoMonthDays) {
         this.client = builder.baseUrl(PROVIDER_URL).build();
         this.json = json;
         this.apiKey = apiKey;
         this.model = model;
         this.photoEconomyModel = photoEconomyModel;
         this.photoReanalysisModel = photoReanalysisModel.strip();
+        this.resolvePhotoMonthDays = resolvePhotoMonthDays;
+    }
+
+    OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model,
+                     String photoEconomyModel, String photoReanalysisModel) {
+        this(builder, json, apiKey, model, photoEconomyModel, photoReanalysisModel, false);
     }
 
     OpenAiExtraction(RestClient.Builder builder, ObjectMapper json, String apiKey, String model) {
@@ -86,29 +103,60 @@ class OpenAiExtraction {
 
     Draft extract(String text, MultipartFile image, LocalDate reference, boolean reanalyze) {
         if (apiKey.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        return extract(text, text == null ? Screenshot.dataUrl(image) : null, reference, reanalyze);
+    }
+
+    Draft extractAdaptivePhoto(MultipartFile image, LocalDate reference, boolean useAdvanced, String qualifiedModel) {
+        if (apiKey.isBlank() || photoReanalysisModel.isBlank() || photoReanalysisModel.equals(photoEconomyModel)
+                || (!useAdvanced && !economyQualified(qualifiedModel))) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        String imageUrl = Screenshot.dataUrl(image);
+        if (useAdvanced) return extract(null, imageUrl, reference, true);
+        Draft economy = extract(null, imageUrl, reference, false);
+        if (!economy.needsPhotoReview()) return economy;
+        try {
+            Draft advanced = extract(null, imageUrl, reference, true);
+            return !advanced.needsPhotoReview() && advanced.keepsValidatedPhotoValues(economy) ? advanced : economy;
+        } catch (ResponseStatusException failure) {
+            if (failure.getStatusCode() != HttpStatus.BAD_GATEWAY) throw failure;
+            log.warn("Automatic photo reanalysis failed; returning economy draft for confirmation");
+            return economy;
+        }
+    }
+
+    boolean economyQualified(String qualifiedModel) {
+        return !qualifiedModel.isBlank() && qualifiedModel.equals(photoEconomyModel)
+                && !photoReanalysisModel.isBlank() && !photoReanalysisModel.equals(photoEconomyModel)
+                && !apiKey.isBlank();
+    }
+
+    private Draft extract(String text, String imageUrl, LocalDate reference, boolean reanalyze) {
         String referenceLine = "Message reference date: " + (reference == null ? "unknown" : reference);
         var content = new ArrayList<Map<String, String>>();
         content.add(Map.of("type", "input_text", "text", referenceLine));
         if (text != null) {
             content.add(Map.of("type", "input_text", "text", text));
         } else {
-            content.add(Map.of("type", "input_image", "image_url", Screenshot.dataUrl(image), "detail", "high"));
+            content.add(Map.of("type", "input_image", "image_url", imageUrl, "detail", "high"));
         }
-        boolean economyPhoto = text == null && !reanalyze;
-        boolean enhancedReanalysis = text == null && reanalyze && !photoReanalysisModel.isBlank();
-        String requestedModel = model;
-        if (economyPhoto) requestedModel = photoEconomyModel;
-        if (enhancedReanalysis) requestedModel = photoReanalysisModel;
+        boolean photo = text == null;
+        boolean enhancedPhoto = photo && !photoReanalysisModel.isBlank()
+                && (reanalyze || photoReanalysisModel.equals(photoEconomyModel));
+        boolean economyPhoto = photo && !reanalyze && !enhancedPhoto;
+        String requestedModel = enhancedPhoto ? photoReanalysisModel : economyPhoto ? photoEconomyModel : model;
+        String instructions = enhancedPhoto ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS;
+        if (enhancedPhoto && resolvePhotoMonthDays) instructions += MONTH_DAY_EVIDENCE;
         var request = new LinkedHashMap<String, Object>(Map.of(
                 "model", requestedModel,
                 "store", false,
-                "instructions", enhancedReanalysis ? INSTRUCTIONS + REANALYSIS_INSTRUCTIONS : INSTRUCTIONS,
+                "instructions", instructions,
                 "max_output_tokens", 900,
                 "input", List.of(Map.of("role", "user", "content", content)),
                 "text", Map.of("format", FORMAT)
         ));
         if (economyPhoto) request.put("reasoning", Map.of("effort", "none"));
-        if (enhancedReanalysis) request.put("reasoning", Map.of("effort", "low"));
+        if (enhancedPhoto) request.put("reasoning", Map.of("effort", "low"));
 
         try {
             JsonNode envelope = client.post().uri("/responses")
@@ -119,7 +167,8 @@ class OpenAiExtraction {
             if (text == null) logPhotoUsage(envelope, economyPhoto);
             String output = outputText(envelope);
             JsonNode result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
-            return Draft.from(result, text, reference);
+            Draft draft = Draft.from(result, text, reference);
+            return enhancedPhoto && resolvePhotoMonthDays ? draft.suggestPhotoMonthDays() : draft;
         } catch (RestClientException | JsonProcessingException exception) {
             // Provider failures can include input fragments. Return only our status.
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
@@ -132,10 +181,12 @@ class OpenAiExtraction {
         String context = "Message reference date: " + (reference == null ? "unknown" : reference);
         var format = new LinkedHashMap<>(FORMAT);
         format.remove("type");
-        return openRouter.generatePhoto(accountId, session, INSTRUCTIONS, context, Screenshot.dataUrl(image), format, output -> {
+        String instructions = resolvePhotoMonthDays ? INSTRUCTIONS + MONTH_DAY_EVIDENCE : INSTRUCTIONS;
+        return openRouter.generatePhoto(accountId, session, instructions, context, Screenshot.dataUrl(image), format, output -> {
             try {
                 var result = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
-                return Draft.from(result, null, reference);
+                Draft draft = Draft.from(result, null, reference);
+                return resolvePhotoMonthDays ? draft.suggestPhotoMonthDays() : draft;
             } catch (JsonProcessingException exception) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
             }

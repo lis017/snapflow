@@ -14,7 +14,7 @@ export type CampaignInput = {
   reapplyDate: string | null;
 };
 export type Campaign = CampaignInput & { id: number };
-export type DraftField<T = string> = { value: T | null; evidence: string | null };
+export type DraftField<T = string> = { value: T | null; evidence: string | null; suggestedValue?: string };
 export type Draft = {
   name: DraftField;
   status: DraftField<Status>;

@@ -202,6 +202,34 @@ try {
   console.log('Pilot device draft passed: offline, confirmed persistence, abstention and manual recovery');
 
 
+  const suggestedName = '가상 날짜 확인';
+  await page.route('**/api/campaigns/extract', route => route.fulfill({ json: {
+    ...draft,
+    name: { value: suggestedName, evidence: suggestedName },
+    reviewDueDate: { value: null, evidence: '리뷰 마감 12월 23일', suggestedValue: '2026-12-23' },
+  } }), { times: 1 });
+  await page.getByRole('button', { name: 'AI로 등록' }).click();
+  await page.getByRole('button', { name: '스크린샷', exact: true }).click();
+  await page.getByLabel('스크린샷', { exact: true }).setInputFiles({
+    name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(blankPng, 'base64'),
+  });
+  await page.getByRole('button', { name: '분석하고 검토하기' }).click();
+  await draftHeading.waitFor();
+  const reviewInput = page.getByLabel('리뷰 마감일', { exact: true });
+  const visitInput = page.getByLabel('방문일', { exact: true });
+  assert.equal(await reviewInput.inputValue(), '');
+  const originalVisit = await visitInput.inputValue();
+  await page.getByRole('button', { name: '연도 확인 후 2026-12-23 입력', exact: true }).click();
+  assert.equal(await reviewInput.inputValue(), '2026-12-23');
+  assert.equal(await visitInput.inputValue(), originalVisit);
+  assert.equal((await savedCampaigns()).some(row => row.name === suggestedName), false);
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByText('저장했습니다.', { exact: true }).waitFor();
+  await page.reload();
+  const suggestionSaved = (await savedCampaigns()).find(row => row.name === suggestedName);
+  assert.equal(suggestionSaved?.reviewDueDate, '2026-12-23');
+  console.log('Pilot date suggestion passed: explicit confirmation, no unrelated input change, persisted after reload');
+
   await page.getByRole('button', { name: '월간 일정' }).click();
   const preferenceLabel = '계정 이메일로 일정 알림 받기';
   await page.getByRole('checkbox', { name: preferenceLabel }).check();
